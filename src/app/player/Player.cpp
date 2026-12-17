@@ -464,7 +464,8 @@ namespace Player {
                         std::int64_t ids[] = {id};
                         auto found = client.get_songs_play_url(ids, (AudioLevel) quality,
                                                                quality <= Quality::Exhigh ? "mp3" : "flac");
-                        bool missing = !found || found->empty() || found->front().url.empty();
+                        bool missing = !found || found->empty() || found->front().url.empty() ||
+                                       found->front().free_trial;
                         if (!missing || !fallback) {
                             return found;
                         }
