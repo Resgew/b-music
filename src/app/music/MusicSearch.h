@@ -31,6 +31,7 @@ namespace MusicSearch {
         std::vector<std::string> lyric;
         std::string file;
         Copyright copyright = Copyright::Unknown;
+        std::uint64_t copyrightSession = 0;
     };
 
     Copyright copyrightOf(const b_music_base_ncm::MusicDetail& detail);

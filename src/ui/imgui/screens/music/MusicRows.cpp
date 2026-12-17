@@ -522,16 +522,17 @@ namespace MusicRows {
                 if (overDownload) {
                     Page::tooltip("下载中", downloadX - GLYPH_HIT * 0.5f, cy - GLYPH_HIT * 0.5f, GLYPH_HIT, GLYPH_HIT);
                 }
-            } else if (locked && (lit > 0.01f || overDownload)) {
-                UiWidgets::icon(Ui::glyph(Icon::DOWNLOAD), downloadX, cy, UiTheme::textFaint(), 11.0f);
-                if (overDownload) {
-                    Page::tooltip("无版权", downloadX - GLYPH_HIT * 0.5f, cy - GLYPH_HIT * 0.5f, GLYPH_HIT, GLYPH_HIT);
-                }
             } else if (lit > 0.01f || overDownload) {
                 float savedAlpha = UiRender::alphaMul;
                 UiRender::alphaMul = savedAlpha * std::max(lit, overDownload ? 1.0f : 0.0f);
-                if (glyphButton(item.key + "#download", Icon::DOWNLOAD, "下载", downloadX, cy, 12.0f,
-                                UiTheme::textFaint(), UiTheme::textPrimary(), true, blocked)) {
+                if (locked) {
+                    UiWidgets::icon(Ui::glyph(Icon::DOWNLOAD), downloadX, cy, UiTheme::textFaint(), 11.0f);
+                    if (overDownload) {
+                        Page::tooltip("无版权", downloadX - GLYPH_HIT * 0.5f, cy - GLYPH_HIT * 0.5f, GLYPH_HIT,
+                                      GLYPH_HIT);
+                    }
+                } else if (glyphButton(item.key + "#download", Icon::DOWNLOAD, "下载", downloadX, cy, 12.0f,
+                                       UiTheme::textFaint(), UiTheme::textPrimary(), true, blocked)) {
                     Downloads::add(*item.track);
                 }
                 UiRender::alphaMul = savedAlpha;

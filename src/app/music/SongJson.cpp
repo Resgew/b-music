@@ -18,7 +18,7 @@ namespace SongJson {
                 {"cover", song.cover},
                 {"durationMs", song.durationMs},
                 {"vip", song.vip},
-                {"copyrightExempt", song.copyright == MusicSearch::Copyright::Exempt},
+                {"copyrightExempt", song.copyright == MusicSearch::Copyright::Exempt && !song.copyrightSession},
                 {"file", song.file}};
     }
 

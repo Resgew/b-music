@@ -40,6 +40,7 @@ namespace Together {
 
     const Room& room();
     bool active();
+    void syncLocalPause();
     std::string link();
     void create();
     void join(const std::string& text);

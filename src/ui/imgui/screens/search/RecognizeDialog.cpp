@@ -206,8 +206,10 @@ namespace RecognizeDialog {
                 for (size_t i = 0; i < found.size(); i++) {
                     if (songRow(found[i].song, left - 8.0f, cy, width + 16.0f, false)) {
                         MusicSearch::Song song = found[i].song;
-                        Dialog::close();
                         Player::playNow(song);
+                        if (!Player::copyrightLocked(song)) {
+                            Dialog::close();
+                        }
                         UiRender::unscissor();
                         return;
                     }

@@ -400,11 +400,20 @@ namespace Together {
             }
             lastServerSeq = std::max(lastServerSeq, command.server_seq);
             if (SongRights::pending(queue[index])) {
-                SongRights::whenReady([serial = generation, seq = lastServerSeq, command, issuedAt] {
+                SongRights::whenReady(queue[index], [serial = generation, seq = lastServerSeq, command, issuedAt] {
                     if (serial == generation && seq == lastServerSeq) {
                         applyCommand(command, true, false, issuedAt);
                     }
                 });
+                return;
+            }
+            if (Player::copyrightLocked(queue[index])) {
+                if (Player::state() != Player::State::Paused || Player::index() != index) {
+                    Notices::add(Notices::Kind::Failed, "无版权", 3000);
+                }
+                Player::pause();
+                syncLocalPause();
+                quietUntil = now() + QUIET_MS;
                 return;
             }
             bool playing = command.play_status != "PAUSE";
@@ -421,9 +430,6 @@ namespace Together {
                 }
                 pending = Pending{true, target, seconds, playing, now()};
                 quietUntil = now() + SWITCH_QUIET_MS;
-                return;
-            }
-            if (Player::copyrightLocked(*song)) {
                 return;
             }
             if (std::fabs(Player::position() - seconds) > SEEK_TOLERANCE) {
@@ -870,6 +876,13 @@ namespace Together {
 
     bool active() {
         return state.stage != Stage::Idle;
+    }
+
+    void syncLocalPause() {
+        if (active()) {
+            seen = capture();
+            pending = Pending{Player::state() == Player::State::Loading, seen.song, seen.position, false, now()};
+        }
     }
 
     std::string link() {

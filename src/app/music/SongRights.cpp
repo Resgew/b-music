@@ -1,13 +1,16 @@
 #include "app/music/SongRights.h"
 #include "app/music/Account.h"
 #include "app/music/MusicApi.h"
-#include "app/player/Player.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace SongRights {
 
@@ -18,111 +21,148 @@ namespace SongRights {
 
         struct Entry {
             Copyright status = Copyright::Unknown;
+            bool waiting = true;
             Clock::time_point retryAt;
         };
 
         struct Action {
-            size_t after;
+            std::vector<std::int64_t> ids;
             std::function<void()> run;
         };
 
-        constexpr size_t BATCH = 100;
+        std::atomic_bool unblockEnabled = true;
         std::unordered_map<std::int64_t, Entry> entries;
         std::deque<std::int64_t> queued;
         std::deque<Action> actions;
         std::uint64_t session = 0;
-        size_t completed = 0;
         bool loading = false;
+        bool dispatching = false;
 
         void syncSession() {
             if (session != MusicApi::sessionId()) {
                 session = MusicApi::sessionId();
                 entries.clear();
                 queued.clear();
-                actions.clear();
-                completed = 0;
                 loading = false;
             }
         }
 
-        Copyright lookup(const MusicSearch::Song& song, bool* waiting = nullptr) {
-            if (Player::unblock() || song.id <= 0 || !song.file.empty() || song.copyright == Copyright::Exempt) {
+        bool waiting(std::int64_t id) {
+            auto it = entries.find(id);
+            return it != entries.end() && it->second.waiting;
+        }
+
+        Copyright resolve(const MusicSearch::Song& song, bool* pending = nullptr) {
+            if (unblock() || song.id <= 0 || !song.file.empty()) {
                 return Copyright::Exempt;
             }
-            if (song.copyright != Copyright::Unknown || !MusicApi::ready()) {
+            syncSession();
+            if (song.copyright != Copyright::Unknown && (!song.copyrightSession || song.copyrightSession == session)) {
                 return song.copyright;
             }
-            syncSession();
-            Entry& entry = entries[song.id];
-            if (entry.status == Copyright::Unknown && Clock::now() >= entry.retryAt) {
-                queued.push_back(song.id);
-                entry.retryAt = Clock::time_point::max();
+            if (!MusicApi::ready()) {
+                return Copyright::Unknown;
             }
-            if (waiting) {
-                *waiting = entry.retryAt == Clock::time_point::max();
+            auto [it, inserted] = entries.try_emplace(song.id);
+            Entry& entry = it->second;
+            if (inserted ||
+                (!dispatching && actions.empty() && entry.retryAt != Clock::time_point{} &&
+                 Clock::now() >= entry.retryAt)) {
+                queued.push_back(song.id);
+                entry = {};
+            }
+            if (pending) {
+                *pending = entry.waiting;
             }
             return entry.status;
         }
     }
 
+    void setUnblock(bool enabled) {
+        unblockEnabled = enabled;
+    }
+
+    bool unblock() {
+        return unblockEnabled;
+    }
+
+    bool missing(const MusicSearch::Song& song) {
+        return resolve(song) == Copyright::Missing;
+    }
+
     bool pending(const MusicSearch::Song& song) {
-        bool waiting = false;
-        lookup(song, &waiting);
-        return waiting;
+        bool checking = false;
+        resolve(song, &checking);
+        return checking;
     }
 
     bool pending(std::span<const MusicSearch::Song> songs) {
-        bool waiting = false;
+        bool checking = false;
         for (const auto& song : songs) {
-            waiting |= pending(song);
+            checking |= pending(song);
         }
-        return waiting;
+        return checking;
     }
 
-    void whenReady(std::function<void()> action) {
-        actions.push_back({completed + queued.size(), std::move(action)});
+    void whenReady(const MusicSearch::Song& song, std::function<void()> action) {
+        auto it = std::find(queued.begin(), queued.end(), song.id);
+        if (it != queued.end()) {
+            std::iter_swap(queued.begin(), it);
+        }
+        actions.push_back({{song.id}, std::move(action)});
+    }
+
+    void whenReady(std::span<const MusicSearch::Song> songs, std::function<void()> action) {
+        Action batch{{}, std::move(action)};
+        for (const auto& song : songs) {
+            if (waiting(song.id)) {
+                batch.ids.push_back(song.id);
+            }
+        }
+        actions.push_back(std::move(batch));
     }
 
     void poll() {
         syncSession();
-        while (!actions.empty() && (Player::unblock() || actions.front().after <= completed)) {
-            auto action = std::move(actions.front().run);
-            actions.pop_front();
-            action();
+        if (!MusicApi::ready() || (!unblock() && (loading || Account::restoring()))) {
+            return;
         }
-        if (loading || queued.empty() || Player::unblock() || Account::restoring() || !MusicApi::ready()) {
+        dispatching = true;
+        for (size_t n = actions.size(); n > 0; n--) {
+            auto action = std::move(actions.front());
+            actions.pop_front();
+            if (unblock() || std::none_of(action.ids.begin(), action.ids.end(), waiting)) {
+                action.run();
+            } else {
+                actions.push_back(std::move(action));
+            }
+        }
+        dispatching = false;
+        if (loading || queued.empty() || unblock()) {
             return;
         }
         loading = true;
         size_t count = std::min(BATCH, queued.size());
         std::vector<std::int64_t> ids(queued.begin(), queued.begin() + count);
-        MusicApi::request<Details>(
-                [ids](MusicApi::Client& client) { return client.get_songs_detail(ids); },
-                [generation = session, count](MusicApi::Result<Details> result) {
-                    if (generation != MusicApi::sessionId()) {
-                        return;
-                    }
-                    loading = false;
-                    std::unordered_map<std::int64_t, Copyright> found;
-                    if (result) {
-                        for (const auto& detail : *result) {
-                            found[detail.song_id] = MusicSearch::copyrightOf(detail);
-                        }
-                    }
-                    auto retry = Clock::now() + std::chrono::seconds(30);
-                    for (size_t i = 0; i < count; i++) {
-                        auto id = queued.front();
-                        queued.pop_front();
-                        entries[id] = {found[id], retry};
-                    }
-                    completed += count;
-                });
-    }
-}
-
-namespace Player {
-
-    bool copyrightLocked(const MusicSearch::Song& song) {
-        return SongRights::lookup(song) == MusicSearch::Copyright::Missing;
+        queued.erase(queued.begin(), queued.begin() + count);
+        MusicApi::request<Details>([ids](MusicApi::Client& client) { return client.get_songs_detail(ids); },
+                                   [generation = session, ids](MusicApi::Result<Details> result) {
+                                       if (generation != MusicApi::sessionId()) {
+                                           return;
+                                       }
+                                       loading = false;
+                                       auto retry =
+                                               result ? Clock::time_point{} : Clock::now() + std::chrono::seconds(30);
+                                       for (auto id : ids) {
+                                           entries[id] = {Copyright::Unknown, false, retry};
+                                       }
+                                       if (result) {
+                                           for (const auto& detail : *result) {
+                                               if (std::find(ids.begin(), ids.end(), detail.song_id) != ids.end()) {
+                                                   entries[detail.song_id].status = MusicSearch::copyrightOf(detail);
+                                               }
+                                           }
+                                       }
+                                   });
     }
 }

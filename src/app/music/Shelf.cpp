@@ -38,6 +38,7 @@ namespace Shelf {
                 song = MusicSearch::songFrom(item.simple_song);
             }
             song.copyright = MusicSearch::Copyright::Exempt;
+            song.copyrightSession = 0;
             if (song.id <= 0) {
                 song.id = item.song_id;
             }

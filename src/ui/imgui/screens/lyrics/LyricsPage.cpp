@@ -22,6 +22,7 @@
 #include "ui/imgui/panel/UiRender.h"
 #include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiState.h"
+#include "ui/imgui/panel/UiTheme.h"
 
 #include <algorithm>
 #include <cmath>
@@ -353,7 +354,8 @@ namespace LyricsPage {
             float room = size - 36.0f;
             bool locked = Player::copyrightLocked(song);
             auto title = MusicRows::songTitle(song.name, locked, UiFont::STRONG, TITLE_SIZE, room);
-            UiRender::textLine(title, left, textTop, TITLE_H, white(locked ? 0.5f : 0.96f), UiFont::STRONG, TITLE_SIZE);
+            UiRender::textLine(title, left, textTop, TITLE_H, locked ? UiTheme::textFaint() : white(0.96f),
+                               UiFont::STRONG, TITLE_SIZE);
             heart(song, left + size - 14.0f, textTop + TITLE_H * 0.5f, blocked);
             if (MusicRows::linked(song.artistIds)) {
                 if (MusicRows::artistLinks("lyrics#artists", song.artistNames, song.artistIds, left, textTop + TITLE_H,
@@ -392,8 +394,8 @@ namespace LyricsPage {
             bool locked = Player::copyrightLocked(song);
             auto title = MusicRows::songTitle(song.name, locked, UiFont::STRONG, DOCK_TITLE, room - 40.0f);
             float titleW = UiFont::width(title, UiFont::STRONG, DOCK_TITLE);
-            UiRender::textLine(title, MARGIN, cy - 21.0f, 22.0f, white(locked ? 0.5f : 0.96f), UiFont::STRONG,
-                               DOCK_TITLE);
+            UiRender::textLine(title, MARGIN, cy - 21.0f, 22.0f, locked ? UiTheme::textFaint() : white(0.96f),
+                               UiFont::STRONG, DOCK_TITLE);
             heart(song, MARGIN + titleW + 22.0f, cy - 10.0f, blocked);
             if (MusicRows::linked(song.artistIds)) {
                 if (MusicRows::artistLinks("lyrics#dockArtists", song.artistNames, song.artistIds, MARGIN, cy + 1.0f,

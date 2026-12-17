@@ -417,7 +417,9 @@ namespace SearchOverlay {
                              });
             cursor = section("单曲", songRows(found), x, cursor, w, listTop, listBottom, blocked, [&found](size_t i) {
                 Player::play(found.songs, i);
-                close();
+                if (!Player::copyrightLocked(found.songs[i])) {
+                    close();
+                }
             });
             cursor = section("歌手", artistRows(found), x, cursor, w, listTop, listBottom, blocked);
             cursor = section("专辑", albumRows(found), x, cursor, w, listTop, listBottom, blocked);
