@@ -17,8 +17,6 @@ namespace Appearance {
     namespace {
         constexpr uint32_t DEFAULT_ACCENT = 0xFF4F7DFFu;
 
-        const char* const DEFAULT_THEME = "plain";
-
         std::vector<Theme> listed;
         Theme shown;
 
@@ -57,8 +55,7 @@ namespace Appearance {
         uint32_t color = DEFAULT_ACCENT;
         parseHex(Json::text(Config::data(), "accent"), color);
         ThemeRuntime::setUserAccent(color);
-        std::string saved = Json::text(Config::data(), "theme", DEFAULT_THEME);
-        ThemeRuntime::install(ThemeStore::find(saved) != nullptr ? saved : std::string(DEFAULT_THEME));
+        ThemeRuntime::installConfigured();
         ThemeRuntime::commit();
         const float volume = 0.32f;
         UiSound::load(UiSound::PRESS, EmbeddedSounds::press, EmbeddedSounds::pressSize, volume);
@@ -78,6 +75,11 @@ namespace Appearance {
 
     void setTheme(const std::string& key) {
         if (key == ThemeRuntime::current() || ThemeStore::find(key) == nullptr) {
+            return;
+        }
+        if (ThemeRuntime::followsSystem()) {
+            const auto& system = ThemeRuntime::currentInputs().system;
+            ThemeRuntime::setSystemTheme(system.darkKnown && system.dark, key);
             return;
         }
         ThemeRuntime::install(key);

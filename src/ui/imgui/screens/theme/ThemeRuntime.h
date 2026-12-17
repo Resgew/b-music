@@ -13,6 +13,11 @@
 namespace ThemeRuntime {
 
     void install(const std::string& id);
+    void installConfigured();
+    bool followsSystem();
+    void setFollowSystem(bool on);
+    std::string systemTheme(bool dark);
+    void setSystemTheme(bool dark, const std::string& id);
     const std::string& current();
     void setUserAccent(uint32_t argb);
     uint32_t userAccent();

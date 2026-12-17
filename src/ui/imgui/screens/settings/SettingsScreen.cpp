@@ -45,6 +45,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -635,6 +636,35 @@ namespace SettingsScreen {
                    y, blocked);
         }
 
+        void systemThemeRows(float y, bool blocked) {
+            bool enabled = ThemeRuntime::followsSystem();
+            Page::label("主题跟随系统", y);
+            toggle("settings#themeFollowSystem", ThemeRuntime::followsSystem, ThemeRuntime::setFollowSystem, y, blocked);
+            if (!enabled) {
+                return;
+            }
+            const auto& themes = Appearance::themes();
+            std::unordered_map<std::string, int> counts;
+            for (const auto& theme : themes) {
+                ++counts[theme.label];
+            }
+            std::vector<std::pair<std::string, std::string>> options;
+            for (const auto& theme : themes) {
+                bool duplicate = counts[theme.label] > 1;
+                options.emplace_back(theme.key, duplicate ? theme.label + " (" + theme.key + ")" : theme.label);
+            }
+            for (bool dark : {false, true}) {
+                y += Page::ROW_H;
+                Page::label(dark ? "暗色主题" : "亮色主题", y);
+                std::string id = dark ? "settings#themeDark" : "settings#themeLight";
+                select(id,
+                       ModeBinding::mapped<std::string>(
+                               id, [dark] { return ThemeRuntime::systemTheme(dark); },
+                               [dark](const std::string& key) { ThemeRuntime::setSystemTheme(dark, key); }, options),
+                       y, blocked, DEVICE_W);
+            }
+        }
+
         void themeEffectRows(float y, bool blocked) {
             Page::label("主题动画", y);
             toggle(
@@ -786,7 +816,9 @@ namespace SettingsScreen {
         }
 
         void lookSection(bool covered) {
-            std::vector<Group> groups = {{"样式", 4, styleRows}, {"颜色", 2, colorRows}};
+            std::vector<Group> groups = {{"样式", 4, styleRows},
+                                         {"主题切换", ThemeRuntime::followsSystem() ? 3 : 1, systemThemeRows},
+                                         {"颜色", 2, colorRows}};
             const char* caption = "主题设置";
             for (const ThemeRows& kind : THEME_ROWS) {
                 int rows = ThemeManager::settingCount(kind.type);
