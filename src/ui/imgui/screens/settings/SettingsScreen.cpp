@@ -391,6 +391,16 @@ namespace SettingsScreen {
                     y, blocked);
         }
 
+        void lyricEffectsRows(float y, bool blocked) {
+            Page::label("流动封面背景", y);
+            toggle("settings#lyricFluid", [] { return configFlag("lyricFluidBackground", true); },
+                   [](bool on) { setConfigFlag("lyricFluidBackground", on); }, y, blocked);
+            y += Page::ROW_H;
+            Page::label("背景随音乐跳动", y);
+            toggle("settings#lyricPulse", [] { return configFlag("lyricBackgroundPulse", true); },
+                   [](bool on) { setConfigFlag("lyricBackgroundPulse", on); }, y, blocked);
+        }
+
         void lyricFontRows(float y, bool blocked) {
             Page::label("滚动歌词字体", y);
             fontRow("settings#scrollFont", UiFont::LYRIC_SCROLL, y, blocked);
@@ -964,6 +974,7 @@ namespace SettingsScreen {
                 case SECTION_LYRICS:
                     groupPage("settings#lyrics", covered,
                               {{"来源和显示", 3, lyricSourceRows},
+                               {"播放器效果", 2, lyricEffectsRows},
                                {"文字", 2, lyricTextRows},
                                {"字体", 2, lyricFontRows}});
                     break;

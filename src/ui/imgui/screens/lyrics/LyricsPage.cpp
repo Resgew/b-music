@@ -2,7 +2,10 @@
 #include "app/music/Account.h"
 #include "app/music/Library.h"
 #include "app/music/Lyrics.h"
+#include "app/player/AudioPulse.h"
 #include "app/player/Player.h"
+#include "app/system/Config.h"
+#include "ui/imgui/gl/UiGL.h"
 #include "ui/imgui/panel/Icon.h"
 #include "ui/imgui/screens/account/LoginDialog.h"
 #include "ui/imgui/screens/lyrics/LyricsView.h"
@@ -19,11 +22,13 @@
 #include "ui/imgui/panel/UiCursor.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiInput.h"
+#include "ui/imgui/panel/UiImages.h"
 #include "ui/imgui/panel/UiRender.h"
 #include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiState.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -42,6 +47,8 @@ namespace LyricsPage {
         constexpr float COVER_FADE = 0.45f;
         constexpr float COVER_GROW = 0.97f;
         constexpr float ART_FADE = 0.8f;
+        constexpr int FIELD_W = 64;
+        constexpr int FIELD_H = 40;
         constexpr float BLOBS[3][5] = {{0.22f, 0.24f, 0.95f, 0.13f, 0.0f},
                                        {0.78f, 0.74f, 1.05f, 0.11f, 2.1f},
                                        {0.62f, 0.2f, 0.8f, 0.17f, 4.2f}};
@@ -101,6 +108,13 @@ namespace LyricsPage {
         std::string currentArt;
         std::string previousArt;
         float artMix = 1.0f;
+        constexpr std::array<uint32_t, 4> DEFAULT_COLORS = {0xFF394652u, 0xFF48364Cu, 0xFF41534Du, 0xFF523D3Bu};
+        std::array<uint32_t, 4> previousColors = DEFAULT_COLORS;
+        std::array<uint32_t, 4> targetColors = DEFAULT_COLORS;
+        float colorMix = 1.0f;
+        float pulse = 0.0f;
+        float fluidAt = 0.0f;
+        uint32_t fluidTexture = 0;
         Drag seekDrag;
         std::string coverUrl;
         std::string coverPrevious;
@@ -184,6 +198,65 @@ namespace LyricsPage {
         }
 
         void background(const std::string& url, float w, float h, float radius, float dt) {
+            if (Config::data().value("lyricFluidBackground", true)) {
+                auto colors = Covers::ambient(url).colors;
+                if (url.empty()) colors = DEFAULT_COLORS;
+                if (colors[0] != 0 && colors != targetColors) {
+                    for (size_t i = 0; i < colors.size(); ++i) {
+                        previousColors[i] = UiRender::mix(previousColors[i], targetColors[i], smoothstep(colorMix));
+                    }
+                    targetColors = colors;
+                    colorMix = 0.0f;
+                }
+                colorMix = std::min(1.0f, colorMix + dt / ART_FADE);
+                float strength = Player::state() == Player::State::Playing &&
+                                         Config::data().value("lyricBackgroundPulse", true)
+                        ? std::clamp(AudioPulse::read().strength, 0.0f, 1.0f) : 0.0f;
+                pulse = approach(pulse, strength, strength > pulse ? 20.0f : 5.0f, dt);
+                if (!fluidTexture || clock >= fluidAt) {
+                    fluidAt = clock + 1.0f / 30.0f;
+                    std::array<unsigned char, FIELD_W * FIELD_H * 4> pixels{};
+                    std::array<uint32_t, 4> blended{};
+                    for (size_t i = 0; i < blended.size(); ++i) {
+                        blended[i] = UiRender::mix(previousColors[i], targetColors[i], smoothstep(colorMix));
+                    }
+                    float t = clock * 0.29f;
+                    for (int y = 0; y < FIELD_H; ++y) {
+                        for (int x = 0; x < FIELD_W; ++x) {
+                            float u = (float) x / (FIELD_W - 1);
+                            float v = (float) y / (FIELD_H - 1);
+                            float bend = 0.19f + 0.11f * pulse;
+                            float s = smoothstep(u + bend * std::sin(4.7f * v + t) +
+                                                 0.09f * std::sin(5.7f * (u + v) - 0.8f * t));
+                            float q = smoothstep(v + bend * std::cos(5.1f * u - 0.9f * t));
+                            uint32_t color = UiRender::mix(UiRender::mix(blended[0], blended[1], s),
+                                                           UiRender::mix(blended[2], blended[3], s), q);
+                            uint32_t shade = UiRender::mix(0xFF141418u, color, 0.57f + 0.24f * pulse);
+                            auto* pixel = pixels.data() + (y * FIELD_W + x) * 4;
+                            pixel[0] = (unsigned char) (shade >> 16);
+                            pixel[1] = (unsigned char) (shade >> 8);
+                            pixel[2] = (unsigned char) shade;
+                            pixel[3] = 255;
+                        }
+                    }
+                    if (!fluidTexture) {
+                        fluidTexture = UiImages::upload(pixels.data(), FIELD_W, FIELD_H);
+                    } else {
+                        GLint previous = 0;
+                        UiGL::GetIntegerv(UGL_TEXTURE_BINDING_2D, &previous);
+                        UiGL::BindTexture(UGL_TEXTURE_2D, fluidTexture);
+                        UiGL::TexSubImage2D(UGL_TEXTURE_2D, 0, 0, 0, FIELD_W, FIELD_H, UGL_RGBA,
+                                            UGL_UNSIGNED_BYTE, pixels.data());
+                        UiGL::BindTexture(UGL_TEXTURE_2D, (GLuint) previous);
+                    }
+                }
+                UiRender::roundRect(0.0f, 0.0f, w, h, radius, 0xFF141418u, TOP_CORNERS);
+                if (fluidTexture) {
+                    UiRender::textureRound(fluidTexture, 0.0f, 0.0f, w, h, radius, 0, 0, 1, 1, white(1), TOP_CORNERS);
+                }
+                UiRender::roundRectGradientV(0.0f, 0.0f, w, h, radius, 0x08000000u, 0x4C000000u);
+                return;
+            }
             if (url != currentArt) {
                 previousArt = currentArt;
                 currentArt = url;
@@ -436,6 +509,14 @@ namespace LyricsPage {
     void close() {
         wanted = false;
         NewUi::closeMenu();
+    }
+
+    void shutdown() {
+        if (fluidTexture) {
+            GLuint texture = fluidTexture;
+            UiGL::DeleteTextures(1, &texture);
+            fluidTexture = 0;
+        }
     }
 
     void toggle() {

@@ -1,5 +1,6 @@
 #include "ui/imgui/screens/shell/ImGuiApp.h"
 #include "ui/imgui/screens/lyrics/LyricFonts.h"
+#include "ui/imgui/screens/lyrics/LyricsPage.h"
 #include "ui/imgui/screens/shell/Appearance.h"
 #include "ui/imgui/screens/shell/Covers.h"
 #include "ui/imgui/screens/shell/Hotkeys.h"
@@ -405,6 +406,7 @@ namespace ImGuiApp {
 
         window.makeCurrent();
         UiImages::shutdown();
+        LyricsPage::shutdown();
         Covers::shutdown();
         Logo::shutdown();
         SvgIcon::shutdown();

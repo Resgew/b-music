@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <array>
 #include <string>
 
 namespace Covers {
@@ -10,6 +11,7 @@ namespace Covers {
     struct Ambient {
         uint32_t base = 0;
         uint32_t blobs[BLOB_COUNT] = {};
+        std::array<uint32_t, 4> colors{};
     };
 
     uint32_t texture(const std::string& url, int pixels);

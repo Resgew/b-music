@@ -40,6 +40,7 @@ namespace Covers {
             long long used = 0;
             long long seen = 0;
             uint32_t tint = 0;
+            std::array<uint32_t, 4> colors{};
             bool ambient = false;
             int tall = 0;
             std::vector<uint32_t> extra;
@@ -272,6 +273,7 @@ namespace Covers {
                         int status = 0;
                         std::vector<std::shared_ptr<Pixels>> images;
                         uint32_t tint = 0;
+                        std::array<uint32_t, 4> colors{};
                         if (UiHttp::get(url, {}, TIMEOUT_MS, MAX_BYTES, data, status, stop) && status == 200) {
                             if (ambient) {
                                 images = ambientImages(data);
@@ -280,9 +282,19 @@ namespace Covers {
                             }
                             if (!images.empty()) {
                                 tint = dominant(*images.front());
+                                if (ambient) {
+                                    const Pixels& image = *images.front();
+                                    int side = image.width / 2;
+                                    for (int i = 0; i < 4; ++i) {
+                                        auto sample = Pixels::resized(image, (i % 2) * side, (i / 2) * side,
+                                                                      side, side, 16, 16);
+                                        colors[i] = dominant(sample);
+                                        if (!colors[i]) colors[i] = tint;
+                                    }
+                                }
                             }
                         }
-                        return [key, images, tint] {
+                        return [key, images, tint, colors] {
                             active--;
                             auto entry = entries.find(key);
                             if (entry == entries.end()) {
@@ -300,6 +312,7 @@ namespace Covers {
                             }
                             entry->second.id = id;
                             entry->second.tint = tint;
+                            entry->second.colors = colors;
                             entry->second.state = id != 0 ? State::Ready : State::Failed;
                         };
                     },
@@ -388,6 +401,7 @@ namespace Covers {
             return out;
         }
         out.base = found->second.id;
+        out.colors = found->second.colors;
         for (int i = 0; i < BLOB_COUNT && i < (int) found->second.extra.size(); i++) {
             out.blobs[i] = found->second.extra[(size_t) i];
         }

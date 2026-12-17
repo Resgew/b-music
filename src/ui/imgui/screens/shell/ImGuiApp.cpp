@@ -1,6 +1,7 @@
 #include "ui/imgui/screens/shell/ImGuiApp.h"
 #include "ui/imgui/screens/lyrics/DesktopLyrics.h"
 #include "ui/imgui/screens/lyrics/LyricFonts.h"
+#include "ui/imgui/screens/lyrics/LyricsPage.h"
 #include "ui/imgui/screens/lyrics/LyricsExport.h"
 #include "ui/imgui/screens/shell/Appearance.h"
 #include "ui/imgui/screens/shell/BorderlessWindow.h"
@@ -797,6 +798,7 @@ namespace ImGuiApp {
         LyricsExport::shutdown();
         DesktopLyrics::shutdown();
         UiImages::shutdown();
+        LyricsPage::shutdown();
         Covers::shutdown();
         Logo::shutdown();
         SvgIcon::shutdown();
