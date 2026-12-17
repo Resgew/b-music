@@ -8,6 +8,7 @@
 #include "ui/imgui/screens/shell/Hotkeys.h"
 #include "ui/imgui/screens/shell/Logo.h"
 #include "ui/imgui/screens/shell/SvgIcon.h"
+#include "ui/imgui/screens/shell/TaskbarControls.h"
 #include "ui/imgui/screens/player/MiniPlayer.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
 #include "ui/imgui/screens/shell/Page.h"
@@ -439,6 +440,7 @@ namespace ImGuiApp {
         DesktopLyrics::setHost(window.hwnd);
         Hotkeys::setHost(window.hwnd);
         MediaControls::start(window.hwnd);
+        TaskbarControls::attach(window.hwnd);
         bool shown = false;
         bool windowLight = false;
         auto lastInput = std::chrono::steady_clock::now();
@@ -496,6 +498,15 @@ namespace ImGuiApp {
             }
             if (taskbarCreated != 0 && msg == taskbarCreated) {
                 trayShown = false;
+                TaskbarControls::restart();
+            }
+            if (msg == WM_DWMSENDICONICTHUMBNAIL && TaskbarControls::thumbnail(lParam)) {
+                result = 0;
+                return true;
+            }
+            if (msg == WM_COMMAND && TaskbarControls::message(wParam)) {
+                result = 0;
+                return true;
             }
             return false;
         };
@@ -627,6 +638,7 @@ namespace ImGuiApp {
                 shown = true;
                 window.show(startMaximized);
             }
+            TaskbarControls::refresh();
             if (UiTheme::isLight() != windowLight) {
                 windowLight = UiTheme::isLight();
                 window.setDarkMode(!windowLight);
@@ -723,6 +735,7 @@ namespace ImGuiApp {
                     released = true;
                     releaseMemory();
                 }
+                TaskbarControls::refresh();
                 bool exporting = LyricsExport::running();
                 if (exporting ||
                     (DesktopLyrics::enabled() && (DesktopLyrics::busy() || sinceMs(lastOverlay) >= IDLE_FRAME_MS))) {
@@ -770,10 +783,7 @@ namespace ImGuiApp {
             bool watched = UiState::live() && sighted;
             double themeMs = ThemeRuntime::frameInterval(focused, sighted, frameMs);
             bool full = watched || (lively && focused);
-            double mainGap = full   ? 0.0
-                    : themeMs > 0.0 ? themeMs
-                    : lively        ? BACKGROUND_FRAME_MS
-                                    : IDLE_FRAME_MS;
+            double mainGap = full ? 0.0 : themeMs > 0.0 ? themeMs : lively ? BACKGROUND_FRAME_MS : IDLE_FRAME_MS;
             nextMain = started +
                     std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                                std::chrono::duration<double, std::milli>(mainGap));
@@ -805,6 +815,7 @@ namespace ImGuiApp {
         ThemeAssets::shutdown();
         ThemeShaders::shutdown();
         MediaControls::stop();
+        TaskbarControls::detach();
         Together::shutdown();
         Services::stop();
         ImGui_ImplOpenGL3_Shutdown();

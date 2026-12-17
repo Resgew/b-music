@@ -8,7 +8,6 @@ namespace MediaControls::Backend {
 
     namespace {
         NSMutableDictionary* info = nil;
-        std::uint64_t artSerial = 0;
         bool opened = false;
 
         NSString* text(const std::string& value) {
@@ -37,36 +36,19 @@ namespace MediaControls::Backend {
             }];
         }
 
-        void fetch(const std::string& url, std::uint64_t serial) {
-            NSURL* address = [NSURL URLWithString:text(url)];
-            if (address == nil) {
-                return;
+        void artwork(const std::string& bytes) {
+            NSData* data = [NSData dataWithBytes:bytes.data() length:bytes.size()];
+            NSImage* image = [[NSImage alloc] initWithData:data];
+            if (image != nil) {
+                MPMediaItemArtwork* art = [[MPMediaItemArtwork alloc]
+                        initWithBoundsSize:image.size
+                            requestHandler:^NSImage*(CGSize) {
+                                return image;
+                            }];
+                info[MPMediaItemPropertyArtwork] = art;
+                [art release];
+                [image release];
             }
-            NSURLSessionDataTask* task = [[NSURLSession sharedSession]
-                      dataTaskWithURL:address
-                    completionHandler:^(NSData* data, NSURLResponse*, NSError* error) {
-                        if (data == nil || error != nil) {
-                            return;
-                        }
-                        NSImage* image = [[NSImage alloc] initWithData:data];
-                        if (image == nil) {
-                            return;
-                        }
-                        dispatch_async(dispatch_get_main_queue(), ^{
-                            if (opened && serial == artSerial && info.count > 0) {
-                                MPMediaItemArtwork* artwork = [[MPMediaItemArtwork alloc]
-                                        initWithBoundsSize:image.size
-                                            requestHandler:^NSImage*(CGSize) {
-                                                return image;
-                                            }];
-                                info[MPMediaItemPropertyArtwork] = artwork;
-                                [artwork release];
-                                publish();
-                            }
-                            [image release];
-                        });
-                    }];
-            [task resume];
         }
     }
 
@@ -97,7 +79,6 @@ namespace MediaControls::Backend {
             return;
         }
         @autoreleasepool {
-            artSerial++;
             [info removeAllObjects];
             if (track.id == 0 && track.title.empty()) {
                 publish();
@@ -109,10 +90,10 @@ namespace MediaControls::Backend {
             info[MPMediaItemPropertyAlbumTitle] = text(track.album);
             info[MPMediaItemPropertyPlaybackDuration] = @(track.duration);
             info[MPNowPlayingInfoPropertyMediaType] = @(MPNowPlayingInfoMediaTypeAudio);
-            publish();
-            if (!track.cover.empty()) {
-                fetch(track.cover, artSerial);
+            if (track.cover) {
+                artwork(track.cover->bytes);
             }
+            publish();
         }
     }
 
@@ -153,7 +134,6 @@ namespace MediaControls::Backend {
             [info release];
             info = nil;
             opened = false;
-            artSerial++;
         }
     }
 }

@@ -250,8 +250,8 @@ namespace MediaControls::Backend {
                 entry(&dict, "xesam:title", "s", [&track](Iter* value) { putString(value, track.title); });
                 entry(&dict, "xesam:artist", "as", [&track](Iter* value) { putStrings(value, track.artists); });
                 entry(&dict, "xesam:album", "s", [&track](Iter* value) { putString(value, track.album); });
-                if (!track.cover.empty()) {
-                    entry(&dict, "mpris:artUrl", "s", [&track](Iter* value) { putString(value, track.cover); });
+                if (track.cover && !track.cover->fileUri.empty()) {
+                    entry(&dict, "mpris:artUrl", "s", [&track](Iter* value) { putString(value, track.cover->fileUri); });
                 }
             }
             api.closeContainer(iter, &dict);

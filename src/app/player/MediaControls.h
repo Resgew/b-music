@@ -1,6 +1,12 @@
 #pragma once
 
+#include <memory>
+
+struct Pixels;
+
 namespace MediaControls {
+
+    std::shared_ptr<const Pixels> artwork();
 
     void start(void* window);
     void poll();

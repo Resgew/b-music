@@ -1,5 +1,6 @@
 #include "app/music/Downloads.h"
 #include "app/music/AudioTags.h"
+#include "app/music/CoverCache.h"
 #include "app/music/LocalTags.h"
 #include "app/music/MusicApi.h"
 #include "app/music/NcmFile.h"
@@ -380,15 +381,6 @@ namespace Downloads {
             return *out ? size * count : 0;
         }
 
-        size_t onMemory(char* data, size_t size, size_t count, void* user) {
-            std::string* out = (std::string*) user;
-            if (out->size() > (8u << 20)) {
-                return 0;
-            }
-            out->append(data, size * count);
-            return size * count;
-        }
-
         int onProgress(void* user, curl_off_t total, curl_off_t now, curl_off_t, curl_off_t) {
             Progress* progress = (Progress*) user;
             if (total > 0) {
@@ -406,27 +398,6 @@ namespace Downloads {
             curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 256L);
             curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 30L);
             curl_easy_setopt(curl, CURLOPT_USERAGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
-        }
-
-        std::string fetchCover(const std::string& url) {
-            if (url.empty()) {
-                return std::string();
-            }
-            std::string sized = url + (url.find('?') == std::string::npos ? "?" : "&") + "param=800y800";
-            CURL* curl = curl_easy_init();
-            if (curl == nullptr) {
-                return std::string();
-            }
-            std::string body;
-            configure(curl, sized);
-            curl_easy_setopt(curl, CURLOPT_TIMEOUT, 20L);
-            curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, &onMemory);
-            curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
-            CURLcode code = curl_easy_perform(curl);
-            long status = 0;
-            curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-            curl_easy_cleanup(curl);
-            return code == CURLE_OK && status < 400 ? body : std::string();
         }
 
         void fail(const std::shared_ptr<Progress>& progress, const std::string& error) {
@@ -477,7 +448,9 @@ namespace Downloads {
                 return;
             }
             progress->phase.store(PHASE_TAGGING);
-            info.cover = fetchCover(cover);
+            if (auto image = CoverCache::load(cover)) {
+                info.cover = image->bytes;
+            }
             if (!AudioTags::write(part, path, info)) {
                 std::filesystem::rename(part, path, error);
                 if (error) {

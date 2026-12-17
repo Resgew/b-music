@@ -1,9 +1,9 @@
 #include "ui/imgui/screens/shell/Covers.h"
+#include "app/music/CoverCache.h"
 #include "app/system/AsyncTasks.h"
 #include "app/system/Pixels.h"
 
 #include "ui/imgui/gl/UiGL.h"
-#include "ui/imgui/panel/UiHttp.h"
 #include "ui/imgui/panel/UiImages.h"
 
 #include <algorithm>
@@ -20,10 +20,6 @@ namespace Covers {
     namespace {
         constexpr int MAX_ACTIVE = 12;
         constexpr size_t MAX_ENTRIES = 256;
-        constexpr int OVERSAMPLE = 3;
-        constexpr int MIN_FETCH = 64;
-        constexpr int TIMEOUT_MS = 15000;
-        constexpr size_t MAX_BYTES = 4u << 20;
         constexpr int AMBIENT_SIZE = 64;
         constexpr int AMBIENT_BLUR = 6;
         constexpr int BLOB_SIZE = 48;
@@ -36,6 +32,7 @@ namespace Covers {
             std::string url;
             int pixels = 0;
             State state = State::Queued;
+            std::chrono::steady_clock::time_point retry;
             uint32_t id = 0;
             long long used = 0;
             long long seen = 0;
@@ -56,34 +53,7 @@ namespace Covers {
             return std::to_string(pixels) + "#" + url;
         }
 
-        std::string canonical(const std::string& url) {
-            static const std::string HOST = ".music.126.net/";
-            size_t scheme = url.find("://");
-            size_t host = url.find(HOST);
-            if (scheme == std::string::npos || host == std::string::npos || host < scheme + 4) {
-                return url;
-            }
-            size_t name = scheme + 3;
-            if (url[name] != 'p') {
-                return url;
-            }
-            for (size_t i = name + 1; i < host; i++) {
-                if (url[i] < '0' || url[i] > '9') {
-                    return url;
-                }
-            }
-            return "https://p1" + url.substr(host);
-        }
-
-        std::string sized(const std::string& url, int pixels, int tall) {
-            int fetch = std::max(MIN_FETCH, pixels * OVERSAMPLE);
-            int fetchTall = tall > 0 ? std::max(1, fetch * tall / std::max(1, pixels)) : fetch;
-            return url + (url.find('?') == std::string::npos ? "?" : "&") +
-                    "imageView&thumbnail=" + std::to_string(fetch) + "y" + std::to_string(fetchTall) + "&type=jpg";
-        }
-
-        std::shared_ptr<Pixels> shrink(const std::vector<unsigned char>& data, int pixels, int tall) {
-            std::shared_ptr<const Pixels> decoded = Pixels::decode(data.data(), data.size());
+        std::shared_ptr<Pixels> shrink(const std::shared_ptr<const Pixels>& decoded, int pixels, int tall) {
             if (!decoded || decoded->width <= 0 || decoded->height <= 0) {
                 return nullptr;
             }
@@ -203,9 +173,8 @@ namespace Covers {
             }
         }
 
-        std::vector<std::shared_ptr<Pixels>> ambientImages(const std::vector<unsigned char>& data) {
+        std::vector<std::shared_ptr<Pixels>> ambientImages(const std::shared_ptr<const Pixels>& decoded) {
             std::vector<std::shared_ptr<Pixels>> out;
-            std::shared_ptr<const Pixels> decoded = Pixels::decode(data.data(), data.size());
             if (!decoded || decoded->width <= 0 || decoded->height <= 0) {
                 return out;
             }
@@ -255,6 +224,15 @@ namespace Covers {
             }
         }
 
+        void touch(const std::string& key, Entry& entry) {
+            entry.used = ++clock;
+            entry.seen = frame;
+            if (entry.state == State::Failed && std::chrono::steady_clock::now() >= entry.retry) {
+                entry.state = State::Queued;
+                queue.push_back(key);
+            }
+        }
+
         void start(const std::string& key) {
             auto found = entries.find(key);
             if (found == entries.end() || found->second.state != State::Queued) {
@@ -262,20 +240,18 @@ namespace Covers {
             }
             found->second.state = State::Loading;
             active++;
-            std::string url = sized(found->second.url, found->second.pixels, found->second.tall);
+            std::string url = found->second.url;
             int pixels = found->second.pixels;
             int tall = found->second.tall;
             bool ambient = found->second.ambient;
             tasks->run(
                     [key, url, pixels, tall, ambient](std::stop_token stop) -> AsyncTasks::Continuation {
-                        std::vector<unsigned char> data;
-                        int status = 0;
                         std::vector<std::shared_ptr<Pixels>> images;
                         uint32_t tint = 0;
-                        if (UiHttp::get(url, {}, TIMEOUT_MS, MAX_BYTES, data, status, stop) && status == 200) {
+                        if (auto source = CoverCache::load(url, stop)) {
                             if (ambient) {
-                                images = ambientImages(data);
-                            } else if (std::shared_ptr<Pixels> image = shrink(data, pixels, tall)) {
+                                images = ambientImages(source->pixels);
+                            } else if (std::shared_ptr<Pixels> image = shrink(source->pixels, pixels, tall)) {
                                 images.push_back(image);
                             }
                             if (!images.empty()) {
@@ -300,6 +276,7 @@ namespace Covers {
                             }
                             entry->second.id = id;
                             entry->second.tint = tint;
+                            entry->second.retry = std::chrono::steady_clock::now() + std::chrono::seconds(30);
                             entry->second.state = id != 0 ? State::Ready : State::Failed;
                         };
                     },
@@ -308,6 +285,7 @@ namespace Covers {
                             active--;
                             auto entry = entries.find(key);
                             if (entry != entries.end()) {
+                                entry->second.retry = std::chrono::steady_clock::now() + std::chrono::seconds(30);
                                 entry->second.state = State::Failed;
                             }
                         };
@@ -319,7 +297,7 @@ namespace Covers {
         if (source.empty() || pixels <= 0) {
             return 0;
         }
-        std::string url = canonical(source);
+        std::string url = CoverCache::canonical(source);
         std::string key = keyOf(url, pixels);
         auto found = entries.find(key);
         if (found == entries.end()) {
@@ -332,8 +310,7 @@ namespace Covers {
             queue.push_back(key);
             return 0;
         }
-        found->second.used = ++clock;
-        found->second.seen = frame;
+        touch(key, found->second);
         return found->second.state == State::Ready ? found->second.id : 0;
     }
 
@@ -344,7 +321,7 @@ namespace Covers {
         if (width == height) {
             return texture(source, width);
         }
-        std::string url = canonical(source);
+        std::string url = CoverCache::canonical(source);
         std::string key = std::to_string(width) + "x" + std::to_string(height) + "#" + url;
         auto found = entries.find(key);
         if (found == entries.end()) {
@@ -358,8 +335,7 @@ namespace Covers {
             queue.push_back(key);
             return 0;
         }
-        found->second.used = ++clock;
-        found->second.seen = frame;
+        touch(key, found->second);
         return found->second.state == State::Ready ? found->second.id : 0;
     }
 
@@ -368,7 +344,7 @@ namespace Covers {
         if (source.empty()) {
             return out;
         }
-        std::string url = canonical(source);
+        std::string url = CoverCache::canonical(source);
         std::string key = "ambient#" + url;
         auto found = entries.find(key);
         if (found == entries.end()) {
@@ -382,8 +358,7 @@ namespace Covers {
             queue.push_back(key);
             return out;
         }
-        found->second.used = ++clock;
-        found->second.seen = frame;
+        touch(key, found->second);
         if (found->second.state != State::Ready) {
             return out;
         }
@@ -398,7 +373,7 @@ namespace Covers {
         if (url.empty() || pixels <= 0) {
             return 0;
         }
-        auto found = entries.find(keyOf(canonical(url), pixels));
+        auto found = entries.find(keyOf(CoverCache::canonical(url), pixels));
         return found != entries.end() && found->second.state == State::Ready ? found->second.tint : 0;
     }
 
