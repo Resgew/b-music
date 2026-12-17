@@ -7,6 +7,10 @@
 
 namespace Platform {
 
+#ifdef _WIN32
+    void registerAppIdentity();
+#endif
+
     struct Drive {
         std::filesystem::path root;
         std::uint64_t free = 0;

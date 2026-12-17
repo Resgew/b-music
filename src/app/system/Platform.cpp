@@ -9,6 +9,8 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
+#include <propkey.h>
+#include <winrt/base.h>
 #else
 #include <spawn.h>
 #include <sys/wait.h>
@@ -38,6 +40,64 @@ namespace Platform {
         }
 #endif
     }
+
+#ifdef _WIN32
+    namespace {
+        constexpr wchar_t APP_ID[] = L"BMusic.Desktop";
+
+        void registerShortcut(const wchar_t* executable) {
+            PWSTR programs = nullptr;
+            if (FAILED(SHGetKnownFolderPath(FOLDERID_Programs, KF_FLAG_CREATE, nullptr, &programs))) {
+                return;
+            }
+            auto path = std::filesystem::path(programs) / L"B Music.lnk";
+            CoTaskMemFree(programs);
+            winrt::com_ptr<IShellLinkW> link;
+            if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(link.put())))) {
+                return;
+            }
+            auto file = link.try_as<IPersistFile>();
+            auto properties = link.try_as<IPropertyStore>();
+            if (!file || !properties) {
+                return;
+            }
+            if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                if (FAILED(file->Load(path.c_str(), STGM_READWRITE))) {
+                    return;
+                }
+                PROPVARIANT value{};
+                properties->GetValue(PKEY_AppUserModel_ID, &value);
+                bool ours = value.vt == VT_LPWSTR && value.pwszVal && wcscmp(value.pwszVal, APP_ID) == 0;
+                PropVariantClear(&value);
+                wchar_t target[MAX_PATH]{};
+                if (FAILED(link->GetPath(target, MAX_PATH, nullptr, SLGP_RAWPATH))) {
+                    return;
+                }
+                bool same = _wcsicmp(target, executable) == 0;
+                if ((ours && same) || (!ours && !same)) {
+                    return;
+                }
+            }
+            PROPVARIANT id{};
+            id.vt = VT_LPWSTR;
+            id.pwszVal = const_cast<wchar_t*>(APP_ID);
+            if (SUCCEEDED(link->SetPath(executable)) && SUCCEEDED(properties->SetValue(PKEY_AppUserModel_ID, id)) &&
+                SUCCEEDED(properties->Commit()) && SUCCEEDED(file->Save(path.c_str(), TRUE))) {
+                SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, path.c_str(), nullptr);
+            }
+        }
+    }
+
+    void registerAppIdentity() {
+        SetCurrentProcessExplicitAppUserModelID(APP_ID);
+        wchar_t executable[MAX_PATH]{};
+        DWORD length = GetModuleFileNameW(nullptr, executable, MAX_PATH);
+        if (length && length < MAX_PATH && SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) {
+            registerShortcut(executable);
+            CoUninitialize();
+        }
+    }
+#endif
 
     std::filesystem::path musicFolder() {
 #ifdef _WIN32

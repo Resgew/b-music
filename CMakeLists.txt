@@ -240,6 +240,8 @@ file(GLOB_RECURSE SHELL_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/sr
 if (WIN32)
     list(FILTER SHELL_SOURCES EXCLUDE REGEX "/src/ui/imgui/screens/shell/(SdlWindow|ImGuiAppSdl)\\.cpp$")
     set(APP_RESOURCES src/app.rc)
+    set_source_files_properties(src/app.rc PROPERTIES COMPILE_DEFINITIONS
+            "B_MUSIC_FILE_VERSION=${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0;B_MUSIC_RC_VERSION=${PROJECT_VERSION}")
 else ()
     list(FILTER SHELL_SOURCES EXCLUDE REGEX "/src/ui/imgui/screens/shell/(BorderlessWindow|ResizeSurface|WindowShadow|ImGuiApp)\\.cpp$")
     set(APP_RESOURCES "")
