@@ -188,6 +188,12 @@ namespace MediaControls {
         return song && image && source == song->cover ? image->pixels : nullptr;
     }
 
+    bool artworkPending() {
+        auto song = Player::current();
+        return song && !song->cover.empty() &&
+                (source != song->cover || (!image && Clock::now() >= retry));
+    }
+
     void poll() {
         pollCover();
         if (!started) {

@@ -54,11 +54,12 @@ namespace TaskbarControls {
                 return;
             }
             BOOL enabled = next != nullptr;
-            if (!cover || !next) {
+            bool toggle = !cover || !next;
+            cover = std::move(next);
+            if (toggle) {
                 DwmSetWindowAttribute(host, DWMWA_FORCE_ICONIC_REPRESENTATION, &enabled, sizeof(enabled));
                 DwmSetWindowAttribute(host, DWMWA_HAS_ICONIC_BITMAP, &enabled, sizeof(enabled));
             }
-            cover = std::move(next);
             DwmInvalidateIconicBitmaps(host);
         }
 
@@ -231,7 +232,9 @@ namespace TaskbarControls {
             sentValid = false;
             return;
         }
-        setCover(MediaControls::artwork());
+        if (!MediaControls::artworkPending()) {
+            setCover(MediaControls::artwork());
+        }
         if (sinceMs(themeAt) >= THEME_POLL_MS) {
             themeAt = Clock::now();
             dark = systemDark();
@@ -264,7 +267,7 @@ namespace TaskbarControls {
     }
 
     bool thumbnail(LPARAM size) {
-        auto image = MediaControls::artwork();
+        auto image = cover;
         int side = std::min(HIWORD(size), LOWORD(size));
         if (!host || !image || side == 0) {
             return false;
