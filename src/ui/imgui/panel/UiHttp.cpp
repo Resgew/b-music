@@ -14,6 +14,7 @@
 #include <windows.h>
 #include <winhttp.h>
 #else
+#include <core/network/ca_bundle.hpp>
 #include <curl/curl.h>
 #endif
 
@@ -180,6 +181,7 @@ namespace UiHttp {
             return ((Sink*) user)->stop->stop_requested() ? 1 : 0;
         };
         curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+        b_music_base_ncm::apply_system_ca(curl);
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, list);
         curl_easy_setopt(curl, CURLOPT_USERAGENT, "Java/17");
         curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);

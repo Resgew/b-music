@@ -1,3 +1,4 @@
+#include <core/network/ca_bundle.hpp>
 #include <core/network/http.hpp>
 
 #include <curl/curl.h>
@@ -291,6 +292,7 @@ Result<HttpResponse> HttpClient::raw_request(
                    cfg.follow_redirects ? 1L : 0L);
   curl_easy_setopt(easy, CURLOPT_SSL_VERIFYPEER, cfg.verify_tls ? 1L : 0L);
   curl_easy_setopt(easy, CURLOPT_SSL_VERIFYHOST, cfg.verify_tls ? 2L : 0L);
+  apply_system_ca(easy);
   curl_easy_setopt(easy, CURLOPT_ACCEPT_ENCODING, "gzip, deflate");
 
   if (!cfg.proxy_url.empty()) {

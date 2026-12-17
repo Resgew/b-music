@@ -18,6 +18,7 @@ namespace PlayerBar {
     float top();
     void draw();
     void shield(bool active);
+    void closeOverflow();
 
     bool track(const std::string& id, float x, float y, float w, double position, double duration, float buffered,
                double& target, bool blocked);

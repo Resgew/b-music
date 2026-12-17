@@ -2,6 +2,7 @@
 #include "app/system/Config.h"
 #include "app/system/Platform.h"
 
+#include <core/network/ca_bundle.hpp>
 #include <curl/curl.h>
 
 #include <algorithm>
@@ -52,6 +53,7 @@ namespace ProxyHttp {
         }
         std::string proxy = routed ? Platform::systemProxy() : std::string();
         curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+        b_music_base_ncm::apply_system_ca(curl);
         curl_easy_setopt(curl, CURLOPT_PROXY, proxy.c_str());
         curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
         curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
@@ -81,6 +83,7 @@ namespace ProxyHttp {
         }
         std::string proxy = routed ? Platform::systemProxy() : std::string();
         curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+        b_music_base_ncm::apply_system_ca(curl);
         curl_easy_setopt(curl, CURLOPT_PROXY, proxy.c_str());
         curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
         curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);

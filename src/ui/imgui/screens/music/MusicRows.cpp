@@ -331,6 +331,16 @@ namespace MusicRows {
         return false;
     }
 
+    void badgeIcon(int shape, float cx, float cy, float size, uint32_t ink, bool filled, const std::string& count,
+                   uint32_t label) {
+        float iconSize = size * 1.15f;
+        if (count.empty()) {
+            SvgIcon::draw((SvgIcon::Shape) shape, cx, cy, iconSize, ink, filled);
+        } else {
+            SvgIcon::draw((SvgIcon::Shape) shape, cx, cy, iconSize, ink, filled, badgeOf(count, iconSize), label);
+        }
+    }
+
     float badgeReach(const std::string& count, float size) {
         if (count.empty()) {
             return 0.0f;

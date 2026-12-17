@@ -11,6 +11,7 @@
 #include "ui/imgui/panel/Icon.h"
 #include "ui/imgui/panel/NewUi.h"
 #include "ui/imgui/panel/UiCommon.h"
+#include "ui/imgui/panel/UiCursor.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiPageTransition.h"
 #include "ui/imgui/panel/UiRender.h"
@@ -20,6 +21,7 @@
 #include "ui/imgui/screens/lyrics/LyricFonts.h"
 #include "ui/imgui/screens/lyrics/LyricsView.h"
 #include "ui/imgui/screens/player/PlayerBar.h"
+#include "ui/imgui/screens/player/PlayerTools.h"
 #include "ui/imgui/screens/settings/AboutPage.h"
 #include "ui/imgui/screens/settings/FontPicker.h"
 #include "ui/imgui/screens/settings/ThemeManager.h"
@@ -28,6 +30,7 @@
 #include "ui/imgui/screens/shell/Hotkeys.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
 #include "ui/imgui/screens/shell/Page.h"
+#include "ui/imgui/screens/shell/Segments.h"
 #include "ui/imgui/screens/shell/SvgIcon.h"
 #include "ui/imgui/screens/theme/ThemeFonts.h"
 #include "ui/imgui/screens/theme/ThemeRuntime.h"
@@ -244,7 +247,7 @@ namespace SettingsScreen {
         void qualitySelect(bool download, float y, bool blocked, float width) {
             auto choice = std::make_shared<QualityChoice>(download);
             if (select(choice->owner, choice, y, blocked, width)) {
-                Account::refreshMembership();
+                Account::refreshQualityRights();
             }
         }
 
@@ -310,6 +313,17 @@ namespace SettingsScreen {
             toggle(
                     "settings#automix", [] { return Player::automix(); }, [](bool on) { Player::setAutomix(on); }, y,
                     blocked);
+        }
+
+        void controlRows(float y, bool blocked) {
+            Page::label("上一曲默认行为", y);
+            select("settings#previousAction",
+                   ModeBinding::mapped<Player::PreviousAction>(
+                           "settings#previousAction", [] { return Player::previousAction(); },
+                           [](Player::PreviousAction value) { Player::setPreviousAction(value); },
+                           {{Player::PreviousAction::Restart, "回到这一曲开头"},
+                            {Player::PreviousAction::Previous, "直接播放上一曲"}}),
+                   y, blocked, DEVICE_W);
         }
 
         void sourceRows(float y, bool blocked) {
@@ -760,10 +774,10 @@ namespace SettingsScreen {
                     [](bool on) { Appearance::setRememberWindow(on); }, y, blocked);
             y += Page::ROW_H;
 
-            Page::label("隐藏侧栏社区", y);
+            Page::label("隐藏社区功能", y);
             toggle(
-                    "settings#hideSidebarCommunity", [] { return Appearance::hideSidebarCommunity(); },
-                    [](bool on) { Appearance::setHideSidebarCommunity(on); }, y, blocked);
+                    "settings#hideCommunity", [] { return Appearance::hideCommunity(); },
+                    [](bool on) { Appearance::setHideCommunity(on); }, y, blocked);
         }
 
         void closeRows(float y, bool blocked) {
@@ -815,10 +829,142 @@ namespace SettingsScreen {
             groupPage("settings#general", covered, groups);
         }
 
+        constexpr float TOOL_GRIP_W = 22.0f;
+        constexpr float TOOL_ICON = 16.0f;
+        constexpr float TOOL_DRAG_START = 4.0f;
+        constexpr const char* TOOLS_CAPTION = "播放栏按钮";
+
+        struct ToolDrag {
+            int press = -1;
+            float pressY = 0.0f;
+            bool active = false;
+            int from = 0;
+            float grab = 0.0f;
+        };
+
+        ToolDrag toolDrag;
+        bool revealTools = false;
+
+        std::vector<PlayerTools::Entry> settingTools() {
+            std::vector<PlayerTools::Entry> out;
+            for (const PlayerTools::Entry& entry : PlayerTools::entries()) {
+                if (PlayerTools::supported(entry.tool)) {
+                    out.push_back(entry);
+                }
+            }
+            return out;
+        }
+
+        const std::vector<Segments::Item>& placeItems() {
+            static const std::vector<Segments::Item> items = {{(int) PlayerTools::Place::Bar, "显示"},
+                                                              {(int) PlayerTools::Place::Fold, "折叠"},
+                                                              {(int) PlayerTools::Place::Hidden, "隐藏"}};
+            return items;
+        }
+
+        float toolGrabWidth() {
+            return std::max(0.0f, Page::controlRight() - Segments::width(placeItems()) - 12.0f - Page::columnLeft());
+        }
+
+        void toolRow(const PlayerTools::Entry& entry, float y, bool blocked, bool lifted, bool hovered) {
+            float x = Page::columnLeft();
+            float cy = y + Page::ROW_H * 0.5f;
+            if (lifted) {
+                UiRender::roundRect(x, y, Page::columnWidth(), Page::ROW_H, Page::CARD_RADIUS,
+                                    UiTheme::surfaceRaised());
+                UiRender::outline(x, y, Page::columnWidth(), Page::ROW_H, Page::CARD_RADIUS,
+                                  UiTheme::border(UiTheme::outlineSoft()));
+            }
+            uint32_t grip = lifted || hovered ? UiTheme::textSecondary() : UiTheme::textFaint();
+            UiWidgets::icon(Ui::glyph(Icon::GRIP), x + 16.0f + 6.0f, cy, grip, 12.0f);
+            float iconX = x + 16.0f + TOOL_GRIP_W + TOOL_ICON * 0.5f;
+            SvgIcon::draw((SvgIcon::Shape) PlayerTools::shape(entry.tool), iconX, cy, TOOL_ICON,
+                          UiTheme::textSecondary());
+            UiRender::textY(PlayerTools::name(entry.tool), iconX + TOOL_ICON * 0.5f + 10.0f, y, Page::ROW_H,
+                            UiTheme::textPrimary(), UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
+            float segW = Segments::width(placeItems());
+            int place = Segments::draw("settings#tool#" + std::to_string((int) entry.tool), (int) entry.place,
+                                       placeItems(), Page::controlRight() - segW,
+                                       y + (Page::ROW_H - Segments::HEIGHT) * 0.5f, blocked || lifted);
+            if (place != (int) entry.place) {
+                PlayerTools::place(entry.tool, (PlayerTools::Place) place);
+            }
+        }
+
+        void toolRows(float y, bool blocked) {
+            std::vector<PlayerTools::Entry> tools = settingTools();
+            int count = (int) tools.size();
+            float x = Page::columnLeft();
+            float grabW = toolGrabWidth();
+            if (!toolDrag.active) {
+                if (!blocked && NewUi::pendingClick && !NewUi::clickConsumed) {
+                    int index = (int) std::floor((NewUi::mouseY - y) / Page::ROW_H);
+                    if (index >= 0 && index < count &&
+                        NewUi::hit(x, y + (float) index * Page::ROW_H, grabW, Page::ROW_H)) {
+                        toolDrag.press = index;
+                        toolDrag.pressY = NewUi::mouseY;
+                    }
+                }
+                if (!NewUi::mouseDown && !NewUi::pendingClick) {
+                    toolDrag.press = -1;
+                }
+                if (toolDrag.press >= 0 && toolDrag.press < count && NewUi::mouseDown &&
+                    std::fabs(NewUi::mouseY - toolDrag.pressY) > TOOL_DRAG_START) {
+                    toolDrag.active = true;
+                    toolDrag.from = toolDrag.press;
+                    toolDrag.grab = toolDrag.pressY - (y + (float) toolDrag.from * Page::ROW_H);
+                }
+            }
+            if (!toolDrag.active || count < 2) {
+                toolDrag.active = false;
+                for (int i = 0; i < count; i++) {
+                    float rowY = y + (float) i * Page::ROW_H;
+                    bool hovered = !blocked && NewUi::hit(x, rowY, grabW, Page::ROW_H);
+                    if (hovered) {
+                        UiCursor::hand();
+                    }
+                    toolRow(tools[(size_t) i], rowY, blocked, false, hovered);
+                }
+                return;
+            }
+            int from = std::min(toolDrag.from, count - 1);
+            float dragY = std::clamp(NewUi::mouseY - toolDrag.grab, y, y + (float) (count - 1) * Page::ROW_H);
+            int to = std::clamp((int) std::lround((dragY - y) / Page::ROW_H), 0, count - 1);
+            for (int i = 0; i < count; i++) {
+                if (i == from) {
+                    continue;
+                }
+                int slot = i;
+                if (from < to && i > from && i <= to) {
+                    slot = i - 1;
+                } else if (from > to && i >= to && i < from) {
+                    slot = i + 1;
+                }
+                toolRow(tools[(size_t) i], y + (float) slot * Page::ROW_H, true, false, false);
+            }
+            toolRow(tools[(size_t) from], dragY, true, true, true);
+            UiCursor::hand();
+            if (!NewUi::mouseDown) {
+                toolDrag = ToolDrag();
+                if (to != from) {
+                    PlayerTools::move(tools[(size_t) from].tool, tools[(size_t) to].tool);
+                }
+            }
+        }
+
+        void toolResetRows(float y, bool blocked) {
+            Page::label("恢复默认按钮", y);
+            if (action("settings#resetTools", "恢复", Icon::REFRESH, y, blocked)) {
+                PlayerTools::restore();
+            }
+        }
+
         void lookSection(bool covered) {
             std::vector<Group> groups = {{"样式", 4, styleRows},
                                          {"主题切换", ThemeRuntime::followsSystem() ? 3 : 1, systemThemeRows},
-                                         {"颜色", 2, colorRows}};
+                                         {"颜色", 2, colorRows},
+                                         {TOOLS_CAPTION, (int) settingTools().size(), toolRows},
+                                         {nullptr, 1, toolResetRows}};
             const char* caption = "主题设置";
             for (const ThemeRows& kind : THEME_ROWS) {
                 int rows = ThemeManager::settingCount(kind.type);
@@ -829,6 +975,18 @@ namespace SettingsScreen {
             }
             groups.push_back({"主题效果", 2, themeEffectRows});
             groups.push_back({"窗口和侧栏", 3, windowRows});
+            if (revealTools) {
+                revealTools = false;
+                float offset = 0.0f;
+                for (const Group& group : groups) {
+                    if (group.caption == TOOLS_CAPTION) {
+                        break;
+                    }
+                    offset += (group.caption != nullptr ? Page::CAPTION_H : 0.0f) + (float) group.rows * Page::ROW_H +
+                            Page::GAP;
+                }
+                Page::scrollTo("settings#look", offset);
+            }
             groupPage("settings#look", covered, groups);
         }
 
@@ -856,6 +1014,7 @@ namespace SettingsScreen {
                     groupPage("settings#playback", covered,
                               {{"音质和设备", 2, outputRows},
                                {"效果", 3, effectRows},
+                               {"播放控制", 1, controlRows},
                                {"音源", 1, sourceRows},
                                {"漫游", 1, roamRows}});
                     break;
@@ -894,5 +1053,11 @@ namespace SettingsScreen {
         Page::Column column(mainX());
         drawSection(sections.page, covered);
         sections.end();
+    }
+
+    void showPlayerTools() {
+        MainWindow::showSettings();
+        sections.go(SECTION_LOOK);
+        revealTools = true;
     }
 }

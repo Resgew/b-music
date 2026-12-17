@@ -57,25 +57,6 @@ namespace Player {
         Mode playMode = Mode::Loop;
         Quality preferred = Quality::Exhigh;
 
-        struct QualityState {
-            enum class Status { Idle, Loading, Ready, Failed };
-            static constexpr int delays[] = {3, 15, 60};
-
-            std::int64_t song = 0;
-            MusicSearch::QualityLimits limits;
-            unsigned serial = 0;
-            Status status = Status::Idle;
-            std::chrono::steady_clock::time_point retryAt;
-            size_t failures = 0;
-
-            void reset() {
-                unsigned next = serial + 1;
-                *this = {};
-                serial = next;
-            }
-        };
-
-        QualityState access;
         std::string delivered;
         bool trialClip = false;
         std::string likeLabel;
@@ -138,6 +119,7 @@ namespace Player {
         Blend blend;
         std::shared_ptr<MediaSession> fading;
         bool automixEnabled = false;
+        PreviousAction prevAction = PreviousAction::Restart;
         bool official = false;
 
         bool special(Mode value) {
@@ -291,83 +273,9 @@ namespace Player {
             return std::nullopt;
         }
 
-        bool allowed(Quality value, std::string_view level) {
-            if (level == "none") {
-                return false;
-            }
-            auto maximum = qualityOf(level);
-            return !maximum || value <= *maximum;
-        }
-
         std::string levelName(const std::string& key) {
             auto value = qualityOf(key);
             return value ? qualityName(*value) : "";
-        }
-
-        const MusicSearch::QualityLimits* qualitySource() {
-            const auto* song = current();
-            if (!song || !song->file.empty() || song->id <= 0 || Account::restoring()) {
-                return nullptr;
-            }
-            auto sessionId = MusicApi::sessionId();
-            if (song->id == access.song && access.limits.session == sessionId) {
-                return &access.limits;
-            }
-            return song->limits.session == sessionId ? &song->limits : nullptr;
-        }
-
-        void refreshQuality(bool opening = false) {
-            using Status = QualityState::Status;
-            const auto* song = current();
-            if (!song || song->id <= 0 || !song->file.empty() || Account::restoring() || !MusicApi::ready()) {
-                if (access.song) {
-                    access.reset();
-                }
-                return;
-            }
-            const auto id = song->id;
-            const auto sessionId = MusicApi::sessionId();
-            if (access.song != id || access.limits.session != sessionId) {
-                access.reset();
-                access.song = id;
-                access.limits.session = sessionId;
-                if (song->limits.session == sessionId && !song->limits.play.empty()) {
-                    access.limits = song->limits;
-                    access.status = Status::Ready;
-                }
-            }
-            if (access.status == Status::Ready || access.status == Status::Loading) {
-                return;
-            }
-            constexpr size_t retries = std::size(QualityState::delays);
-            if (access.status == Status::Failed &&
-                (std::chrono::steady_clock::now() < access.retryAt || (!opening && access.failures > retries))) {
-                return;
-            }
-            access.status = Status::Loading;
-            unsigned serial = ++access.serial;
-            MusicApi::request<b_music_base_ncm::MusicDetail>(
-                    [id](MusicApi::Client& client) { return client.get_song_detail(id); },
-                    [id, sessionId, serial](MusicApi::Result<b_music_base_ncm::MusicDetail> result) {
-                        const auto* track = current();
-                        if (serial != access.serial) {
-                            return;
-                        }
-                        if (Account::restoring() || sessionId != MusicApi::sessionId() || !track || track->id != id ||
-                            !track->file.empty()) {
-                            access.reset();
-                            return;
-                        }
-                        if (!result || !result->is_success || result->song_id != id) {
-                            access.status = Status::Failed;
-                            int delay = QualityState::delays[std::min(access.failures++, retries - 1)];
-                            access.retryAt = std::chrono::steady_clock::now() + std::chrono::seconds(delay);
-                            return;
-                        }
-                        access.status = Status::Ready;
-                        access.limits = {sessionId, result->play_level};
-                        list[at].limits = access.limits;
-                    });
         }
 
         void report(const char* end) {
@@ -609,6 +517,7 @@ namespace Player {
             data["playbackSpeed"] = playbackSpeed;
             data["unblock"] = unblockEnabled;
             data["automix"] = automixEnabled;
+            data["previousAction"] = (int) prevAction;
             data["volumeBalance"] = balanceEnabled;
             data["outputDevice"] = outputName;
             data["playMode"] = (int) playMode;
@@ -1039,6 +948,8 @@ namespace Player {
         playbackSpeed = std::clamp(data.value("playbackSpeed", 1.0), 0.5, 2.0);
         unblockEnabled = data.value("unblock", true);
         automixEnabled = data.value("automix", false);
+        prevAction = (PreviousAction) std::clamp(data.value("previousAction", (int) PreviousAction::Restart), 0,
+                                                 PREVIOUS_ACTION_COUNT - 1);
         balanceEnabled = data.value("volumeBalance", false);
         outputName = data.value("outputDevice", std::string());
         playMode = (Mode) std::clamp(data.value("playMode", (int) Mode::Loop), 0, MODE_COUNT - 1);
@@ -1063,7 +974,6 @@ namespace Player {
 
     void poll() {
         MediaControls::poll();
-        refreshQuality();
         MediaSession::reap(false);
         AudioOutput::revive();
         tend();
@@ -1090,7 +1000,6 @@ namespace Player {
     }
 
     void stop() {
-        access.reset();
         listen();
         report("ui");
         saveQueue();
@@ -1241,7 +1150,6 @@ namespace Player {
     }
 
     void clear() {
-        access.reset();
         listen();
         report("ui");
         if (special(playMode)) {
@@ -1307,7 +1215,7 @@ namespace Player {
     }
 
     void previous() {
-        if (session && position() > 3.0) {
+        if (prevAction == PreviousAction::Restart && session && position() > 3.0) {
             seek(0.0);
             return;
         }
@@ -1443,6 +1351,18 @@ namespace Player {
 
     void setAutomix(bool value) {
         automixEnabled = value;
+        persist();
+    }
+
+    PreviousAction previousAction() {
+        return prevAction;
+    }
+
+    void setPreviousAction(PreviousAction value) {
+        if (value == prevAction) {
+            return;
+        }
+        prevAction = value;
         persist();
     }
 
@@ -1599,29 +1519,8 @@ namespace Player {
         return preferred;
     }
 
-    void requestQuality() {
-        refreshQuality(true);
-    }
-
-    bool canPlayQuality(Quality value) {
-        const auto* source = qualitySource();
-        return !source || allowed(value, source->play);
-    }
-
     bool canSetQuality(Quality value) {
-        Quality limit = Quality::Jymaster;
-        switch (Account::profile().membership) {
-            case Account::Membership::Free: limit = Quality::Exhigh; break;
-            case Account::Membership::Package: limit = Quality::Lossless; break;
-            case Account::Membership::Vip: limit = Quality::Jyeffect; break;
-            default: return true;
-        }
-        if (value <= limit) {
-            return true;
-        }
-        const auto* source = qualitySource();
-        auto granted = source ? qualityOf(source->play) : std::nullopt;
-        return granted && value <= *granted;
+        return Account::canUseQuality((AudioLevel) value);
     }
 
     void setQuality(Quality value) {

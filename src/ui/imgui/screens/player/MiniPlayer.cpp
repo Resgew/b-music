@@ -19,6 +19,7 @@
 #include "ui/imgui/screens/account/LoginDialog.h"
 #include "ui/imgui/screens/music/MusicMenus.h"
 #include "ui/imgui/screens/music/MusicRows.h"
+#include "ui/imgui/screens/player/PlayerBar.h"
 #include "ui/imgui/screens/player/QueuePanel.h"
 #include "ui/imgui/screens/player/VolumePopup.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
@@ -288,6 +289,7 @@ namespace MiniPlayer {
         changed = true;
         QueuePanel::close();
         VolumePopup::close();
+        PlayerBar::closeOverflow();
         NewUi::closeMenu();
     }
 

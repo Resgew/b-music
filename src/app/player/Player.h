@@ -13,10 +13,12 @@ namespace Player {
     enum class Mode { Order, Loop, Single, Shuffle, Heart, Roam };
     enum class Taste { Default, Familiar, Explore };
     enum class Quality { Standard, Higher, Exhigh, Lossless, Hires, Jyeffect, Sky, Jymaster };
+    enum class PreviousAction { Restart, Previous };
 
     constexpr int MODE_COUNT = 6;
     constexpr int TASTE_COUNT = 3;
     constexpr int QUALITY_COUNT = 8;
+    constexpr int PREVIOUS_ACTION_COUNT = 2;
 
     void start();
     void poll();
@@ -59,6 +61,8 @@ namespace Player {
     void setFade(bool value);
     bool automix();
     void setAutomix(bool value);
+    PreviousAction previousAction();
+    void setPreviousAction(PreviousAction value);
     double speed();
     bool unblock();
     void setUnblock(bool value);
@@ -81,8 +85,6 @@ namespace Player {
 
     Quality quality();
     void setQuality(Quality value);
-    void requestQuality();
-    bool canPlayQuality(Quality value);
     bool canSetQuality(Quality value);
     const char* qualityName(Quality value);
     const std::string& level();

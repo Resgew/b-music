@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -376,6 +377,16 @@ struct PersonalizedPlaylist {
 struct PersonalizedPlaylistResult {
   int code = -1;
   std::vector<PersonalizedPlaylist> playlists;
+};
+
+enum class QualityAccess : std::uint8_t { Unknown, Allowed, Denied };
+
+struct AccountQualityRights {
+  using Levels = std::array<QualityAccess,
+                            static_cast<std::size_t>(AudioLevel::Jymaster) + 1>;
+  Levels levels{};
+  std::int64_t expires_in_ms = 0;
+  bool complete = false;
 };
 
 struct VipPackageInfo {

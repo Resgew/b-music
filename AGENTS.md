@@ -51,6 +51,7 @@ flowchart TD
 | `src/core/cookie/session_importer.cpp` | 零 SQLite 依赖直接读取运行中网易云桌面端 `Cookies`（SQLite3 B-Tree + `-wal` 日志帧合并 + DPAPI `LocalPrefs.json` + AES-256-GCM `v10`/`v20` 解密） |
 | `src/core/network/websocket.cpp` | 基于 libcurl `CONNECT_ONLY` 自建的最小 WebSocket 客户端（握手、掩码帧、分片、ping/pong），因为内置 curl 关闭了 WebSocket 支持 |
 | `src/core/network/http_client.cpp` | 基于 `libcurl`（Windows 原生 Schannel TLS）的 HTTP 客户端，自动封装 `WEAPI`/`EAPI`/`XEAPI` 请求头、维护 `XEAPI` 动态会话（`x-encr-ssid` / `x-encr-sskey`）并自动解密 `e_r` 响应 |
+| `src/core/network/ca_bundle.cpp` | Linux 版 libcurl 用 mbedTLS 且编译时不带证书，运行时按 `CURL_CA_BUNDLE`、`SSL_CERT_FILE` 和常见发行版路径找系统 CA 证书文件（只找一次）；所有 `curl_easy_init` 之后都要调用 `apply_system_ca`，Windows（Schannel）和 macOS（系统 curl）上不做处理 |
 | `src/core/im/nim_chatroom.cpp` | 网易云信 Web 聊天室客户端（LBS 取地址、socket.io 0.9、IM 登录 2_3、聊天室登录 13_2、心跳、消息 ACK、断线重连），一起听房间消息走这里；appKey 取自 `cloudmusic.dll`，凭证来自 `/api/middle/im/token/get` |
 | `src/core/lyric/lyric_parser.cpp` | 原文 LRC + 翻译 + 罗马音 + YRC 逐字歌词融合解析、Levenshtein 对齐、间奏插入、CJK/拖长音标记与时间二分查找 |
 | `src/core/unblock/unblock_provider.cpp` | 无版权/灰歌三方音源回退（酷我先试 DES `convert_url2`，再试 `convert_url3`；`GDStudio`、`Toubiec` 实测已失效），播放器在官方链接为空时调用 |

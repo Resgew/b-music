@@ -85,6 +85,8 @@ namespace MusicRows {
     bool heartButton(const std::string& id, bool liked, float cx, float cy, float size, bool blocked,
                      const std::string& note = std::string(), const std::string& count = std::string());
     bool commentButton(const std::string& id, float cx, float cy, float size, bool blocked, const std::string& count);
+    void badgeIcon(int shape, float cx, float cy, float size, uint32_t ink, bool filled, const std::string& count,
+                   uint32_t label);
     float badgeReach(const std::string& count, float size);
     bool badgeButton(const std::string& id, int shape, const std::string& hint, const std::string& count, float cx,
                      float cy, float size, uint32_t rest, uint32_t hover, bool blocked);

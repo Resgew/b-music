@@ -11,17 +11,6 @@ namespace MusicApi {
         std::shared_ptr<Client> instance;
         std::unique_ptr<AsyncTasks> tasks;
         std::uint64_t generation = 0;
-        thread_local std::uint64_t requestSession = 0;
-
-        struct RequestScope {
-            std::uint64_t previous;
-
-            explicit RequestScope(std::uint64_t id) : previous(std::exchange(requestSession, id)) {}
-
-            ~RequestScope() {
-                requestSession = previous;
-            }
-        };
 
         void restoreSession() {
             std::optional<std::string> sealed = Store::load(SESSION);
@@ -75,28 +64,12 @@ namespace MusicApi {
         return generation;
     }
 
-    std::uint64_t requestSessionId() {
-        return requestSession;
-    }
-
     void post(Work work, AsyncTasks::Failure fail) {
         if (!instance || !tasks || !work) {
             return;
         }
-        auto id = generation;
-        tasks->run(
-                [target = instance, id, work = std::move(work)](std::stop_token stop) -> AsyncTasks::Continuation {
-                    RequestScope scope(id);
-                    auto next = work(*target, stop);
-                    if (!next) {
-                        return nullptr;
-                    }
-                    return [id, next = std::move(next)] {
-                        RequestScope scope(id);
-                        next();
-                    };
-                },
-                std::move(fail));
+        tasks->run([target = instance, work = std::move(work)](std::stop_token stop) { return work(*target, stop); },
+                   std::move(fail));
     }
 
     bool hasSession() {

@@ -322,18 +322,28 @@ namespace MainWindow {
                     page == PAGE_MV || page == PAGE_SETTINGS || page >= PLAYLIST_PAGES;
         }
 
-        bool pageAllowed(int page) {
-            return Account::signedIn() || publicPage(page);
+        bool communityPage(int page) {
+            if (page == PAGE_FOLLOW || page == PAGE_MESSAGES) {
+                return true;
+            }
+            if (page >= DETAIL_PAGES) {
+                auto route = detailRoutes.find(page);
+                return route != detailRoutes.end() && route->second.first == DETAIL_EVENT;
+            }
+            return false;
         }
 
-        bool communityPage(int page) {
-            return page == PAGE_FOLLOW;
+        bool pageAllowed(int page) {
+            if (Appearance::hideCommunity() && communityPage(page)) {
+                return false;
+            }
+            return Account::signedIn() || publicPage(page);
         }
 
         std::vector<Group> groups() {
             std::vector<Group> all;
             bool signedIn = Account::signedIn();
-            bool hideCommunity = Appearance::hideSidebarCommunity();
+            bool hideCommunity = Appearance::hideCommunity();
             std::vector<Item> discover;
             for (const Item& item : DISCOVER) {
                 if ((!signedIn && !publicPage(item.page)) || (hideCommunity && communityPage(item.page))) {
@@ -682,7 +692,7 @@ namespace MainWindow {
             searchButton(backX + BUTTON_SIZE + SEARCH_GAP, y);
             recognizeButton(backX + (BUTTON_SIZE + SEARCH_GAP) * 2.0f, y);
             float settingsX = backX + (BUTTON_SIZE + SEARCH_GAP) * 3.0f;
-            if (Account::signedIn()) {
+            if (Account::signedIn() && !Appearance::hideCommunity()) {
                 messagesButton(settingsX, y);
                 settingsX += BUTTON_SIZE + SEARCH_GAP;
             }
@@ -1329,6 +1339,9 @@ namespace MainWindow {
     }
 
     void showEvent(std::int64_t id) {
+        if (Appearance::hideCommunity()) {
+            return;
+        }
         if (id > 0) {
             navigate(detailPage(DETAIL_EVENT, id));
         }
@@ -1336,6 +1349,10 @@ namespace MainWindow {
 
     void showDaily() {
         navigate(detailPage(DETAIL_DAILY, 1));
+    }
+
+    void showSettings() {
+        navigate(PAGE_SETTINGS);
     }
 
     void showAlbum(std::int64_t id) {
@@ -1369,6 +1386,9 @@ namespace MainWindow {
     }
 
     void showMessages(std::int64_t user) {
+        if (Appearance::hideCommunity()) {
+            return;
+        }
         if (!Account::signedIn()) {
             LoginDialog::open();
             return;
@@ -1592,7 +1612,9 @@ namespace MainWindow {
 
     void draw() {
         FileDialog::poll();
-        Messages::tick(pages.page == PAGE_MESSAGES, MessagesPage::active());
+        if (!Appearance::hideCommunity()) {
+            Messages::tick(pages.page == PAGE_MESSAGES, MessagesPage::active());
+        }
         Together::tick();
         UiRender::reset();
         titleControls.clear();

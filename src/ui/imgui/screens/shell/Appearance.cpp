@@ -155,12 +155,19 @@ namespace Appearance {
         Config::save();
     }
 
-    bool hideSidebarCommunity() {
-        return Json::boolean(Config::data(), "hideSidebarCommunity", false);
+    bool hideCommunity() {
+        const nlohmann::json& doc = Config::data();
+        if (doc.is_object()) {
+            if (auto it = doc.find("hideCommunity"); it != doc.end() && it->is_boolean()) {
+                return it->get<bool>();
+            }
+        }
+        return Json::boolean(doc, "hideSidebarCommunity", false);
     }
 
-    void setHideSidebarCommunity(bool on) {
-        Config::data()["hideSidebarCommunity"] = on;
+    void setHideCommunity(bool on) {
+        Config::data()["hideCommunity"] = on;
+        Config::data().erase("hideSidebarCommunity");
         Config::save();
     }
 

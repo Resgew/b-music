@@ -26,7 +26,6 @@ namespace MusicApi {
     Client& client();
     void setClient(std::shared_ptr<Client> client);
     std::uint64_t sessionId();
-    std::uint64_t requestSessionId();
     void post(Work work, AsyncTasks::Failure fail);
     bool hasSession();
     std::string describe(const b_music_base_ncm::Error& error);

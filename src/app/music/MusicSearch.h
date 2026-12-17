@@ -13,11 +13,6 @@ namespace b_music_base_ncm {
 
 namespace MusicSearch {
 
-    struct QualityLimits {
-        std::uint64_t session = 0;
-        std::string play;
-    };
-
     struct Song {
         std::int64_t id = 0;
         std::string name;
@@ -33,7 +28,6 @@ namespace MusicSearch {
         bool vip = false;
         std::vector<std::string> lyric;
         std::string file;
-        QualityLimits limits;
     };
 
     Song songFrom(const b_music_base_ncm::MusicDetail& detail);

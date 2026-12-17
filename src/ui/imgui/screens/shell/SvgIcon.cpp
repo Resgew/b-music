@@ -30,6 +30,7 @@ namespace SvgIcon {
         constexpr int MORPH_KEY = 1000;
         constexpr int CHEVRON_KEY = 3000;
         constexpr int CHEVRON_STEPS = 16;
+        constexpr int CHEVRON_FLIP_KEY = 4000;
 
         std::map<std::tuple<int, int, bool, int>, uint32_t> textures;
         NSVGrasterizer* rasterizer = nullptr;
@@ -276,6 +277,15 @@ namespace SvgIcon {
                     "</svg>";
         }
 
+        std::string chevronFlipSource(float open, int pixels, float stroke) {
+            float angle = 180.0f * open;
+            char body[160];
+            std::snprintf(body, sizeof(body), "<path transform=\"rotate(%.3f 12 12)\" d=\"m18 15-6-6-6 6\"/>", angle);
+            return R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width=")" +
+                    strokeFor(pixels, stroke, unit()) + R"(" stroke-linecap="round" stroke-linejoin="round">)" + body +
+                    "</svg>";
+        }
+
         void releaseBadges() {
             for (auto& [name, composite] : badges) {
                 for (uint32_t id : {composite.id, composite.textId}) {
@@ -488,6 +498,23 @@ namespace SvgIcon {
         }
         nsvgDelete(image);
         return rgba;
+    }
+
+    void chevronFlip(float open, float cx, float cy, float size, uint32_t color, float stroke) {
+        float k = UiRender::uiScale * UiRender::pixelScale();
+        int pixels = std::max(1, (int) std::lround(size * k));
+        int step = (int) std::lround(std::clamp(open, 0.0f, 1.0f) * CHEVRON_STEPS);
+        std::tuple<int, int, bool, int> key{CHEVRON_FLIP_KEY + step, pixels, false, strokeKey(pixels, stroke, unit())};
+        uint32_t id = 0;
+        auto found = textures.find(key);
+        if (found != textures.end()) {
+            id = found->second;
+        } else {
+            id = rasterize(key, chevronFlipSource((float) step / CHEVRON_STEPS, pixels, stroke), pixels);
+        }
+        if (id != 0) {
+            place(id, pixels, cx, cy, color);
+        }
     }
 
     void shutdown() {

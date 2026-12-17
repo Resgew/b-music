@@ -23,6 +23,8 @@ namespace Account {
     bool restoring();
     const Profile& profile();
     void refreshMembership();
+    void refreshQualityRights();
+    bool canUseQuality(b_music_base_ncm::AudioLevel level);
     void openWeb(const std::string& path);
     void updateProfile(const std::string& nickname, const std::string& avatar);
     void start();

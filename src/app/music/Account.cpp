@@ -16,11 +16,22 @@ namespace Account {
 
     namespace {
         using Clock = std::chrono::steady_clock;
+        using b_music_base_ncm::AccountQualityRights;
         const char* const IMPORTED = "sessionImported";
 
         Profile current;
         bool checking = false;
         Clock::time_point refreshAt;
+
+        struct QualityState {
+            AccountQualityRights rights;
+            std::uint64_t session = 0;
+            bool loaded = false;
+            Clock::time_point refreshAt;
+        };
+
+        QualityState quality;
+        unsigned qualitySerial = 0;
 
         Profile profileOf(const b_music_base_ncm::LoginProfile& login) {
             Profile out;
@@ -61,6 +72,8 @@ namespace Account {
             current = profileOf(login);
             refreshAt = {};
             refreshMembership();
+            quality = {};
+            refreshQualityRights();
             Library::refresh();
         }
     }
@@ -101,6 +114,61 @@ namespace Account {
                         }
                     }
                 });
+    }
+
+    void refreshQualityRights() {
+        if (!signedIn() || restoring() || !MusicApi::ready()) {
+            return;
+        }
+        const auto session = MusicApi::sessionId();
+        if (quality.session == session && Clock::now() < quality.refreshAt) {
+            return;
+        }
+        if (quality.session != session) {
+            quality = {};
+            quality.session = session;
+        }
+        quality.refreshAt = Clock::time_point::max();
+        unsigned serial = ++qualitySerial;
+        MusicApi::request<AccountQualityRights>(
+                [](MusicApi::Client& client) { return client.get_account_quality_rights(); },
+                [session, serial, user = current.userId](MusicApi::Result<AccountQualityRights> result) {
+                    if (serial != qualitySerial || session != MusicApi::sessionId() || user != current.userId) {
+                        return;
+                    }
+                    using namespace std::chrono;
+                    milliseconds delay = seconds(5);
+                    if (result) {
+                        quality.rights = *result;
+                        quality.loaded = true;
+                        if (result->complete) {
+                            delay = minutes(5);
+                        }
+                        if (result->expires_in_ms > 0) {
+                            delay = std::min(delay, milliseconds(result->expires_in_ms));
+                        }
+                    }
+                    quality.refreshAt = Clock::now() + delay;
+                });
+    }
+
+    bool canUseQuality(b_music_base_ncm::AudioLevel level) {
+        using b_music_base_ncm::AudioLevel;
+        using b_music_base_ncm::QualityAccess;
+        if (!signedIn() || restoring()) {
+            return true;
+        }
+        auto index = (size_t) level;
+        if (level > AudioLevel::Hires && quality.loaded && quality.session == MusicApi::sessionId() &&
+            index < quality.rights.levels.size() && quality.rights.levels[index] != QualityAccess::Unknown) {
+            return quality.rights.levels[index] == QualityAccess::Allowed;
+        }
+        switch (current.membership) {
+            case Membership::Free: return level <= AudioLevel::Exhigh;
+            case Membership::Package: return level <= AudioLevel::Lossless;
+            case Membership::Vip: return level <= AudioLevel::Jyeffect;
+            default: return true;
+        }
     }
 
     void openWeb(const std::string& path) {
@@ -172,6 +240,7 @@ namespace Account {
         }
         bool imported = Json::boolean(Config::data(), IMPORTED);
         current = {};
+        quality = {};
         Checkin::clear();
         ::Profile::clear();
         Library::clear();

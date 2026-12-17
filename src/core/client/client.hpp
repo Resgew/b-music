@@ -85,6 +85,7 @@ public:
   Result<bool> logout();
 
   Result<VipInfoResult> get_vip_info();
+  Result<AccountQualityRights> get_account_quality_rights();
   Result<std::string> get_sso_login_token();
 
   Result<std::string> create_qrcode_key();

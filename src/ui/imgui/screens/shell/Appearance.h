@@ -35,8 +35,8 @@ namespace Appearance {
     bool traySupported();
     bool closeToTray();
     void setCloseToTray(bool on);
-    bool hideSidebarCommunity();
-    void setHideSidebarCommunity(bool on);
+    bool hideCommunity();
+    void setHideCommunity(bool on);
 
     std::string windowTitle();
 }

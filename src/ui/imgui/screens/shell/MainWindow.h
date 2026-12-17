@@ -40,6 +40,7 @@ namespace MainWindow {
     void showMv(std::int64_t id);
     void showSong(const MusicSearch::Song& song, bool details = false);
     void showDaily();
+    void showSettings();
     void showEvent(std::int64_t id);
     void showAlbum(std::int64_t id);
     void showArtist(std::int64_t id);

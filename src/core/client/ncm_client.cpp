@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <unordered_map>
+#include <utility>
 
 namespace b_music_base_ncm {
 
@@ -34,6 +36,57 @@ VipPackageInfo parse_vip_package(const nlohmann::json &parent,
   }
   pkg.is_sign = j_bool(v, "isSign", false);
   return pkg;
+}
+
+constexpr std::pair<int, AudioLevel> quality_resources[] = {
+    {33, AudioLevel::Jyeffect},
+    {32, AudioLevel::Sky},
+    {31, AudioLevel::Jymaster}};
+
+Result<AccountQualityRights> parse_quality_rights(const nlohmann::json &doc) {
+  const auto data = doc.find("data");
+  if (j_int(doc, "code", -1) != 200 || data == doc.end() || !data->is_array()) {
+    return make_error(Errc::ApiError, "Invalid quality rights response",
+                      "get_account_quality_rights");
+  }
+
+  using namespace std::chrono;
+  const std::int64_t now =
+      duration_cast<milliseconds>(system_clock::now().time_since_epoch())
+          .count();
+  AccountQualityRights out{};
+  out.complete = true;
+  for (const auto &[type, level] : quality_resources) {
+    const auto match = std::find_if(
+        data->begin(), data->end(), [type = type](const nlohmann::json &item) {
+          return j_int(item, "resourceType", -1) == type &&
+                 j_i64(item, "resourceId", -1) == 0;
+        });
+    if (match == data->end() || !match->contains("canUse")) {
+      out.complete = false;
+      continue;
+    }
+    const auto expiry = j_i64(*match, "expireTime", 0);
+    const auto left = j_i64(*match, "leftTime", 0);
+    if (expiry > 0 && expiry <= now) {
+      out.complete = false;
+      continue;
+    }
+    for (auto remaining : {expiry > now ? expiry - now : 0, left}) {
+      if (remaining > 0 &&
+          (!out.expires_in_ms || remaining < out.expires_in_ms)) {
+        out.expires_in_ms = remaining;
+      }
+    }
+    const bool usable = j_bool(*match, "canUse");
+    if (usable && j_int(*match, "userSrc", -1) == 0 &&
+        (j_int(*match, "trialStatus", 0) != 2 || (left <= 0 && expiry <= 0))) {
+      continue;
+    }
+    out.levels[static_cast<std::size_t>(level)] =
+        usable ? QualityAccess::Allowed : QualityAccess::Denied;
+  }
+  return out;
 }
 
 std::string replace_all_str(std::string s, std::string_view from,
@@ -360,6 +413,31 @@ Result<VipInfoResult> CloudMusicClient::get_vip_info() {
     out.album_vip = parse_vip_package(d, "albumVip");
   }
   return out;
+}
+
+Result<AccountQualityRights> CloudMusicClient::get_account_quality_rights() {
+  std::string types, ids;
+  for (const auto &resource : quality_resources) {
+    if (!types.empty()) {
+      types += ',';
+      ids += ',';
+    }
+    types += std::to_string(resource.first);
+    ids += '0';
+  }
+  nlohmann::json data;
+  data["resourceTypeList"] = types;
+  data["resourceIdList"] = ids;
+  const auto opts = make_endpoint_options("/api/vipauth/app/auth/query",
+                                          data.dump(), default_crypto_, false);
+  BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
+  if (resp.status_code != 200) {
+    return make_error(Errc::HttpStatusError, "Quality rights request failed",
+                      "get_account_quality_rights", resp.status_code);
+  }
+  BMN_TRY_ASSIGN(const auto doc,
+                 parse_response_json(resp, "get_account_quality_rights"));
+  return parse_quality_rights(doc);
 }
 
 Result<std::string> CloudMusicClient::get_sso_login_token() {

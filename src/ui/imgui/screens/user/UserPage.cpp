@@ -16,6 +16,7 @@
 #include "ui/imgui/screens/music/MusicGrid.h"
 #include "ui/imgui/screens/music/MusicMenus.h"
 #include "ui/imgui/screens/music/MusicRows.h"
+#include "ui/imgui/screens/shell/Appearance.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
 #include "ui/imgui/screens/shell/Page.h"
 #include "ui/imgui/screens/shell/Segments.h"
@@ -127,18 +128,20 @@ namespace UserPage {
                     }
                 }
                 cursor += w + BUTTON_GAP;
-                const std::string chat = "发私信";
-                float chatW = Page::buttonWidth(chat, Icon::MESSAGE);
-                if (Page::button("user#message", chat, cursor, actionsY, chatW, false, blocked, Icon::MESSAGE,
-                                 BUTTON_H)) {
-                    if (!Account::signedIn()) {
-                        LoginDialog::open();
-                    } else {
-                        Messages::open(detail.id, detail.nickname, detail.avatar);
-                        MainWindow::showMessages(detail.id);
+                if (!Appearance::hideCommunity()) {
+                    const std::string chat = "发私信";
+                    float chatW = Page::buttonWidth(chat, Icon::MESSAGE);
+                    if (Page::button("user#message", chat, cursor, actionsY, chatW, false, blocked, Icon::MESSAGE,
+                                     BUTTON_H)) {
+                        if (!Account::signedIn()) {
+                            LoginDialog::open();
+                        } else {
+                            Messages::open(detail.id, detail.nickname, detail.avatar);
+                            MainWindow::showMessages(detail.id);
+                        }
                     }
+                    cursor += chatW + BUTTON_GAP;
                 }
-                cursor += chatW + BUTTON_GAP;
             }
             if (detail.artistId > 0) {
                 const std::string artist = "歌手主页";
