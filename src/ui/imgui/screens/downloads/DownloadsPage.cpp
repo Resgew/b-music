@@ -8,6 +8,7 @@
 #include "ui/imgui/panel/UiCursor.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSelection.h"
 #include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/panel/UiTheme.h"
@@ -261,13 +262,12 @@ namespace DownloadsPage {
             } else if (task.state == State::Done) {
                 buttons.push_back({Icon::CLOSE, "从列表移除"});
                 buttons.push_back({Icon::FOLDER_OPEN, "在文件夹中显示"});
+                buttons.push_back({Icon::PLAY, "播放"});
             } else {
                 buttons.push_back({Icon::CLOSE, "从列表移除"});
                 buttons.push_back({Icon::RETRY, "重试"});
             }
-            float buttonsW = (float) buttons.size() * (BUTTON + 4.0f);
-            bool overButtons = NewUi::hit(right - buttonsW, y, buttonsW, ROW_H);
-            bool hovered = !blocked && NewUi::hit(x, y, w, ROW_H) && !overButtons;
+            bool hovered = !blocked && NewUi::hit(x, y, w, ROW_H);
             float lit = UiState::motion(id + "#row", hovered ? 1.0f : 0.0f, 20.0f);
             if (lit > 0.001f) {
                 UiRender::roundRect(x, y, w, ROW_H, Page::CARD_RADIUS, UiTheme::overlay(Ui::round(14 * lit)),
@@ -296,6 +296,8 @@ namespace DownloadsPage {
                         } else {
                             Downloads::remove(task.id);
                         }
+                    } else if (buttons[i].first == Icon::PLAY) {
+                        Player::play(finished, (size_t) finishedIndex);
                     } else if (buttons[i].first == Icon::FOLDER_OPEN) {
                         Downloads::reveal(task.id);
                     } else {
@@ -308,11 +310,11 @@ namespace DownloadsPage {
             float statusW = std::min(260.0f, std::max(140.0f, w * 0.3f));
             float statusX = buttonX - 16.0f - statusW;
             float room = std::max(40.0f, statusX - 16.0f - textX);
-            UiRender::textLine(UiFont::fitEnd(task.song.name, UiFont::MEDIUM, UiWidgets::TEXT_BODY, room), textX,
-                               y + 12.0f, 20.0f, active ? UiTheme::accentText() : UiTheme::textPrimary(),
-                               UiFont::MEDIUM, UiWidgets::TEXT_BODY);
-            UiRender::textLine(UiFont::fitEnd(task.song.artists, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room), textX,
-                               y + 33.0f, 18.0f, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
+            UiSelection::textLine(UiFont::fitEnd(task.song.name, UiFont::MEDIUM, UiWidgets::TEXT_BODY, room), textX,
+                                  y + 12.0f, 20.0f, active ? UiTheme::accentText() : UiTheme::textPrimary(),
+                                  UiFont::MEDIUM, UiWidgets::TEXT_BODY);
+            UiSelection::textLine(UiFont::fitEnd(task.song.artists, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room), textX,
+                                  y + 33.0f, 18.0f, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
             std::string status;
             std::string detail;
             uint32_t statusInk = UiTheme::textSecondary();
@@ -356,20 +358,6 @@ namespace DownloadsPage {
                 float shown = UiState::motion(id + "#bar", fraction, 10.0f);
                 if (shown > 0.001f) {
                     UiRender::roundRect(statusX, barY, statusW * shown, BAR_H, BAR_H * 0.5f, UiTheme::accent());
-                }
-            }
-            if (hovered) {
-                UiCursor::hand();
-            }
-            if (!blocked && hovered && NewUi::click(x, y, w, ROW_H)) {
-                double clock = ImGui::GetTime();
-                static double lastClick = -10.0;
-                static std::uint64_t lastTask = 0;
-                bool twice = lastTask == task.id && clock - lastClick < 0.35;
-                lastClick = clock;
-                lastTask = task.id;
-                if (twice && task.state == State::Done && finishedIndex >= 0) {
-                    Player::play(finished, (size_t) finishedIndex);
                 }
             }
         }

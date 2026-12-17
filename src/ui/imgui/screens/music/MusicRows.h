@@ -81,7 +81,7 @@ namespace MusicRows {
     void prefetch(const std::string& url);
     uint32_t coverTint(const std::string& url, float size);
     float marked(const std::string& text, const std::string& highlight, float x, float y, float h, float room,
-                 float size, uint32_t ink, int family);
+                 float size, uint32_t ink, int family, bool selectable = false);
     bool heartButton(const std::string& id, bool liked, float cx, float cy, float size, bool blocked,
                      const std::string& note = std::string(), const std::string& count = std::string());
     bool commentButton(const std::string& id, float cx, float cy, float size, bool blocked, const std::string& count);
@@ -97,7 +97,6 @@ namespace MusicRows {
     void card(float x, float y, float w, float rowH, int count, float top, float bottom);
     bool row(const Row& item, float x, float y, float w, float h, int index, int count, const std::string& highlight,
              bool blocked);
-    bool doubled();
     int list(const std::vector<Row>& items, float x, float y, float w, float h, float top, float bottom,
              const std::string& highlight, bool blocked);
     void open(const Row& item);

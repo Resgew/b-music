@@ -334,7 +334,7 @@ namespace PodcastPages {
                 float listY = titleY + SECTION_H + SECTION_BODY;
                 int clicked = MusicRows::list(voices, left, listY, width, MusicRows::ROW_H, top, bottom, std::string(),
                                               blocked);
-                if (clicked >= 0 && MusicRows::doubled()) {
+                if (clicked >= 0) {
                     Podcasts::playVoice((size_t) clicked);
                 }
             }
@@ -493,7 +493,7 @@ namespace PodcastPages {
         } else {
             int clicked =
                     MusicRows::list(rows, left, bodyY, width, MusicRows::ROW_H, top, bottom, std::string(), blocked);
-            if (clicked >= 0 && MusicRows::doubled()) {
+            if (clicked >= 0) {
                 Podcasts::play(id, (size_t) clicked);
             }
             float footY = bodyY + (float) rows.size() * MusicRows::ROW_H;

@@ -131,8 +131,7 @@ namespace RecordPage {
         int last = std::min(count - 1, (int) std::ceil((bottom - listY) / MusicRows::ROW_H));
         for (int i = first; i <= last; i++) {
             if (MusicRows::row(items[(size_t) i], left, listY + (float) i * MusicRows::ROW_H, width, MusicRows::ROW_H,
-                               i, count, std::string(), blocked || locate.hovered) &&
-                MusicRows::doubled()) {
+                               i, count, std::string(), blocked || locate.hovered)) {
                 Player::play(record.songs, (size_t) i);
             }
         }

@@ -498,10 +498,12 @@ namespace PlaylistPage {
             int last = dragging ? -1 : std::min(count - 1, (int) std::ceil((bottom - y) / MusicRows::ROW_H));
             for (int i = first; i <= last; i++) {
                 if (MusicRows::row(MusicRows::songRow(detail.tracks[at(i)], detail.id), left,
-                                   y + (float) i * MusicRows::ROW_H, width, MusicRows::ROW_H, i, count, query, blocked) &&
-                    MusicRows::doubled()) {
+                                   y + (float) i * MusicRows::ROW_H, width, MusicRows::ROW_H, i, count, query, blocked)) {
                     Player::play(detail.tracks, at(i));
                 }
+            }
+            if (NewUi::pendingClick && NewUi::clickConsumed) {
+                trackDrag.press = -1;
             }
             for (int i = std::max(0, first - PREFETCH); i <= std::min(count - 1, last + PREFETCH); i++) {
                 if (i < first || i > last) {

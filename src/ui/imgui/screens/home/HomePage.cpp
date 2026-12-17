@@ -224,8 +224,7 @@ namespace HomePage {
                 MusicRows::Row item = MusicRows::songRow(section.songs[i]);
                 item.key = "home#" + item.key;
                 item.stat.clear();
-                if (MusicRows::row(item, cellX, cellY, cellW, MusicRows::ROW_H, 0, 1, std::string(), blocked) &&
-                    MusicRows::doubled()) {
+                if (MusicRows::row(item, cellX, cellY, cellW, MusicRows::ROW_H, 0, 1, std::string(), blocked)) {
                     Player::play(section.songs, i);
                 }
             }

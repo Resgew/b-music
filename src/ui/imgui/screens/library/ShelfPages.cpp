@@ -79,8 +79,7 @@ namespace ShelfPages {
             int last = std::min(count - 1, (int) std::ceil((bottom - y) / MusicRows::ROW_H));
             for (int i = first; i <= last; i++) {
                 if (MusicRows::row(items[(size_t) i], x, y + (float) i * MusicRows::ROW_H, w, MusicRows::ROW_H, i,
-                                   count, std::string(), blocked) &&
-                    MusicRows::doubled()) {
+                                   count, std::string(), blocked)) {
                     Player::play(songs, (size_t) i);
                 }
             }

@@ -13,6 +13,7 @@
 #include "ui/imgui/panel/UiCursor.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSelection.h"
 #include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/panel/UiTheme.h"
@@ -33,7 +34,6 @@ namespace QueuePanel {
         constexpr float HEADER_H = 56.0f;
         constexpr float ROW_H = 52.0f;
         constexpr float REOPEN_DELAY = 0.5;
-        constexpr double DOUBLE_CLICK = 0.35;
 
         bool opened = false;
         bool registered = false;
@@ -46,8 +46,6 @@ namespace QueuePanel {
         float rectW = 0.0f;
         float rectH = 0.0f;
         double closedAt = -10.0;
-        size_t lastRow = (size_t) -1;
-        double lastClick = -10.0;
 
         void releasePanel() {
             opened = false;
@@ -128,7 +126,13 @@ namespace QueuePanel {
                 }
             }
             float cy = y + ROW_H * 0.5f;
-            if (current) {
+            if (hovered) {
+                if (MusicRows::glyphButton("queue#play#" + std::to_string(index), Icon::PLAY, "播放", x + 30.0f,
+                                           cy, 12.0f, UiTheme::textMuted(), UiTheme::textPrimary(), true, blocked)) {
+                    Player::jump(index);
+                    return true;
+                }
+            } else if (current) {
                 UiWidgets::icon(Ui::glyph(Icon::VOLUME), x + 30.0f, cy, UiTheme::accentText(), 10.0f);
             } else {
                 std::string number = std::to_string(place + 1);
@@ -139,11 +143,11 @@ namespace QueuePanel {
             float textX = x + 52.0f;
             float rightX = x + w - 18.0f;
             float room = std::max(0.0f, rightX - textX - 52.0f);
-            UiRender::textLine(UiFont::fitEnd(song.name, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room), textX,
-                               y + 7.0f, 20.0f, current ? UiTheme::accentText() : UiTheme::textPrimary(),
-                               UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
-            UiRender::textLine(UiFont::fitEnd(song.artists, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room), textX,
-                               y + 27.0f, 18.0f, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
+            UiSelection::textLine(UiFont::fitEnd(song.name, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room), textX,
+                                  y + 7.0f, 20.0f, current ? UiTheme::accentText() : UiTheme::textPrimary(),
+                                  UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
+            UiSelection::textLine(UiFont::fitEnd(song.artists, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room), textX,
+                                  y + 27.0f, 18.0f, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
             if (hovered) {
                 if (MusicRows::glyphButton("queue#remove#" + std::to_string(index), Icon::CLOSE, "从列表中删除",
                                            rightX - 8.0f, cy, 12.0f, UiTheme::textMuted(), UiTheme::textPrimary(), true,
@@ -161,17 +165,6 @@ namespace QueuePanel {
                 NewUi::rightClick = false;
                 NewUi::closeMenu();
                 MusicMenus::song(song, 0, NewUi::mouseX, NewUi::mouseY);
-            }
-            if (hovered && !blocked && NewUi::click(x + 8.0f, y, w - 52.0f, ROW_H)) {
-                double now = ImGui::GetTime();
-                bool twice = lastRow == index && now - lastClick < DOUBLE_CLICK;
-                lastRow = twice ? (size_t) -1 : index;
-                lastClick = now;
-                UiSound::request(UiSound::TICK);
-                if (twice) {
-                    Player::jump(index);
-                    return true;
-                }
             }
             return false;
         }

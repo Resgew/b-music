@@ -224,7 +224,8 @@ namespace UiSelection {
                     continue;
                 }
                 UiCursor::text();
-                if (NewUi::pendingClick) {
+                if (NewUi::pendingClick && !NewUi::clickConsumed) {
+                    NewUi::clickConsumed = true;
                     selection.anchorText = row.text;
                     selection.x = row.x;
                     selection.y = row.y;
@@ -303,10 +304,14 @@ namespace UiSelection {
         block(rows, source);
     }
 
-    void textLine(const std::string& value, float x, float y, float h, uint32_t rgba, int family, float size,
-                  float lineSize) {
+    void span(const std::string& value, float x, float y, float h, int family, float size) {
         Row row{value, x, y, h, family, size};
         block({&row, 1});
+    }
+
+    void textLine(const std::string& value, float x, float y, float h, uint32_t rgba, int family, float size,
+                  float lineSize) {
+        span(value, x, y, h, family, size);
         UiRender::textLine(value, x, y, h, rgba, family, size, lineSize);
     }
 }

@@ -268,9 +268,9 @@ namespace SearchPage {
             if (item.playlist > 0 || item.mv > 0 || item.album > 0 || item.artist > 0 || item.user > 0 ||
                 item.radio > 0) {
                 MusicRows::open(item);
-            } else if (item.voice > 0 && MusicRows::doubled()) {
+            } else if (item.voice > 0) {
                 Podcasts::playProgram(item.voice);
-            } else if (item.song > 0 && songs != nullptr && MusicRows::doubled() && (size_t) clicked < songs->size()) {
+            } else if (item.song > 0 && songs != nullptr && (size_t) clicked < songs->size()) {
                 Player::play(*songs, (size_t) clicked);
             }
         }
