@@ -32,6 +32,7 @@ namespace MediaControls {
         std::uint64_t seekMark = 0;
         Clock::time_point sentAt;
         Clock::time_point keyAt;
+        Clock::time_point progressAt;
 
         double since(Clock::time_point at) {
             return std::chrono::duration<double>(Clock::now() - at).count();
@@ -176,6 +177,10 @@ namespace MediaControls {
         now.position = Player::position();
         now.duration = Player::duration();
         now.rate = Player::speed();
+        if (since(progressAt) >= 1.0 || !timelineSent || now.status != sent.status) {
+            Backend::progress(now);
+            progressAt = Clock::now();
+        }
         bool seeked = Player::seeks() != seekMark;
         seekMark = Player::seeks();
         bool changed = !timelineSent || now.status != sent.status || std::fabs(now.duration - sent.duration) > 0.5 ||

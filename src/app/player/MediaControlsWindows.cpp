@@ -2,6 +2,7 @@
 
 #include <windows.h>
 #include <unknwn.h>
+#include <shobjidl.h>
 
 #include <SystemMediaTransportControlsInterop.h>
 #include <winrt/Windows.Foundation.h>
@@ -10,6 +11,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 
 namespace MediaControls::Backend {
 
@@ -30,6 +32,8 @@ namespace MediaControls::Backend {
         winrt::event_token buttonToken{};
         winrt::event_token seekToken{};
         winrt::event_token rateToken{};
+        HWND taskbarWindow = nullptr;
+        ITaskbarList3* taskbar = nullptr;
 
         TimeSpan span(double seconds) {
             return std::chrono::duration_cast<TimeSpan>(std::chrono::duration<double>(std::max(0.0, seconds)));
@@ -62,6 +66,12 @@ namespace MediaControls::Backend {
             return false;
         }
         try {
+            taskbarWindow = (HWND) window;
+            if (SUCCEEDED(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER,
+                                           IID_PPV_ARGS(&taskbar))) && FAILED(taskbar->HrInit())) {
+                taskbar->Release();
+                taskbar = nullptr;
+            }
             auto interop =
                     winrt::get_activation_factory<SystemMediaTransportControls, ISystemMediaTransportControlsInterop>();
             SystemMediaTransportControls made{nullptr};
@@ -86,6 +96,10 @@ namespace MediaControls::Backend {
             controls = made;
             return true;
         } catch (...) {
+            if (taskbar) {
+                taskbar->Release();
+                taskbar = nullptr;
+            }
             controls = nullptr;
             return false;
         }
@@ -135,7 +149,27 @@ namespace MediaControls::Backend {
 
     void pump() {}
 
+    void progress(const Timeline& timeline) {
+        if (!taskbar || !taskbarWindow) return;
+        TBPFLAG state = TBPF_NOPROGRESS;
+        if (timeline.status == Status::Changing ||
+            (timeline.status == Status::Playing && !(timeline.duration > 0.0))) {
+            state = TBPF_INDETERMINATE;
+        } else if (timeline.status != Status::Stopped && std::isfinite(timeline.duration) && timeline.duration > 0.0) {
+            state = timeline.status == Status::Paused ? TBPF_PAUSED : TBPF_NORMAL;
+            double position = std::isfinite(timeline.position) ? timeline.position : 0.0;
+            taskbar->SetProgressValue(taskbarWindow, (ULONGLONG) (std::clamp(position / timeline.duration, 0.0, 1.0) * 1000), 1000);
+        }
+        taskbar->SetProgressState(taskbarWindow, state);
+    }
+
     void close() {
+        if (taskbar) {
+            taskbar->SetProgressState(taskbarWindow, TBPF_NOPROGRESS);
+            taskbar->Release();
+            taskbar = nullptr;
+            taskbarWindow = nullptr;
+        }
         if (!controls) {
             return;
         }

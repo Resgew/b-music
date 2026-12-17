@@ -36,6 +36,7 @@ namespace MediaControls {
         bool open(void* window);
         void track(const Track& track);
         void timeline(const Timeline& timeline, bool seeked);
+        void progress(const Timeline& timeline);
         void pump();
         void close();
     }
