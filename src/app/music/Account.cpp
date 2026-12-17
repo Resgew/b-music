@@ -6,6 +6,8 @@
 #include "app/system/Config.h"
 #include "app/system/Json.h"
 #include "app/system/Platform.h"
+#include "app/system/Notices.h"
+#include "app/system/Store.h"
 
 #include <core/crypto/crypto.hpp>
 
@@ -18,8 +20,10 @@ namespace Account {
         using Clock = std::chrono::steady_clock;
         using b_music_base_ncm::AccountQualityRights;
         const char* const IMPORTED = "sessionImported";
+        const char* const ACCOUNTS = "savedAccounts";
 
         Profile current;
+        std::vector<Profile> saved;
         bool checking = false;
         Clock::time_point refreshAt;
 
@@ -32,6 +36,37 @@ namespace Account {
 
         QualityState quality;
         unsigned qualitySerial = 0;
+
+        std::string sessionKey(std::int64_t id) {
+            return "Session." + std::to_string(id);
+        }
+
+        void persistAccounts() {
+            auto entries = nlohmann::json::array();
+            for (const auto& profile : saved) {
+                entries.push_back({{"id", profile.userId}, {"nickname", profile.nickname}, {"avatar", profile.avatar},
+                                   {"imported", profile.detail == "imported"}});
+            }
+            Config::data()[ACCOUNTS] = std::move(entries);
+            Config::save();
+        }
+
+        void remember(bool imported) {
+            if (current.userId <= 0 || !MusicApi::saveSessionAs(sessionKey(current.userId))) {
+                return;
+            }
+            Profile entry = current;
+            entry.detail = imported ? "imported" : "";
+            auto it = std::find_if(saved.begin(), saved.end(), [id = entry.userId](const Profile& item) {
+                return item.userId == id;
+            });
+            if (it == saved.end()) {
+                saved.push_back(std::move(entry));
+            } else {
+                *it = std::move(entry);
+            }
+            persistAccounts();
+        }
 
         Profile profileOf(const b_music_base_ncm::LoginProfile& login) {
             Profile out;
@@ -88,6 +123,55 @@ namespace Account {
 
     const Profile& profile() {
         return current;
+    }
+
+    const std::vector<Profile>& savedProfiles() {
+        return saved;
+    }
+
+    void saveCurrentSession() {
+        if (signedIn() && !checking) {
+            remember(Json::boolean(Config::data(), IMPORTED));
+        }
+    }
+
+    bool select(std::int64_t userId) {
+        auto it = std::find_if(saved.begin(), saved.end(), [userId](const Profile& item) {
+            return item.userId == userId;
+        });
+        if (it == saved.end() || checking || userId == current.userId) {
+            return false;
+        }
+        Profile next = *it;
+        saveCurrentSession();
+        if (!MusicApi::switchSession(sessionKey(userId))) {
+            Notices::add(Notices::Kind::Failed, "账号会话无法读取，请重新登录", 3000);
+            return false;
+        }
+        current = {};
+        quality = {};
+        Checkin::clear();
+        ::Profile::clear();
+        Library::clear();
+        Config::data()[IMPORTED] = next.detail == "imported";
+        Config::save();
+        checking = true;
+        MusicApi::request<b_music_base_ncm::LoginProfile>(
+                [](MusicApi::Client& client) { return client.get_login_status(); },
+                [session = MusicApi::sessionId(), userId](MusicApi::Result<b_music_base_ncm::LoginProfile> result) {
+                    if (session != MusicApi::sessionId()) {
+                        return;
+                    }
+                    checking = false;
+                    if (result && result->is_login && result->user_id() == userId) {
+                        loadProfile(*result);
+                        remember(Json::boolean(Config::data(), IMPORTED));
+                    } else {
+                        MusicApi::endSession(false);
+                        Notices::add(Notices::Kind::Failed, "账号登录状态失效，请重新登录", 3000);
+                    }
+                });
+        return true;
     }
 
     void refreshMembership() {
@@ -201,6 +285,21 @@ namespace Account {
     }
 
     void start() {
+        saved.clear();
+        auto entries = Config::data().find(ACCOUNTS);
+        if (entries != Config::data().end() && entries->is_array()) {
+            for (const auto& entry : *entries) {
+                if (!entry.is_object()) continue;
+                auto id = entry.find("id");
+                if (id == entry.end() || !id->is_number_integer() || id->get<std::int64_t>() <= 0) continue;
+                Profile profile;
+                profile.userId = id->get<std::int64_t>();
+                profile.nickname = Json::text(entry, "nickname");
+                profile.avatar = Json::text(entry, "avatar");
+                profile.detail = Json::boolean(entry, "imported") ? "imported" : "";
+                saved.push_back(std::move(profile));
+            }
+        }
         if (!MusicApi::ready() || !MusicApi::hasSession()) {
             return;
         }
@@ -214,6 +313,7 @@ namespace Account {
                     checking = false;
                     if (result && result->is_login && result->user_id() > 0) {
                         loadProfile(*result);
+                        remember(Json::boolean(Config::data(), IMPORTED));
                     } else if (result) {
                         MusicApi::setClient(std::make_shared<MusicApi::Client>());
                     }
@@ -223,6 +323,7 @@ namespace Account {
     void stop() {
         if (signedIn()) {
             MusicApi::saveSession();
+            saveCurrentSession();
         }
     }
 
@@ -232,6 +333,7 @@ namespace Account {
         Config::save();
         MusicApi::saveSession();
         loadProfile(login);
+        remember(imported);
     }
 
     void signOut() {
@@ -239,6 +341,11 @@ namespace Account {
             return;
         }
         bool imported = Json::boolean(Config::data(), IMPORTED);
+        auto id = current.userId;
+        saved.erase(std::remove_if(saved.begin(), saved.end(), [id](const Profile& item) { return item.userId == id; }),
+                    saved.end());
+        Store::remove(sessionKey(id));
+        persistAccounts();
         current = {};
         quality = {};
         Checkin::clear();

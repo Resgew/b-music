@@ -3,6 +3,7 @@
 #include "app/music/Checkin.h"
 #include "app/music/Users.h"
 #include "ui/imgui/overlay/UiOverlays.h"
+#include "ui/imgui/menu/MenuItems.h"
 #include "ui/imgui/panel/Icon.h"
 #include "ui/imgui/panel/NewUi.h"
 #include "ui/imgui/panel/UiCommon.h"
@@ -13,6 +14,7 @@
 #include "ui/imgui/panel/UiTheme.h"
 #include "ui/imgui/panel/UiWidgets.h"
 #include "ui/imgui/screens/account/BindingsDialog.h"
+#include "ui/imgui/screens/account/LoginDialog.h"
 #include "ui/imgui/screens/account/ProfileDialog.h"
 #include "ui/imgui/screens/music/MusicRows.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
@@ -419,7 +421,7 @@ namespace AccountPage {
 
         float heightOf() {
             return 4.0f + HEADER_H + STATS_H + SEPARATOR_H + SIGN_H * 2.0f + ROW_H + SEPARATOR_H + ROW_H + SEPARATOR_H +
-                    ROW_H * 3.0f + SEPARATOR_H + ROW_H + 4.0f;
+                    ROW_H * 4.0f + SEPARATOR_H + ROW_H + 4.0f;
         }
 
         void paint() {
@@ -487,6 +489,21 @@ namespace AccountPage {
                 std::int64_t id = profile.userId;
                 close();
                 MainWindow::showRecord(id);
+            }
+            y += ROW_H;
+            if (action("account#switch", "切换账号", Icon::USER, false, px, y, blocked)) {
+                close();
+                NewUi::openMenu("menu#accounts", [] {
+                    MenuItems items;
+                    for (const auto& account : Account::savedProfiles()) {
+                        if (account.userId == Account::profile().userId) continue;
+                        items.push_back(ActionMenuItem::make(account.nickname.empty() ? std::to_string(account.userId)
+                                                                                     : account.nickname,
+                                                             Icon::USER, [id = account.userId] { Account::select(id); }));
+                    }
+                    items.push_back(ActionMenuItem::make("登录其他账号", Icon::LOG_IN, [] { LoginDialog::open(); }));
+                    return items;
+                }, px + WIDTH, y, 190.0f);
             }
             y += ROW_H;
             separator(px, y);
