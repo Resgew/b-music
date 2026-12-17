@@ -173,7 +173,9 @@ namespace ImGuiApp {
         float startH = std::min(remember ? storedSize("windowHeight", MainWindow::MIN_HEIGHT) : MainWindow::MIN_HEIGHT,
                                 std::max(MainWindow::MIN_HEIGHT, area.h * dpiScale / scale));
         bool startMaximized = remember && Json::boolean(Config::data(), "windowMaximized");
-        if (!window.create(Appearance::windowTitle(), pixels(startW, scale), pixels(startH, scale))) {
+        std::string windowTitle;
+        Appearance::updateWindowTitle(windowTitle);
+        if (!window.create(windowTitle, pixels(startW, scale), pixels(startH, scale))) {
             SDL_Quit();
             return 1;
         }
@@ -358,6 +360,9 @@ namespace ImGuiApp {
         };
 
         while (window.pumpMessages() && !exiting) {
+            if (Appearance::updateWindowTitle(windowTitle)) {
+                window.setTitle(windowTitle);
+            }
             if (window.minimized() || (shown && !window.visible())) {
                 if (!released) {
                     released = true;

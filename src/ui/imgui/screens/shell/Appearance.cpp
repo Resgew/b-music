@@ -1,4 +1,5 @@
 #include "ui/imgui/screens/shell/Appearance.h"
+#include "app/player/Player.h"
 #include "app/system/AppInfo.h"
 #include "app/system/Config.h"
 #include "app/system/Json.h"
@@ -185,7 +186,20 @@ namespace Appearance {
         return running;
     }
 
-    std::string windowTitle() {
-        return AppInfo::NAME;
+    bool updateWindowTitle(std::string& title) {
+        const auto* song = Player::current();
+        if (!song || song->name.empty()) {
+            if (title == AppInfo::NAME) {
+                return false;
+            }
+            title = AppInfo::NAME;
+        } else {
+            static const std::string suffix = std::string(" | ") + AppInfo::NAME;
+            if (title.size() == song->name.size() + suffix.size() && title.starts_with(song->name)) {
+                return false;
+            }
+            title = song->name + suffix;
+        }
+        return true;
     }
 }

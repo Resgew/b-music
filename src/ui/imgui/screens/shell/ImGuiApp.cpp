@@ -419,7 +419,9 @@ namespace ImGuiApp {
         float startH = std::min(remember ? storedSize("windowHeight", MainWindow::MIN_HEIGHT) : MainWindow::MIN_HEIGHT,
                                 std::max(MainWindow::MIN_HEIGHT, GetSystemMetrics(SM_CYVIRTUALSCREEN) / scale));
         bool startMaximized = remember && Json::boolean(Config::data(), "windowMaximized");
-        if (!window.create(Text::widen(Appearance::windowTitle()), pixels(startW, scale), pixels(startH, scale))) {
+        std::string windowTitle;
+        Appearance::updateWindowTitle(windowTitle);
+        if (!window.create(Text::widen(windowTitle), pixels(startW, scale), pixels(startH, scale))) {
             return 1;
         }
         window.setVsync(true);
@@ -706,6 +708,9 @@ namespace ImGuiApp {
         auto lastOverlay = std::chrono::steady_clock::now();
 
         while (window.pumpMessages()) {
+            if (Appearance::updateWindowTitle(windowTitle)) {
+                window.setTitle(Text::widen(windowTitle));
+            }
             auto started = std::chrono::steady_clock::now();
             Hotkeys::poll();
             if (Hotkeys::takeWindowRequest()) {
