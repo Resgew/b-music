@@ -34,6 +34,7 @@ namespace MediaControls::Backend {
         winrt::event_token rateToken{};
         HWND taskbarWindow = nullptr;
         ITaskbarList3* taskbar = nullptr;
+        bool apartment = false;
 
         TimeSpan span(double seconds) {
             return std::chrono::duration_cast<TimeSpan>(std::chrono::duration<double>(std::max(0.0, seconds)));
@@ -65,6 +66,7 @@ namespace MediaControls::Backend {
         if (window == nullptr) {
             return false;
         }
+        apartment = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE));
         try {
             taskbarWindow = (HWND) window;
             if (SUCCEEDED(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER,
@@ -101,6 +103,10 @@ namespace MediaControls::Backend {
                 taskbar = nullptr;
             }
             controls = nullptr;
+            if (apartment) {
+                CoUninitialize();
+                apartment = false;
+            }
             return false;
         }
     }
@@ -184,5 +190,9 @@ namespace MediaControls::Backend {
         } catch (...) {
         }
         controls = nullptr;
+        if (apartment) {
+            CoUninitialize();
+            apartment = false;
+        }
     }
 }
