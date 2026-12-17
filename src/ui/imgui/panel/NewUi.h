@@ -328,7 +328,7 @@ namespace NewUi {
     void drawCaret(const std::string& id, float x, float y, float h, int family, float size);
     void drawCaretAt(float x, float y, float h, bool steady);
     void holdFocus(float x, float y, float w, float h);
-    int caretIndexAt(const std::string& id, float textX, float pointerX, int family, float size);
+    int caretIndexAt(const std::string& id, float textX, float pointerX, int family, float size, bool onGlyph = false);
     void fieldMouse(const std::string& id, float x, float y, float w, float h, float textX, int family, float size,
                     int maxLength);
     void fieldMenuLayer();

@@ -11,6 +11,7 @@
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiImages.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSelection.h"
 #include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/panel/UiTheme.h"
@@ -97,7 +98,7 @@ namespace HomePage {
 
         void tile(bool calendarArt, const std::string& cover, float x, float y) {
             if (calendarArt) {
-                calendar(x, y, CARD_H, CARD_RADIUS, 1 | 4);
+                calendar(x, y, CARD_H, CARD_RADIUS, 1 | 4, false);
                 return;
             }
             float k = UiRender::uiScale * UiRender::pixelScale();
@@ -237,7 +238,7 @@ namespace HomePage {
         }
     }
 
-    void calendar(float x, float y, float size, float radius, int corners) {
+    void calendar(float x, float y, float size, float radius, int corners, bool selectable) {
         if (!calendarTried) {
             calendarTried = true;
             std::shared_ptr<const Pixels> image =
@@ -261,8 +262,9 @@ namespace HomePage {
         float numberSize = size * 0.27f;
         float numberW = UiFont::width(day, UiFont::MEDIUM, numberSize);
         float numberCy = cy + icon * 1.7f / 24.0f;
-        UiRender::textLine(day, cx - numberW * 0.5f, numberCy - numberSize, numberSize * 2.0f, 0xFFFFFFFFu,
-                           UiFont::MEDIUM, numberSize);
+        auto drawDay = selectable ? UiSelection::textLine : UiRender::textLine;
+        drawDay(day, cx - numberW * 0.5f, numberCy - numberSize, numberSize * 2.0f, 0xFFFFFFFFu,
+                UiFont::MEDIUM, numberSize, 0.0f);
     }
 
     void draw() {
@@ -296,7 +298,7 @@ namespace HomePage {
             float h = sectionHeight(section, width);
             if (cursor + h >= top && cursor <= bottom) {
                 float titleY = cursor + SECTION_GAP;
-                UiRender::textLine(UiFont::fitEnd(section.title, UiFont::BOLD, SECTION_SIZE, width), left, titleY,
+                UiSelection::textLine(UiFont::fitEnd(section.title, UiFont::BOLD, SECTION_SIZE, width), left, titleY,
                                    SECTION_H, UiTheme::textPrimary(), UiFont::BOLD, SECTION_SIZE);
                 float bodyY = titleY + SECTION_H + SECTION_BODY;
                 if (!section.songs.empty()) {
@@ -343,12 +345,12 @@ namespace HomePage {
                 MusicRows::prepareLocate("daily#locate", right, safeBottom, canLocate, false, Page::occluded());
         float y = top - scroll.offset;
         if (y + DAILY_COVER > top) {
-            calendar(left, y, DAILY_COVER, 12.0f, 0xF);
+            calendar(left, y, DAILY_COVER, 12.0f, 0xF, true);
             float x = left + DAILY_COVER + DAILY_TEXT_GAP;
             float room = std::max(0.0f, right - x);
-            UiRender::textLine("每日歌曲推荐", x, y, DAILY_TITLE_H, UiTheme::textPrimary(), UiFont::BOLD,
+            UiSelection::textLine("每日歌曲推荐", x, y, DAILY_TITLE_H, UiTheme::textPrimary(), UiFont::BOLD,
                                DAILY_TITLE_SIZE);
-            UiRender::textLine(
+            UiSelection::textLine(
                     UiFont::fitEnd("根据你的口味生成，每天6点更新", UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room), x,
                     y + 42.0f, 24.0f, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
             const std::string play = "播放全部";

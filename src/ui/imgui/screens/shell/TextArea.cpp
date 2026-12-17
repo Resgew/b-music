@@ -160,7 +160,7 @@ namespace TextArea {
             return layout.lines[(size_t) index];
         }
 
-        int indexAt(const Layout& layout, float x, float y) {
+        int indexAt(const Layout& layout, float x, float y, bool onGlyph = false) {
             int count = (int) layout.starts.size();
             int line = std::clamp((int) std::floor(y / LINE), 0, count - 1);
             int from = layout.starts[(size_t) line];
@@ -169,6 +169,9 @@ namespace TextArea {
             float bestDistance = 1e9f;
             for (int j = from; j <= to; j++) {
                 float at = j == to ? layout.widths[(size_t) line] : layout.xs[(size_t) j];
+                if (onGlyph && (x < at || j == to)) {
+                    return std::max(from, j - 1);
+                }
                 float distance = std::fabs(at - x);
                 if (distance < bestDistance) {
                     bestDistance = distance;
@@ -265,7 +268,6 @@ namespace TextArea {
                 UiInput::focus(id, limit);
             }
             const Layout& current = layoutOf(id, value, textW);
-            int index = indexAt(current, NewUi::mouseX - textX, NewUi::mouseY - textY + scroll);
             long long now = Ui::millis();
             bool same = clickId == id && now - clickAt < MULTI_CLICK_MS && std::fabs(NewUi::mouseX - clickX) < 5.0f &&
                     std::fabs(NewUi::mouseY - clickY) < 5.0f;
@@ -274,10 +276,23 @@ namespace TextArea {
             clickAt = now;
             clickX = NewUi::mouseX;
             clickY = NewUi::mouseY;
+            int index = indexAt(current, NewUi::mouseX - textX, NewUi::mouseY - textY + scroll, clicks >= 2);
             if (clicks >= 3) {
-                UiInput::selectAll(id);
+                auto text = Ui::decode(value);
+                int from = index, to = index;
+                while (from > 0 && text[from - 1] != '\n' && text[from - 1] != '\r') {
+                    --from;
+                }
+                while (to < (int) text.size() && text[to] != '\n' && text[to] != '\r') {
+                    ++to;
+                }
+                UiInput::selectRange(id, from, to);
             } else if (clicks == 2) {
-                UiInput::selectWordAt(id, index);
+                if (index < (int) current.bytes.size() && value[current.bytes[index]] != '\n') {
+                    UiInput::selectWordAt(id, index);
+                } else {
+                    UiInput::moveCaret(id, index, false);
+                }
             } else {
                 UiInput::moveCaret(id, index, UiInput::shiftDown());
             }

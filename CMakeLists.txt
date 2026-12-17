@@ -174,7 +174,7 @@ target_include_directories(ui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/ui/imgui/f
 target_include_directories(ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb)
 target_link_libraries(ui PUBLIC imgui)
 if (WIN32)
-    target_link_libraries(ui PUBLIC winhttp opengl32 shell32 winmm)
+    target_link_libraries(ui PUBLIC winhttp opengl32 shell32 winmm windowsapp)
 else ()
     target_link_libraries(ui PUBLIC ${BMS_SDL3_TARGET} ${BMS_CURL_TARGET})
     if (APPLE)

@@ -17,6 +17,7 @@
 #include "ui/imgui/panel/UiCursor.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSelection.h"
 #include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/panel/UiTheme.h"
@@ -709,7 +710,7 @@ namespace MusicRows {
                     clicked = true;
                 }
             } else {
-                UiRender::textLine(shown, cursor, y, h, ink, UiFont::MEDIUM, size);
+                UiSelection::textLine(shown, cursor, y, h, ink, UiFont::MEDIUM, size);
             }
             cursor += UiFont::width(shown, UiFont::MEDIUM, size);
         }

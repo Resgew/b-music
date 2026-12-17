@@ -8,6 +8,7 @@
 #include "ui/imgui/panel/UiCursor.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSelection.h"
 #include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiTheme.h"
 #include "ui/imgui/panel/UiWidgets.h"
@@ -85,7 +86,7 @@ namespace UserPage {
             std::string level = detail.level > 0 ? "Lv." + std::to_string(detail.level) : std::string();
             float levelW = level.empty() ? 0.0f : UiFont::width(level, UiFont::MEDIUM, UiWidgets::TEXT_SMALL) + 24.0f;
             std::string name = UiFont::fitEnd(detail.nickname, UiFont::BOLD, TITLE_SIZE, std::max(0.0f, room - levelW));
-            UiRender::textLine(name, x, y, TITLE_H, UiTheme::textPrimary(), UiFont::BOLD, TITLE_SIZE);
+            UiSelection::textLine(name, x, y, TITLE_H, UiTheme::textPrimary(), UiFont::BOLD, TITLE_SIZE);
             if (!level.empty()) {
                 float tagX = x + UiFont::width(name, UiFont::BOLD, TITLE_SIZE) + 10.0f;
                 Page::tag(level, tagX, y + TITLE_H * 0.5f - Page::ROW_H * 0.5f, UiTheme::surfaceRaised(),
@@ -108,7 +109,7 @@ namespace UserPage {
                 for (char c : detail.signature) {
                     signature += c == '\n' || c == '\r' ? ' ' : c;
                 }
-                UiRender::textLine(UiFont::fitEnd(signature, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room), x, lineY,
+                UiSelection::textLine(UiFont::fitEnd(signature, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room), x, lineY,
                                    LINE_H, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
             }
             float actionsY = y + COVER - BUTTON_H;

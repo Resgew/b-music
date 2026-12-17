@@ -7,6 +7,7 @@
 #include "ui/imgui/panel/UiCursor.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSelection.h"
 #include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/panel/UiTheme.h"
@@ -281,7 +282,7 @@ namespace FeaturedPage {
         }
 
         void sectionTitle(const std::string& text, float left, float width, float y) {
-            UiRender::textLine(UiFont::fitEnd(text, UiFont::BOLD, SECTION_SIZE, width), left, y, SECTION_H,
+            UiSelection::textLine(UiFont::fitEnd(text, UiFont::BOLD, SECTION_SIZE, width), left, y, SECTION_H,
                                UiTheme::textPrimary(), UiFont::BOLD, SECTION_SIZE);
         }
 
@@ -353,7 +354,7 @@ namespace FeaturedPage {
         bool blocked = scroll.begin();
         float y = top - scroll.offset;
         if (y + TITLE_H > top) {
-            UiRender::textLine("精选", left, y, TITLE_H, UiTheme::textPrimary(), UiFont::BOLD, TITLE_SIZE);
+            UiSelection::textLine("精选", left, y, TITLE_H, UiTheme::textPrimary(), UiFont::BOLD, TITLE_SIZE);
         }
         float tabsY = y + tabsOffset;
         if (tabsY + Segments::HEIGHT > top && tabsY < bottom) {

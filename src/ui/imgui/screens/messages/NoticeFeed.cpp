@@ -9,6 +9,7 @@
 #include "ui/imgui/panel/UiCursor.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSelection.h"
 #include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/panel/UiTheme.h"
@@ -168,15 +169,17 @@ namespace NoticeFeed {
             float room = textWidth(w);
             std::string when = stampOf(notice.time);
             float whenW = UiFont::width(when, UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
-            UiRender::textLine(when, right - whenW, ay, HEAD_H, UiTheme::textFaint(), UiFont::MEDIUM,
-                               UiWidgets::TEXT_SMALL);
+            auto rowText = target ? UiRender::textLine : UiSelection::textLine;
+            rowText(when, right - whenW, ay, HEAD_H, UiTheme::textFaint(), UiFont::MEDIUM,
+                    UiWidgets::TEXT_SMALL, 0.0f);
             float headRoom = std::max(0.0f, right - whenW - 12.0f - tx);
             std::string name = notice.nickname.empty() ? std::string("网易云音乐") : notice.nickname;
             name = UiFont::fitEnd(name, UiFont::MEDIUM, UiWidgets::TEXT_BODY, headRoom * 0.6f);
             float nameW = UiFont::width(name, UiFont::MEDIUM, UiWidgets::TEXT_BODY);
             bool nameHot = !blocked && notice.user > 0 && NewUi::hit(tx, ay, nameW, HEAD_H);
-            UiRender::textLine(name, tx, ay, HEAD_H, nameHot ? UiTheme::accentText() : UiTheme::textPrimary(),
-                               UiFont::MEDIUM, UiWidgets::TEXT_BODY);
+            auto nameText = notice.user > 0 ? UiRender::textLine : rowText;
+            nameText(name, tx, ay, HEAD_H, nameHot ? UiTheme::accentText() : UiTheme::textPrimary(),
+                     UiFont::MEDIUM, UiWidgets::TEXT_BODY, 0.0f);
             onPerson = person(notice, id + "#name", tx, ay, nameW, HEAD_H, blocked) || onPerson;
             std::string action = UiFont::fitEnd(notice.action, UiFont::MEDIUM, UiWidgets::TEXT_BODY,
                                                 std::max(0.0f, headRoom - nameW - 8.0f));
@@ -185,6 +188,9 @@ namespace NoticeFeed {
             float cy = ay + HEAD_H;
             if (!shape.lines.empty()) {
                 cy += TEXT_GAP;
+                if (!target) {
+                    UiSelection::paragraph(shape.lines, tx, cy, LINE, UiFont::MEDIUM, UiWidgets::TEXT_BODY, notice.text);
+                }
                 for (const std::string& line : shape.lines) {
                     UiRender::textLine(line, tx, cy, LINE, UiTheme::textPrimary(), UiFont::MEDIUM,
                                        UiWidgets::TEXT_BODY);
@@ -198,8 +204,8 @@ namespace NoticeFeed {
                                     UiTheme::border(UiTheme::outlineSoft()));
                 std::string quote = UiFont::fitEnd(flat(notice.quote), UiFont::MEDIUM, UiWidgets::TEXT_SMALL,
                                                    std::max(0.0f, room - 24.0f));
-                UiRender::textLine(quote, tx + 12.0f, cy, QUOTE_H, UiTheme::textMuted(), UiFont::MEDIUM,
-                                   UiWidgets::TEXT_SMALL);
+                rowText(quote, tx + 12.0f, cy, QUOTE_H, UiTheme::textMuted(), UiFont::MEDIUM,
+                        UiWidgets::TEXT_SMALL, 0.0f);
                 cy += QUOTE_H;
             }
             if (hasSubject(notice)) {
@@ -211,8 +217,8 @@ namespace NoticeFeed {
                 float sx = coverX + SUBJECT_COVER + 10.0f;
                 std::string subject = UiFont::fitEnd(flat(notice.subject), UiFont::MEDIUM, UiWidgets::TEXT_SMALL,
                                                      std::max(0.0f, tx + room - 12.0f - sx));
-                UiRender::textLine(subject, sx, cy, SUBJECT_H, UiTheme::textSecondary(), UiFont::MEDIUM,
-                                   UiWidgets::TEXT_SMALL);
+                rowText(subject, sx, cy, SUBJECT_H, UiTheme::textSecondary(), UiFont::MEDIUM,
+                        UiWidgets::TEXT_SMALL, 0.0f);
             }
             if (hovered && target && !onPerson) {
                 UiCursor::hand();
