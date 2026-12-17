@@ -4,6 +4,7 @@
 #include "app/music/MusicApi.h"
 #include "app/music/NcmFile.h"
 #include "app/music/SongJson.h"
+#include "app/music/SongRights.h"
 #include "app/player/Player.h"
 #include "app/system/Config.h"
 #include "app/system/Notices.h"
@@ -609,6 +610,14 @@ namespace Downloads {
     }
 
     void add(const MusicSearch::Song& song) {
+        if (SongRights::pending(song)) {
+            SongRights::whenReady([song] { add(song); });
+            return;
+        }
+        if (Player::copyrightLocked(song)) {
+            Notices::add(Notices::Kind::Failed, "无版权", 3000);
+            return;
+        }
         load();
         size_t before = list.size();
         queue(song);
@@ -621,10 +630,23 @@ namespace Downloads {
     }
 
     void add(const std::vector<MusicSearch::Song>& songs) {
+        if (SongRights::pending(songs)) {
+            SongRights::whenReady([songs] { add(songs); });
+            return;
+        }
         load();
         size_t before = list.size();
+        size_t locked = 0;
         for (const MusicSearch::Song& song : songs) {
-            queue(song);
+            if (Player::copyrightLocked(song)) {
+                locked++;
+            } else {
+                queue(song);
+            }
+        }
+        if (locked && locked == songs.size()) {
+            Notices::add(Notices::Kind::Failed, "无版权", 3000);
+            return;
         }
         size_t added = list.size() - before;
         Notices::add(Notices::Kind::Info,

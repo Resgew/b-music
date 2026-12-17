@@ -355,7 +355,7 @@ namespace HomePage {
             float playW = Page::buttonWidth(play, Icon::PLAY);
             if (Page::button("daily#play", play, x, y + DAILY_COVER - DAILY_BUTTON_H, playW, true,
                              blocked || daily.songs.empty(), Icon::PLAY, DAILY_BUTTON_H)) {
-                Player::play(daily.songs, 0);
+                Player::playAll(daily.songs);
             }
             const std::string download = "下载全部";
             float downloadW = Page::buttonWidth(download, Icon::DOWNLOAD);

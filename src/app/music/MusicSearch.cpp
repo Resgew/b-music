@@ -66,6 +66,7 @@ namespace MusicSearch {
             out.cover = song.pic_url;
             out.durationMs = song.duration;
             out.vip = song.need_vip || song.fee == 1;
+            out.copyright = copyrightOf(song);
             return out;
         }
 
@@ -662,6 +663,16 @@ namespace MusicSearch {
 
     const BestMatch& best() {
         return bestMatch;
+    }
+
+    Copyright copyrightOf(const b_music_base_ncm::MusicDetail& detail) {
+        if (detail.is_cloud_disk_song) {
+            return Copyright::Exempt;
+        }
+        if (detail.no_copyright) {
+            return Copyright::Missing;
+        }
+        return detail.copyright_known ? Copyright::Available : Copyright::Unknown;
     }
 
     Song songFrom(const b_music_base_ncm::MusicDetail& detail) {

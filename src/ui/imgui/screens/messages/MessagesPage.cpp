@@ -442,14 +442,16 @@ namespace MessagesPage {
                              glyph);
             float infoX = textX + 7.0f + CARD_COVER + 10.0f;
             float room = std::max(0.0f, textX + cardW - 8.0f - infoX);
-            std::string title = cardTitle(content);
+            MusicSearch::Song song;
+            song.id = content.resource;
+            bool locked = content.kind == "song" && Player::copyrightLocked(song);
+            auto title =
+                    MusicRows::songTitle(cardTitle(content), locked, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room);
+            auto ink = locked ? UiTheme::textFaint() : UiTheme::textPrimary();
             if (content.detail.empty()) {
-                UiRender::textLine(UiFont::fitEnd(title, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room), infoX, lineY,
-                                   CARD_H, UiTheme::textPrimary(), UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
+                UiRender::textLine(title, infoX, lineY, CARD_H, ink, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
             } else {
-                UiRender::textLine(UiFont::fitEnd(title, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room), infoX,
-                                   lineY + 7.0f, 20.0f, UiTheme::textPrimary(), UiFont::MEDIUM,
-                                   UiWidgets::TEXT_CONTROL);
+                UiRender::textLine(title, infoX, lineY + 7.0f, 20.0f, ink, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
                 UiRender::textLine(UiFont::fitEnd(flat(content.detail), UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room),
                                    infoX, lineY + 27.0f, 18.0f, UiTheme::textMuted(), UiFont::MEDIUM,
                                    UiWidgets::TEXT_SMALL);

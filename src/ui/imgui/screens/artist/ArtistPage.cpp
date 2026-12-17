@@ -103,7 +103,7 @@ namespace ArtistPage {
             float playW = Page::buttonWidth(play, Icon::PLAY);
             if (Page::button("artist#play", play, x, actionsY, playW, true, blocked || detail.songs.empty(), Icon::PLAY,
                              BUTTON_H)) {
-                Player::play(detail.songs, 0);
+                Player::playAll(detail.songs);
             }
             float cursor = x + playW + BUTTON_GAP;
             bool on = detail.followed;

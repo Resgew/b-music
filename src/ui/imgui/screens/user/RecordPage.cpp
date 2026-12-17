@@ -114,7 +114,7 @@ namespace RecordPage {
             float playW = Page::buttonWidth(play, Icon::PLAY);
             if (Page::button("record#play", play, right - playW, y + (TITLE_H - BUTTON_H) * 0.5f, playW, true,
                              blocked || record.songs.empty(), Icon::PLAY, BUTTON_H)) {
-                Player::play(record.songs, 0);
+                Player::playAll(record.songs);
             }
         }
         float tabsY = y + tabsOffset;

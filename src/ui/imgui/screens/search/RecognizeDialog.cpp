@@ -11,6 +11,7 @@
 #include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/panel/UiTheme.h"
 #include "ui/imgui/panel/UiWidgets.h"
+#include "ui/imgui/screens/music/MusicRows.h"
 #include "ui/imgui/screens/shell/Covers.h"
 #include "ui/imgui/screens/shell/Dialog.h"
 #include "ui/imgui/screens/shell/Page.h"
@@ -141,9 +142,10 @@ namespace RecognizeDialog {
             thumb(song.cover, x + 8.0f, y + (ROW_H - THUMB) * 0.5f);
             float left = x + 8.0f + TEXT_X;
             float room = w - (left - x) - 12.0f;
-            std::string title = UiFont::fitEnd(song.name, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room);
-            UiRender::textLine(title, left, y + 9.0f, 18.0f, UiTheme::textPrimary(), UiFont::MEDIUM,
-                               UiWidgets::TEXT_CONTROL);
+            bool locked = Player::copyrightLocked(song);
+            auto title = MusicRows::songTitle(song.name, locked, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room);
+            UiRender::textLine(title, left, y + 9.0f, 18.0f, locked ? UiTheme::textFaint() : UiTheme::textPrimary(),
+                               UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
             float cursor = left;
             float end = left + room;
             if (!song.artists.empty()) {

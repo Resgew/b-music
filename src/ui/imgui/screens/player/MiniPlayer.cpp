@@ -76,8 +76,10 @@ namespace MiniPlayer {
             UiRender::alphaMul = saved * alpha;
             std::string title = song != nullptr ? song->name : std::string("B Music");
             std::string artists = song != nullptr ? song->artists : std::string("没有正在播放的歌曲");
-            UiRender::textLine(UiFont::fitEnd(title, UiFont::MEDIUM, UiWidgets::TEXT_BODY, room), x, 12.0f, 20.0f,
-                               UiTheme::textPrimary(), UiFont::MEDIUM, UiWidgets::TEXT_BODY);
+            bool locked = song && Player::copyrightLocked(*song);
+            title = MusicRows::songTitle(title, locked, UiFont::MEDIUM, UiWidgets::TEXT_BODY, room);
+            UiRender::textLine(title, x, 12.0f, 20.0f, locked ? UiTheme::textFaint() : UiTheme::textPrimary(),
+                               UiFont::MEDIUM, UiWidgets::TEXT_BODY);
             UiRender::textLine(UiFont::fitEnd(artists, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room), x, 33.0f, 18.0f,
                                UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
             UiRender::alphaMul = saved;
@@ -208,10 +210,11 @@ namespace MiniPlayer {
             std::string length = MusicRows::clock(song.durationMs);
             float lengthW = UiFont::width(length, UiFont::MEDIUM, UiWidgets::TEXT_CAPTION);
             float room = std::max(0.0f, w - 16.0f - lengthW - 12.0f - textX);
-            std::string name =
-                    UiFont::fitEnd(song.name, current ? UiFont::BOLD : UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room);
-            float nameW = UiFont::width(name, current ? UiFont::BOLD : UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
-            UiRender::textLine(name, textX, y, ROW_H, UiTheme::textPrimary(), current ? UiFont::BOLD : UiFont::MEDIUM,
+            bool locked = Player::copyrightLocked(song);
+            int font = current ? UiFont::BOLD : UiFont::MEDIUM;
+            auto name = MusicRows::songTitle(song.name, locked, font, UiWidgets::TEXT_CONTROL, room);
+            float nameW = UiFont::width(name, font, UiWidgets::TEXT_CONTROL);
+            UiRender::textLine(name, textX, y, ROW_H, locked ? UiTheme::textFaint() : UiTheme::textPrimary(), font,
                                UiWidgets::TEXT_CONTROL);
             float artistRoom = room - nameW - 8.0f;
             if (artistRoom > 24.0f && !song.artists.empty()) {

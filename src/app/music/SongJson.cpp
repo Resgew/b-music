@@ -18,6 +18,7 @@ namespace SongJson {
                 {"cover", song.cover},
                 {"durationMs", song.durationMs},
                 {"vip", song.vip},
+                {"copyrightExempt", song.copyright == MusicSearch::Copyright::Exempt},
                 {"file", song.file}};
     }
 
@@ -48,6 +49,9 @@ namespace SongJson {
         song.durationMs = data.value("durationMs", (std::int64_t) 0);
         song.vip = data.value("vip", false);
         song.file = data.value("file", std::string());
+        if (data.value("copyrightExempt", false)) {
+            song.copyright = MusicSearch::Copyright::Exempt;
+        }
         return song;
     }
 }

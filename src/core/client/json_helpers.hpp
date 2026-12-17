@@ -315,10 +315,11 @@ parse_music_detail(const nlohmann::json &song_obj,
     m.play_level = j_str(*effective_priv, "plLevel");
     m.fee = j_int(*effective_priv, "fee", j_int(song_obj, "fee", 0));
     m.sp = j_int(*effective_priv, "sp", 7);
-    const int st = j_int(*effective_priv, "st", 0);
+    const auto st = j_str(*effective_priv, "st");
+    m.is_cloud_disk_song |= j_bool(*effective_priv, "cs");
     m.need_vip = (m.fee == 1);
-    m.no_copyright =
-        (st < 0) || (m.sp != 7 && m.song_type != 1 && m.song_type != 2);
+    m.no_copyright = st == "-200" && !m.is_cloud_disk_song;
+    m.copyright_known = st == "0" || m.no_copyright;
   } else {
     m.fee = j_int(song_obj, "fee", 0);
     m.sp = 7;

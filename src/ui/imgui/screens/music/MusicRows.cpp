@@ -188,6 +188,18 @@ namespace MusicRows {
         return value > 0 ? std::to_string(value) + unit : std::string();
     }
 
+    std::string songTitle(const std::string& name, bool locked, int font, float size, float width) {
+        if (!locked) {
+            return UiFont::fitEnd(name, font, size, width);
+        }
+        const std::string suffix = " (无版权)";
+        float room = width - UiFont::width(suffix, font, size);
+        if (room <= 0.0f) {
+            return UiFont::fitEnd("(无版权)", font, size, width);
+        }
+        return UiFont::fitEnd(name, font, size, room) + suffix;
+    }
+
     Row songRow(const MusicSearch::Song& song) {
         Row row;
         row.key = "song#" + std::to_string(song.id);
@@ -482,6 +494,7 @@ namespace MusicRows {
             heart(item.key, item.song, item.title, heartX, cy, blocked);
             limit = heartX - 20.0f;
         }
+        bool locked = item.track && !item.local && Player::copyrightLocked(*item.track);
         bool slots = item.song > 0 && ((item.track && !item.local) || item.remove);
         if (!item.stat.empty()) {
             float statW = UiFont::width(item.stat, UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
@@ -508,6 +521,11 @@ namespace MusicRows {
                 UiWidgets::icon(Ui::glyph(Icon::DOWNLOAD), downloadX, cy, UiTheme::accentText(), 11.0f);
                 if (overDownload) {
                     Page::tooltip("下载中", downloadX - GLYPH_HIT * 0.5f, cy - GLYPH_HIT * 0.5f, GLYPH_HIT, GLYPH_HIT);
+                }
+            } else if (locked && (lit > 0.01f || overDownload)) {
+                UiWidgets::icon(Ui::glyph(Icon::DOWNLOAD), downloadX, cy, UiTheme::textFaint(), 11.0f);
+                if (overDownload) {
+                    Page::tooltip("无版权", downloadX - GLYPH_HIT * 0.5f, cy - GLYPH_HIT * 0.5f, GLYPH_HIT, GLYPH_HIT);
                 }
             } else if (lit > 0.01f || overDownload) {
                 float savedAlpha = UiRender::alphaMul;
@@ -541,8 +559,15 @@ namespace MusicRows {
         int lines = 1 + (item.detail.empty() && item.extra.empty() ? 0 : 1) + (item.lyric.empty() ? 0 : 1);
         float blockH = 20.0f + (float) (lines - 1) * 20.0f;
         float titleY = y + (h - blockH) * 0.5f;
-        float titleW = marked(item.title, highlight, textX, titleY, 20.0f, limit - textX, UiWidgets::TEXT_BODY,
-                              active ? UiTheme::accentText() : UiTheme::textPrimary(), UiFont::MEDIUM);
+        float titleW;
+        if (locked) {
+            auto title = songTitle(item.title, true, UiFont::MEDIUM, UiWidgets::TEXT_BODY, limit - textX);
+            UiRender::textLine(title, textX, titleY, 20.0f, UiTheme::textFaint(), UiFont::MEDIUM, UiWidgets::TEXT_BODY);
+            titleW = UiFont::width(title, UiFont::MEDIUM, UiWidgets::TEXT_BODY);
+        } else {
+            titleW = marked(item.title, highlight, textX, titleY, 20.0f, limit - textX, UiWidgets::TEXT_BODY,
+                            active ? UiTheme::accentText() : UiTheme::textPrimary(), UiFont::MEDIUM);
+        }
         float tagX = textX + titleW + 8.0f;
         if (!item.note.empty() && tagX + 12.0f < limit) {
             std::string note = UiFont::fitEnd(item.note, UiFont::MEDIUM, UiWidgets::TEXT_BODY, limit - tagX);

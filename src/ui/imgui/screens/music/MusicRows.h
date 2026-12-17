@@ -68,6 +68,7 @@ namespace MusicRows {
         float size = 0.0f;
     };
 
+    std::string songTitle(const std::string& name, bool locked, int font, float size, float width);
     std::string clock(std::int64_t ms);
     std::string amount(std::int64_t value);
     std::string day(std::int64_t ms);

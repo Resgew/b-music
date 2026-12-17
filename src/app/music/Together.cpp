@@ -2,6 +2,7 @@
 #include "app/music/Account.h"
 #include "app/music/MusicApi.h"
 #include "app/music/MusicSearch.h"
+#include "app/music/SongRights.h"
 #include "app/player/Player.h"
 #include "app/system/Notices.h"
 
@@ -398,17 +399,31 @@ namespace Together {
                 return;
             }
             lastServerSeq = std::max(lastServerSeq, command.server_seq);
+            if (SongRights::pending(queue[index])) {
+                SongRights::whenReady([serial = generation, seq = lastServerSeq, command, issuedAt] {
+                    if (serial == generation && seq == lastServerSeq) {
+                        applyCommand(command, true, false, issuedAt);
+                    }
+                });
+                return;
+            }
             bool playing = command.play_status != "PAUSE";
             double late = playing ? std::clamp((double) (now() - issuedAt) / 1000.0, 0.0, MAX_LATE) : 0.0;
             double seconds = (double) command.progress_ms / 1000.0 + late;
             const MusicSearch::Song* song = Player::current();
             if (song == nullptr || song->id != target) {
                 Player::jump(index);
+                if (!Player::current() || Player::current()->id != target) {
+                    return;
+                }
                 if (seconds > 0.5) {
                     Player::seek(seconds);
                 }
                 pending = Pending{true, target, seconds, playing, now()};
                 quietUntil = now() + SWITCH_QUIET_MS;
+                return;
+            }
+            if (Player::copyrightLocked(*song)) {
                 return;
             }
             if (std::fabs(Player::position() - seconds) > SEEK_TOLERANCE) {

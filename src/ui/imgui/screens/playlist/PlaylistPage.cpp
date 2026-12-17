@@ -171,7 +171,7 @@ namespace PlaylistPage {
             float playW = Page::buttonWidth(play, Icon::PLAY);
             if (Page::button("playlist#play", play, x, y, playW, true, blocked || detail.tracks.empty(), Icon::PLAY,
                              BUTTON_H)) {
-                Player::play(detail.tracks, 0);
+                Player::playAll(detail.tracks);
             }
             float cursor = x + playW + BUTTON_GAP;
             bool mine =
