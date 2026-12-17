@@ -190,8 +190,15 @@ namespace UiFont {
                     break;
                 }
             }
+            for (const char* name : {"Hiragino Sans", "Apple SD Gothic Neo", "Thonburi", "Devanagari Sangam MN",
+                                     "Geeza Pro", "Arial Unicode MS", "Apple Symbols"}) {
+                std::string spec = systemFont(name);
+                if (!spec.empty() && std::find(out.begin(), out.end(), spec) == out.end()) {
+                    out.push_back(spec);
+                }
+            }
             std::string symbols = systemFont("Apple Symbols");
-            if (!symbols.empty()) {
+            if (!symbols.empty() && std::find(out.begin(), out.end(), symbols) == out.end()) {
                 out.push_back(symbols);
             }
             return out;
@@ -341,7 +348,8 @@ namespace UiFont {
                 out.push_back(symbols);
             }
             for (const char* query : {"sans-serif:lang=vi", "sans-serif:lang=ja", "sans-serif:lang=ko",
-                                      "sans-serif:lang=th", "sans-serif:lang=hi"}) {
+                                      "sans-serif:lang=th", "sans-serif:lang=hi", "sans-serif:lang=ar",
+                                      "sans-serif:lang=he", "sans-serif:lang=bn", "sans-serif:lang=ru"}) {
                 std::string spec = fontConfig().find(query);
                 if (!spec.empty() && std::find(out.begin(), out.end(), spec) == out.end()) {
                     out.push_back(spec);
@@ -1481,7 +1489,7 @@ namespace UiFont {
             }
         }
         bool lyric = lyricFamily(family);
-        if ((c < 128 && !lyric) || family == ICON || (family >= FALLBACK && family != SERIF && !lyric) ||
+        if (family == ICON || (family >= FALLBACK && family != SERIF && !lyric) ||
             c > IM_UNICODE_CODEPOINT_MAX || (c >= 0xD800 && c <= 0xDFFF)) {
             return family;
         }
