@@ -631,7 +631,7 @@ namespace SettingsScreen {
                    ModeBinding::mapped<int>(
                            "settings#themeFrameCap", [] { return ThemeRuntime::frameCap(); },
                            [](int fps) { ThemeRuntime::setFrameCap(fps); },
-                           {{24, "24 FPS"}, {30, "30 FPS"}, {60, "60 FPS"}}),
+                           {{0, "跟随屏幕刷新率"}, {60, "60 FPS"}, {30, "30 FPS"}, {24, "24 FPS"}}),
                    y, blocked);
         }
 

@@ -219,9 +219,13 @@ namespace ThemeRuntime {
         }
     }
 
-    double frameInterval(bool foreground, bool visible) {
+    double frameInterval(bool foreground, bool visible, double frameMs) {
         ticking = animated() && animationEnabled() && foreground && visible;
-        return ticking ? 1000.0 / frameCap() : 0.0;
+        if (!ticking) {
+            return 0.0;
+        }
+        int fps = frameCap();
+        return fps == 0 ? frameMs : std::max(frameMs, 1000.0 / fps);
     }
 
     bool animationEnabled() {
@@ -236,12 +240,12 @@ namespace ThemeRuntime {
     int frameCap() {
         const nlohmann::json& doc = Config::data();
         auto it = doc.find("themeFrameCap");
-        int fps = it != doc.end() && it->is_number_integer() ? it->get<int>() : 30;
-        return std::clamp(fps, 15, 60);
+        int fps = it != doc.end() && it->is_number_integer() ? it->get<int>() : 0;
+        return fps == 0 ? 0 : std::clamp(fps, 15, 60);
     }
 
     void setFrameCap(int fps) {
-        Config::data()["themeFrameCap"] = std::clamp(fps, 15, 60);
+        Config::data()["themeFrameCap"] = fps == 0 ? 0 : std::clamp(fps, 15, 60);
         Config::save();
     }
 
