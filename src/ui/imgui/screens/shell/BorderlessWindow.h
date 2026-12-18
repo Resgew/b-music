@@ -49,6 +49,8 @@ public:
     void resize(int clientWidth, int clientHeight);
     void place(int x, int y, int clientWidth, int clientHeight);
     void setFramed(bool on);
+    void setSkipTaskbar(bool hide);
+    bool skipTaskbar() const;
     void cloak(bool on);
     void setMinimumSize(int clientWidth, int clientHeight);
     void destroy();
@@ -105,5 +107,6 @@ private:
     bool regionCorners = false;
     bool regionSuspended = false;
     bool alphaCorners = false;
+    bool taskbarHidden = false;
     int logicalRadius = 8;
 };

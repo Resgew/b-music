@@ -33,6 +33,7 @@
 #include "app/system/Text.h"
 
 #include "ui/imgui/gl/UiGL.h"
+#include "ui/imgui/menu/MenuItem.h"
 #include "ui/imgui/panel/NewUi.h"
 #include "ui/imgui/panel/Notifications.h"
 #include "ui/imgui/panel/UiFont.h"
@@ -54,7 +55,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <functional>
+#include <memory>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -226,6 +230,92 @@ namespace {
         PostMessageW(hwnd, WM_NULL, 0, 0);
         DestroyMenu(menu);
         return chosen;
+    }
+
+    void syncNativeMenuTheme(bool dark) {
+        using SetPreferredAppModeFn = int(WINAPI*)(int);
+        using FlushMenuThemesFn = void(WINAPI*)();
+        static HMODULE uxtheme = []() -> HMODULE {
+            HMODULE mod = GetModuleHandleW(L"uxtheme.dll");
+            return mod != nullptr ? mod : LoadLibraryW(L"uxtheme.dll");
+        }();
+        static auto setPreferredAppMode = uxtheme != nullptr
+                ? reinterpret_cast<SetPreferredAppModeFn>(GetProcAddress(uxtheme, MAKEINTRESOURCEA(135)))
+                : nullptr;
+        static auto flushMenuThemes = uxtheme != nullptr
+                ? reinterpret_cast<FlushMenuThemesFn>(GetProcAddress(uxtheme, MAKEINTRESOURCEA(136)))
+                : nullptr;
+        if (setPreferredAppMode != nullptr) {
+            setPreferredAppMode(dark ? 2 : 3);
+        }
+        if (flushMenuThemes != nullptr) {
+            flushMenuThemes();
+        }
+    }
+
+    std::string escapeMenuText(const std::string& text) {
+        std::string out;
+        out.reserve(text.size());
+        for (char ch : text) {
+            if (ch == '&') {
+                out += "&&";
+            } else {
+                out += ch;
+            }
+        }
+        return out;
+    }
+
+    void populateMenu(HMENU menu, const MenuItems& items, std::vector<std::shared_ptr<MenuItem>>& actions) {
+        for (const std::shared_ptr<MenuItem>& item : items) {
+            if (item == nullptr) {
+                continue;
+            }
+            if (item->itemSeparator()) {
+                AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+                continue;
+            }
+            std::wstring label = Text::widen(escapeMenuText(item->itemText()));
+            UINT state = item->itemEnabled() ? MF_ENABLED : MF_GRAYED;
+            std::vector<std::shared_ptr<MenuItem>> children = item->itemChildren();
+            if (!children.empty()) {
+                HMENU sub = CreatePopupMenu();
+                if (sub != nullptr) {
+                    populateMenu(sub, children, actions);
+                    AppendMenuW(menu, MF_POPUP | state, (UINT_PTR) sub, label.c_str());
+                }
+                continue;
+            }
+            actions.push_back(item);
+            UINT id = (UINT) actions.size();
+            AppendMenuW(menu, MF_STRING | state, id, label.c_str());
+        }
+    }
+
+    void runNativeMenu(HWND hwnd, const MenuItems& items, bool dark) {
+        HMENU menu = CreatePopupMenu();
+        if (menu == nullptr) {
+            return;
+        }
+        syncNativeMenuTheme(dark);
+        std::vector<std::shared_ptr<MenuItem>> actions;
+        populateMenu(menu, items, actions);
+        if (actions.empty()) {
+            DestroyMenu(menu);
+            return;
+        }
+        POINT at = {};
+        GetCursorPos(&at);
+        SetForegroundWindow(hwnd);
+        SetTimer(hwnd, TRAY_TIMER, TRAY_POLL_MS, nullptr);
+        UINT chosen = (UINT) TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, at.x, at.y, 0, hwnd,
+                                            nullptr);
+        KillTimer(hwnd, TRAY_TIMER);
+        PostMessageW(hwnd, WM_NULL, 0, 0);
+        DestroyMenu(menu);
+        if (chosen > 0 && chosen <= actions.size()) {
+            actions[chosen - 1]->itemRun();
+        }
     }
 
     bool cloaked(HWND hwnd) {
@@ -438,6 +528,14 @@ namespace ImGuiApp {
         Appearance::load();
         ThemeShaders::startup();
         MainWindow::init();
+        std::function<MenuItems()> pendingNativeMenu;
+        NewUi::hooks.openMenu = [&](const std::string&, std::function<MenuItems()> items, float, float) {
+            if (!MiniPlayer::active()) {
+                return false;
+            }
+            pendingNativeMenu = std::move(items);
+            return true;
+        };
         Services::start();
         window.imguiContext = ImGui::GetCurrentContext();
         DesktopLyrics::setHost(window.hwnd);
@@ -550,6 +648,12 @@ namespace ImGuiApp {
                 const RECT& area = monitor.rcWork;
                 at.x = std::clamp((int) at.x, (int) area.left, std::max((int) area.left, (int) area.right - miniW));
                 at.y = std::clamp((int) at.y, (int) area.top, std::max((int) area.top, (int) area.bottom - miniH));
+                bool hideBar = MiniPlayer::hideFromTaskbar();
+                bool wasHidden = window.skipTaskbar();
+                window.setSkipTaskbar(hideBar);
+                if (wasHidden && !hideBar) {
+                    TaskbarControls::restart();
+                }
                 window.setMinimumSize(miniW, miniH);
                 window.place(at.x, at.y, miniW, miniH);
                 SetWindowPos(window.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -563,6 +667,8 @@ namespace ImGuiApp {
             Config::data()["miniY"] = (int) bounds.top;
             Config::save();
             SetWindowPos(window.hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            bool restoreTaskbar = window.skipTaskbar();
+            window.setSkipTaskbar(false);
             window.resizable = true;
             window.setFramed(fullFramed);
             window.setMinimumSize(pixels(MainWindow::MIN_WIDTH, scale), pixels(MainWindow::MIN_HEIGHT, scale));
@@ -571,6 +677,9 @@ namespace ImGuiApp {
                 fullPlacement.showCmd = SW_SHOWNORMAL;
             }
             SetWindowPlacement(window.hwnd, &fullPlacement);
+            if (restoreTaskbar) {
+                TaskbarControls::restart();
+            }
         };
 
         auto frame = [&]() {
@@ -641,7 +750,9 @@ namespace ImGuiApp {
                 shown = true;
                 window.show(startMaximized);
             }
-            TaskbarControls::refresh();
+            if (!window.skipTaskbar()) {
+                TaskbarControls::refresh();
+            }
             if (UiTheme::isLight() != windowLight) {
                 windowLight = UiTheme::isLight();
                 window.setDarkMode(!windowLight);
@@ -660,6 +771,14 @@ namespace ImGuiApp {
                     stow();
                 } else {
                     window.close();
+                }
+            }
+            if (pendingNativeMenu) {
+                auto builder = std::move(pendingNativeMenu);
+                pendingNativeMenu = nullptr;
+                MenuItems items = builder();
+                if (!items.empty()) {
+                    runNativeMenu(window.hwnd, items, !UiTheme::isLight());
                 }
             }
             if (MiniPlayer::takeChange()) {
@@ -741,7 +860,9 @@ namespace ImGuiApp {
                     released = true;
                     releaseMemory();
                 }
-                TaskbarControls::refresh();
+                if (!window.skipTaskbar()) {
+                    TaskbarControls::refresh();
+                }
                 bool exporting = LyricsExport::running();
                 if (exporting ||
                     (DesktopLyrics::enabled() && (DesktopLyrics::busy() || sinceMs(lastOverlay) >= IDLE_FRAME_MS))) {
@@ -805,6 +926,7 @@ namespace ImGuiApp {
             }
         }
 
+        NewUi::hooks.openMenu = nullptr;
         window.onModalFrame = nullptr;
         window.onClose = nullptr;
         window.onMessage = nullptr;

@@ -196,6 +196,34 @@ void BorderlessWindow::setFramed(bool on) {
     SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+void BorderlessWindow::setSkipTaskbar(bool hide) {
+    if (hwnd == nullptr || taskbarHidden == hide) {
+        return;
+    }
+    bool wasVisible = IsWindowVisible(hwnd) != FALSE;
+    if (wasVisible) {
+        ShowWindow(hwnd, SW_HIDE);
+    }
+    LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if (hide) {
+        ex = (ex & ~WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW;
+    } else {
+        ex = (ex & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW;
+    }
+    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    taskbarHidden = hide;
+    if (wasVisible) {
+        ShowWindow(hwnd, hide ? SW_SHOWNOACTIVATE : SW_SHOW);
+        syncShadow(nullptr, false);
+    }
+}
+
+bool BorderlessWindow::skipTaskbar() const {
+    return taskbarHidden;
+}
+
 void BorderlessWindow::cloak(bool on) {
     if (hwnd != nullptr) {
         BOOL value = on ? TRUE : FALSE;

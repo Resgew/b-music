@@ -14,4 +14,8 @@ namespace MiniPlayer {
     bool takeChange();
     bool isDragArea(float x, float y);
     void draw(float w, float h, float radius);
+    bool showLyrics();
+    void setShowLyrics(bool on);
+    bool hideFromTaskbar();
+    void setHideFromTaskbar(bool on);
 }

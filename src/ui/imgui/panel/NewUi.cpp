@@ -2060,6 +2060,10 @@ namespace NewUi {
 
     void openMenu(const std::string& owner, std::function<MenuItems()> items, float x, float y, float minWidth) {
         ActionMenuItem::resetConfirmation();
+        if (hooks.openMenu && hooks.openMenu(owner, items, x, y)) {
+            closeMenu();
+            return;
+        }
         if (owner == menuOwner) {
             UiOverlays::close(UiOverlays::menu);
             return;

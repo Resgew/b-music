@@ -1,4 +1,5 @@
 #include "ui/imgui/screens/shell/Dialog.h"
+#include "ui/imgui/screens/player/MiniPlayer.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
 #include "ui/imgui/screens/shell/Page.h"
 
@@ -174,6 +175,9 @@ namespace Dialog {
     }
 
     void open(const std::string& id, float width, float height, Body body, std::function<void()> closed) {
+        if (MiniPlayer::active()) {
+            MiniPlayer::leave();
+        }
         UiOverlays::addLayerBefore(&layer, UiOverlays::sub);
         NewUi::closeAllOverlays();
         layer.settle();

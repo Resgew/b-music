@@ -190,6 +190,9 @@ namespace NewUi {
         std::function<bool(int key)> keyPress;
         std::function<bool(char32_t typed)> charTyped;
         std::function<void()> onCloseAllOverlays;
+        std::function<bool(const std::string& owner, std::function<std::vector<std::shared_ptr<MenuItem>>()> items,
+                           float x, float y)>
+                openMenu;
     };
 
     extern Hooks hooks;

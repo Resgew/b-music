@@ -214,7 +214,11 @@ namespace MainWindow {
         class NotificationLayer final : public Overlay {
         public:
             void draw() override {
-                Notifications::render(layoutWidth, layoutHeight, 0.0f, false, TITLE_HEIGHT + 6.0f);
+                if (MiniPlayer::active()) {
+                    Notifications::renderCompact(layoutWidth, layoutHeight);
+                } else {
+                    Notifications::render(layoutWidth, layoutHeight, 0.0f, false, TITLE_HEIGHT + 6.0f);
+                }
             }
         };
 
@@ -293,6 +297,9 @@ namespace MainWindow {
         }
 
         void navigate(int page) {
+            if (MiniPlayer::active()) {
+                MiniPlayer::leave();
+            }
             if (page == pages.page) {
                 return;
             }
@@ -1288,16 +1295,32 @@ namespace MainWindow {
         UiOverlays::addLayer(&notificationLayer);
         Notices::show({
                 [](Notices::Kind kind, const std::string& text, long long durationMs) {
+                    if (MiniPlayer::active() && kind != Notices::Kind::Failed) {
+                        return;
+                    }
                     Notifications::add(noticeStyle(kind), text, durationMs);
                 },
                 [](Notices::Kind kind, const std::string& text) {
+                    if (MiniPlayer::active() && kind != Notices::Kind::Failed) {
+                        return std::string();
+                    }
                     return Notifications::live(noticeStyle(kind), text);
                 },
                 [](const std::string& id, Notices::Kind kind, const std::string& text, long long durationMs) {
+                    if (MiniPlayer::active() && kind != Notices::Kind::Failed) {
+                        return;
+                    }
+                    if (id.empty() && kind == Notices::Kind::Failed) {
+                        Notifications::add(Notifications::FAILED, text, durationMs);
+                        return;
+                    }
                     Notifications::finish(id, noticeStyle(kind), text, durationMs);
                 },
                 [](Notices::Kind kind, const std::string& text, const std::string& label, const std::string& after,
                    std::function<void()> run, long long durationMs) {
+                    if (MiniPlayer::active() && kind != Notices::Kind::Failed) {
+                        return;
+                    }
                     Notifications::offer(noticeStyle(kind), text, label, after, std::move(run), durationMs);
                 },
         });

@@ -9,6 +9,10 @@
 
 #include <SDL3/SDL.h>
 
+#if !defined(_WIN32) && !defined(__APPLE__)
+#include <dlfcn.h>
+#endif
+
 #include <algorithm>
 
 namespace {
@@ -77,6 +81,68 @@ namespace {
             default: break;
         }
     }
+
+#if defined(__APPLE__)
+    namespace SdlWindowMac {
+        void setDockHidden(bool hide, void* nsWindow);
+    }
+#elif !defined(_WIN32)
+    void setX11SkipTaskbar(SDL_Window* window, bool hide) {
+        SDL_PropertiesID props = SDL_GetWindowProperties(window);
+        void* display = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr);
+        Sint64 xwindow = SDL_GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
+        if (display == nullptr || xwindow == 0) {
+            return;
+        }
+        static void* lib = dlopen("libX11.so.6", RTLD_LAZY | RTLD_LOCAL);
+        if (lib == nullptr) {
+            return;
+        }
+        using AtomFn = unsigned long (*)(void*, const char*, int);
+        using RootFn = unsigned long (*)(void*);
+        using SendFn = int (*)(void*, unsigned long, int, long, void*);
+        using FlushFn = int (*)(void*);
+        auto intern = reinterpret_cast<AtomFn>(dlsym(lib, "XInternAtom"));
+        auto rootWindow = reinterpret_cast<RootFn>(dlsym(lib, "XDefaultRootWindow"));
+        auto sendEvent = reinterpret_cast<SendFn>(dlsym(lib, "XSendEvent"));
+        auto flush = reinterpret_cast<FlushFn>(dlsym(lib, "XFlush"));
+        if (intern == nullptr || rootWindow == nullptr || sendEvent == nullptr || flush == nullptr) {
+            return;
+        }
+        unsigned long wmState = intern(display, "_NET_WM_STATE", 0);
+        unsigned long skipTaskbarAtom = intern(display, "_NET_WM_STATE_SKIP_TASKBAR", 0);
+        unsigned long skipPagerAtom = intern(display, "_NET_WM_STATE_SKIP_PAGER", 0);
+        if (wmState == 0 || skipTaskbarAtom == 0) {
+            return;
+        }
+        struct XClientMessageRaw {
+            int type;
+            unsigned long serial;
+            int send_event;
+            void* display;
+            unsigned long window;
+            unsigned long message_type;
+            int format;
+            long l[5];
+        };
+        union {
+            XClientMessageRaw xclient;
+            long pad[24];
+        } ev{};
+        ev.xclient.type = 33;
+        ev.xclient.display = display;
+        ev.xclient.window = (unsigned long) xwindow;
+        ev.xclient.message_type = wmState;
+        ev.xclient.format = 32;
+        ev.xclient.data.l[0] = hide ? 1L : 0L;
+        ev.xclient.data.l[1] = (long) skipTaskbarAtom;
+        ev.xclient.data.l[2] = (long) skipPagerAtom;
+        ev.xclient.data.l[3] = 1L;
+        constexpr long mask = (1L << 20) | (1L << 19);
+        sendEvent(display, rootWindow(display), 0, mask, &ev);
+        flush(display);
+    }
+#endif
 }
 
 SdlWindow::~SdlWindow() {
@@ -263,6 +329,23 @@ void SdlWindow::setTitle(const std::string& title) {
     if (window != nullptr) {
         SDL_SetWindowTitle(window, title.c_str());
     }
+}
+
+void SdlWindow::setSkipTaskbar(bool hide) {
+    if (window == nullptr || taskbarHidden == hide) {
+        return;
+    }
+    taskbarHidden = hide;
+#if defined(__APPLE__)
+    void* cocoa = SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr);
+    SdlWindowMac::setDockHidden(hide, cocoa);
+#elif !defined(_WIN32)
+    setX11SkipTaskbar(window, hide);
+#endif
+}
+
+bool SdlWindow::skipTaskbar() const {
+    return taskbarHidden;
 }
 
 void SdlWindow::handle(SDL_Event& event) {

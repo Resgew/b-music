@@ -55,6 +55,8 @@ public:
     void setDarkMode(bool dark);
     void setIcon(const std::vector<unsigned char>& rgba, int size);
     void setTitle(const std::string& title);
+    void setSkipTaskbar(bool hide);
+    bool skipTaskbar() const;
     bool pumpMessages();
     void swap();
     void setVsync(bool on);
@@ -74,6 +76,7 @@ private:
     void handle(SDL_Event& event);
 
     bool closing = false;
+    bool taskbarHidden = false;
     std::vector<std::filesystem::path> dropping;
     std::string droppingText;
 };

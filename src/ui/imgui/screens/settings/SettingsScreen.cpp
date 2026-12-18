@@ -21,6 +21,7 @@
 #include "ui/imgui/screens/lyrics/LyricFonts.h"
 #include "ui/imgui/screens/lyrics/LyricsAppearance.h"
 #include "ui/imgui/screens/lyrics/LyricsView.h"
+#include "ui/imgui/screens/player/MiniPlayer.h"
 #include "ui/imgui/screens/player/PlayerBar.h"
 #include "ui/imgui/screens/player/PlayerTools.h"
 #include "ui/imgui/screens/settings/AboutPage.h"
@@ -824,6 +825,19 @@ namespace SettingsScreen {
                     [](bool on) { Appearance::setHideCommunity(on); }, y, blocked);
         }
 
+        void miniPlayerRows(float y, bool blocked) {
+            Page::label("显示滚动歌词", y);
+            toggle(
+                    "settings#miniLyrics", [] { return MiniPlayer::showLyrics(); },
+                    [](bool on) { MiniPlayer::setShowLyrics(on); }, y, blocked);
+            y += Page::ROW_H;
+
+            Page::label("在任务栏或程序坞隐藏", y);
+            toggle(
+                    "settings#miniHideTaskbar", [] { return MiniPlayer::hideFromTaskbar(); },
+                    [](bool on) { MiniPlayer::setHideFromTaskbar(on); }, y, blocked);
+        }
+
         void closeRows(float y, bool blocked) {
             Page::label("关闭窗口时", y);
             select("settings#closeAction",
@@ -1029,6 +1043,7 @@ namespace SettingsScreen {
             }
             groups.push_back({"主题效果", 2, themeEffectRows});
             groups.push_back({"窗口和侧栏", 3, windowRows});
+            groups.push_back({"迷你模式", 2, miniPlayerRows});
             groups.push_back({"侧栏项目", (int) Appearance::sidebarItems().size(), sidebarRows});
             if (revealTools) {
                 revealTools = false;
