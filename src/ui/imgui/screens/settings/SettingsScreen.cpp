@@ -326,10 +326,29 @@ namespace SettingsScreen {
         }
 
         void sourceRows(float y, bool blocked) {
-            Page::label("无版权歌曲使用其他音源", y);
+            Page::label("启用第三方音源", y);
             toggle(
                     "settings#unblock", [] { return Player::unblock(); }, [](bool on) { Player::setUnblock(on); }, y,
                     blocked);
+            y += Page::ROW_H;
+            Page::label("允许播放试听片段", y);
+            toggle("settings#allowTrial", [] { return Player::allowTrial(); },
+                   [](bool on) { Player::setAllowTrial(on); }, y, blocked);
+            y += Page::ROW_H;
+            Page::label("播放和下载音源方案", y);
+            select("settings#playbackSource",
+                   ModeBinding::mapped<PlaybackSource::Mode>(
+                           "settings#playbackSource", [] { return Player::playbackSource(); },
+                           [](PlaybackSource::Mode mode) { Player::setPlaybackSource(mode); },
+                           {{PlaybackSource::Mode::Auto, "自动（官方优先）"},
+                            {PlaybackSource::Mode::Official, "仅官方"},
+                            {PlaybackSource::Mode::GdStudio, "GD Studio（自动节点）"},
+                            {PlaybackSource::Mode::GdOrg, "GD Studio（.org 优先）"},
+                            {PlaybackSource::Mode::GdXyz, "GD Studio（.xyz 优先）"},
+                            {PlaybackSource::Mode::GdMusicApi, "GD Studio（music-api 优先）"},
+                            {PlaybackSource::Mode::Kuwo, "酷我"},
+                            {PlaybackSource::Mode::Toubiec, "Toubiec"}}),
+                   y, blocked, DEVICE_W);
         }
 
         void roamRows(float y, bool blocked) {
@@ -995,7 +1014,7 @@ namespace SettingsScreen {
                               {{"音质和设备", 2, outputRows},
                                {"效果", 3, effectRows},
                                {"播放控制", 1, controlRows},
-                               {"音源", 1, sourceRows},
+                               {"音源", 3, sourceRows},
                                {"漫游", 1, roamRows}});
                     break;
             }

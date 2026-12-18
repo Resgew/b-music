@@ -52,6 +52,8 @@ namespace Player {
         bool fadeEnabled = false;
         double playbackSpeed = 1.0;
         bool unblockEnabled = true;
+        bool trialEnabled = true;
+        PlaybackSource::Mode sourceMode = PlaybackSource::Mode::Auto;
         bool balanceEnabled = false;
         std::string outputName;
         Mode playMode = Mode::Loop;
@@ -448,38 +450,17 @@ namespace Player {
                 return;
             }
             Quality quality = preferred;
-            MusicDetail detail;
-            detail.song_id = id;
-            detail.name = list[at].name;
-            detail.singers = list[at].artistNames;
-            if (detail.singers.empty() && !list[at].artists.empty()) {
-                detail.singers.push_back(list[at].artists);
-            }
-            detail.album = list[at].album;
-            detail.duration = list[at].durationMs;
-            bool fallback = unblockEnabled;
-            MusicApi::request<std::vector<PlayUrlInfo>>(
-                    [id, quality, detail,
-                     fallback](MusicApi::Client& client) -> MusicApi::Result<std::vector<PlayUrlInfo>> {
-                        std::int64_t ids[] = {id};
-                        auto found = client.get_songs_play_url(ids, (AudioLevel) quality,
-                                                               quality <= Quality::Exhigh ? "mp3" : "flac");
-                        bool missing = !found || found->empty() || found->front().url.empty() ||
-                                       found->front().free_trial;
-                        if (!missing || !fallback) {
-                            return found;
-                        }
-                        auto other = b_music_base_ncm::unblock::unblock_play_url(client.http(), detail, "standard");
-                        if (!other || other->url.empty()) {
-                            return found;
-                        }
-                        return std::vector<PlayUrlInfo>{*other};
+            MusicDetail detail = PlaybackSource::detail(list[at]);
+            auto options = sourceOptions();
+            MusicApi::request<PlayUrlInfo>(
+                    [quality, detail, options](MusicApi::Client& client) -> MusicApi::Result<PlayUrlInfo> {
+                        return PlaybackSource::resolve(client, detail, (AudioLevel) quality, options);
                     },
-                    [serial, startAt](MusicApi::Result<std::vector<PlayUrlInfo>> result) {
+                    [serial, startAt](MusicApi::Result<PlayUrlInfo> result) {
                         if (serial != ticket) {
                             return;
                         }
-                        if (!result || result->empty() || result->front().url.empty()) {
+                        if (!result || result->url.empty()) {
                             skip("这首歌暂时无法播放");
                             return;
                         }
@@ -488,7 +469,7 @@ namespace Player {
                             Notices::add(Notices::Kind::Failed, "无法打开音频设备", 3000);
                             return;
                         }
-                        const PlayUrlInfo& info = result->front();
+                        const PlayUrlInfo& info = *result;
                         double begin = pendingSeek >= 0.0 ? pendingSeek : startAt;
                         session = std::make_shared<MediaSession>(info.url, info.size, AudioOutput::sampleRate(), false,
                                                                  begin);
@@ -517,6 +498,8 @@ namespace Player {
             data["fade"] = fadeEnabled;
             data["playbackSpeed"] = playbackSpeed;
             data["unblock"] = unblockEnabled;
+            data["allowTrial"] = trialEnabled;
+            data["playbackSource"] = (int) sourceMode;
             data["automix"] = automixEnabled;
             data["previousAction"] = (int) prevAction;
             data["volumeBalance"] = balanceEnabled;
@@ -873,7 +856,8 @@ namespace Player {
             if (!session || suspended || at >= list.size()) {
                 return;
             }
-            if (!automixEnabled) {
+            if (!automixEnabled || (unblockEnabled && sourceMode != PlaybackSource::Mode::Auto &&
+                                    sourceMode != PlaybackSource::Mode::Official)) {
                 if (blend.stage == Blend::Stage::Armed) {
                     dropBlend(true);
                 }
@@ -948,6 +932,9 @@ namespace Player {
         fadeEnabled = data.value("fade", false);
         playbackSpeed = std::clamp(data.value("playbackSpeed", 1.0), 0.5, 2.0);
         unblockEnabled = data.value("unblock", true);
+        trialEnabled = data.value("allowTrial", true);
+        sourceMode = (PlaybackSource::Mode) std::clamp(data.value("playbackSource", 0), 0,
+                                                       (int) PlaybackSource::Mode::Toubiec);
         automixEnabled = data.value("automix", false);
         prevAction = (PreviousAction) std::clamp(data.value("previousAction", (int) PreviousAction::Restart), 0,
                                                  PREVIOUS_ACTION_COUNT - 1);
@@ -1384,6 +1371,28 @@ namespace Player {
     void setUnblock(bool value) {
         unblockEnabled = value;
         persist();
+    }
+
+    bool allowTrial() {
+        return trialEnabled;
+    }
+
+    void setAllowTrial(bool value) {
+        trialEnabled = value;
+        persist();
+    }
+
+    PlaybackSource::Mode playbackSource() {
+        return sourceMode;
+    }
+
+    void setPlaybackSource(PlaybackSource::Mode value) {
+        sourceMode = value;
+        persist();
+    }
+
+    PlaybackSource::Options sourceOptions() {
+        return {sourceMode, unblockEnabled, trialEnabled};
     }
 
     bool volumeBalance() {
