@@ -544,8 +544,8 @@ namespace MusicRows {
             if (lit > 0.01f || overPlay) {
                 float savedAlpha = UiRender::alphaMul;
                 UiRender::alphaMul = savedAlpha * (overPlay ? 1.0f : lit);
-                play = glyphButton(item.key + "#play", Icon::PLAY, "播放", playX, cy, 12.0f, UiTheme::textFaint(),
-                                   UiTheme::textPrimary(), true, blocked);
+                play = glyphButton(item.key + "#play", Icon::PLAY, locked ? "无版权" : "播放", playX, cy, 12.0f,
+                                   UiTheme::textFaint(), UiTheme::textPrimary(), !locked, blocked);
                 UiRender::alphaMul = savedAlpha;
             }
             limit = playX - GLYPH_HIT * 0.5f - 2.0f;
@@ -669,7 +669,7 @@ namespace MusicRows {
             }
         }
         if (item.track) {
-            if (!play && !blocked && !overLink && NewUi::click(x, y, w, h)) {
+            if (!locked && !play && !blocked && !overLink && NewUi::click(x, y, w, h)) {
                 static std::string lastTrack;
                 static double lastTrackClick = -10.0;
                 double now = ImGui::GetTime();

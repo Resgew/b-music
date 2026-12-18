@@ -128,9 +128,12 @@ namespace QueuePanel {
                 }
             }
             float cy = y + ROW_H * 0.5f;
+            bool locked = Player::copyrightLocked(song);
             if (hovered) {
-                if (MusicRows::glyphButton("queue#play#" + std::to_string(index), Icon::PLAY, "播放", x + 30.0f,
-                                           cy, 12.0f, UiTheme::textMuted(), UiTheme::textPrimary(), true, blocked)) {
+                if (MusicRows::glyphButton("queue#play#" + std::to_string(index), Icon::PLAY,
+                                           locked ? "无版权" : "播放", x + 30.0f, cy, 12.0f,
+                                           locked ? UiTheme::textFaint() : UiTheme::textMuted(), UiTheme::textPrimary(),
+                                           !locked, blocked)) {
                     Player::jump(index);
                     return true;
                 }
@@ -145,7 +148,6 @@ namespace QueuePanel {
             float textX = x + 52.0f;
             float rightX = x + w - 18.0f;
             float room = std::max(0.0f, rightX - textX - 52.0f);
-            bool locked = Player::copyrightLocked(song);
             auto title = MusicRows::songTitle(song.name, locked, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room);
             auto ink = locked ? UiTheme::textFaint() : current ? UiTheme::accentText() : UiTheme::textPrimary();
             UiRender::textLine(title, textX, y + 7.0f, 20.0f, ink, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
@@ -169,7 +171,7 @@ namespace QueuePanel {
                 NewUi::closeMenu();
                 MusicMenus::song(song, 0, NewUi::mouseX, NewUi::mouseY);
             }
-            if (hovered && !blocked && NewUi::click(x + 8.0f, y, w - 52.0f, ROW_H)) {
+            if (hovered && !locked && !blocked && NewUi::click(x + 8.0f, y, w - 52.0f, ROW_H)) {
                 double now = ImGui::GetTime();
                 bool twice = lastRow == index && now - lastClick < DOUBLE_CLICK;
                 lastRow = twice ? (size_t) -1 : index;

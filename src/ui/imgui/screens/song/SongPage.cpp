@@ -219,10 +219,12 @@ namespace SongPage {
             const MusicSearch::Song* current = Player::current();
             bool isCurrent = current != nullptr && current->id == song.id;
             bool playing = isCurrent && Player::state() == Player::State::Playing;
+            bool disabled = locked && !playing;
             std::string play = playing ? "暂停" : "播放";
             int playGlyph = playing ? Icon::PAUSE : Icon::PLAY;
             float playW = std::max(Page::buttonWidth("播放", Icon::PLAY), Page::buttonWidth("暂停", Icon::PAUSE));
-            if (Page::button("song#play", play, x, actionsY, playW, true, blocked, playGlyph, BUTTON_H)) {
+            if (Page::button("song#play", play, x, actionsY, playW, !disabled, blocked || disabled, playGlyph,
+                             BUTTON_H)) {
                 if (isCurrent) {
                     Player::toggle();
                 } else {

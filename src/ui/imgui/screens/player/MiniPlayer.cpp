@@ -197,10 +197,12 @@ namespace MiniPlayer {
                                     UiTheme::overlay(Ui::round(14 * lit)));
             }
             bool current = index == Player::index();
+            bool locked = Player::copyrightLocked(song);
             float cy = y + ROW_H * 0.5f;
             if (hovered) {
-                if (MusicRows::glyphButton("mini#play#" + std::to_string(index), Icon::PLAY, "播放", 26.0f, cy,
-                                           12.0f, UiTheme::textMuted(), UiTheme::textPrimary(), true, false)) {
+                if (MusicRows::glyphButton("mini#play#" + std::to_string(index), Icon::PLAY, locked ? "无版权" : "播放",
+                                           26.0f, cy, 12.0f, locked ? UiTheme::textFaint() : UiTheme::textMuted(),
+                                           UiTheme::textPrimary(), !locked, false)) {
                     Player::jump(index);
                     return true;
                 }
@@ -216,7 +218,6 @@ namespace MiniPlayer {
             std::string length = MusicRows::clock(song.durationMs);
             float lengthW = UiFont::width(length, UiFont::MEDIUM, UiWidgets::TEXT_CAPTION);
             float room = std::max(0.0f, w - 16.0f - lengthW - 12.0f - textX);
-            bool locked = Player::copyrightLocked(song);
             int font = current ? UiFont::BOLD : UiFont::MEDIUM;
             auto name = MusicRows::songTitle(song.name, locked, font, UiWidgets::TEXT_CONTROL, room);
             float nameW = UiFont::width(name, font, UiWidgets::TEXT_CONTROL);
@@ -235,7 +236,7 @@ namespace MiniPlayer {
                 NewUi::closeMenu();
                 MusicMenus::song(song, 0, NewUi::mouseX, NewUi::mouseY);
             }
-            if (hovered && NewUi::click(6.0f, y, w - 12.0f, ROW_H)) {
+            if (hovered && !locked && NewUi::click(6.0f, y, w - 12.0f, ROW_H)) {
                 double now = ImGui::GetTime();
                 bool twice = lastRow == index && now - lastClick < DOUBLE_CLICK;
                 lastRow = twice ? (size_t) -1 : index;
