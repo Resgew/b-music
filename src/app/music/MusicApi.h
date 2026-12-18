@@ -31,7 +31,7 @@ namespace MusicApi {
     std::string describe(const b_music_base_ncm::Error& error);
     void saveSession();
     bool saveSessionAs(const std::string& name);
-    bool switchSession(const std::string& name);
+    std::shared_ptr<Client> loadSession(const std::string& name);
     void endSession(bool logout);
 
     template <class T>

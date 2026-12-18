@@ -144,31 +144,30 @@ namespace Account {
         }
         Profile next = *it;
         saveCurrentSession();
-        if (!MusicApi::switchSession(sessionKey(userId))) {
+        auto candidate = MusicApi::loadSession(sessionKey(userId));
+        if (!candidate) {
             Notices::add(Notices::Kind::Failed, "账号会话无法读取，请重新登录", 3000);
             return false;
         }
-        current = {};
-        quality = {};
-        Checkin::clear();
-        ::Profile::clear();
-        Library::clear();
-        Config::data()[IMPORTED] = next.detail == "imported";
-        Config::save();
         checking = true;
         MusicApi::request<b_music_base_ncm::LoginProfile>(
-                [](MusicApi::Client& client) { return client.get_login_status(); },
-                [session = MusicApi::sessionId(), userId](MusicApi::Result<b_music_base_ncm::LoginProfile> result) {
+                [candidate](MusicApi::Client&) { return candidate->get_login_status(); },
+                [session = MusicApi::sessionId(), userId, candidate, next](MusicApi::Result<b_music_base_ncm::LoginProfile> result) {
                     if (session != MusicApi::sessionId()) {
                         return;
                     }
                     checking = false;
                     if (result && result->is_login && result->user_id() == userId) {
+                        MusicApi::setClient(candidate);
+                        MusicApi::saveSession();
+                        Library::clear();
+                        Config::data()[IMPORTED] = next.detail == "imported";
+                        Config::save();
                         loadProfile(*result);
                         remember(Json::boolean(Config::data(), IMPORTED));
                     } else {
-                        MusicApi::endSession(false);
-                        Notices::add(Notices::Kind::Failed, "账号登录状态失效，请重新登录", 3000);
+                        Notices::add(Notices::Kind::Failed,
+                                     result ? "账号登录状态失效，请重新登录" : "账号验证失败，请检查网络后重试", 3000);
                     }
                 });
         return true;
@@ -340,6 +339,7 @@ namespace Account {
         if (!signedIn()) {
             return;
         }
+        checking = false;
         bool imported = Json::boolean(Config::data(), IMPORTED);
         auto id = current.userId;
         saved.erase(std::remove_if(saved.begin(), saved.end(), [id](const Profile& item) { return item.userId == id; }),
