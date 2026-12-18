@@ -65,7 +65,7 @@ namespace ShelfPages {
             float playW = Page::buttonWidth(play, Icon::PLAY);
             if (Page::button(id + "#play", play, right - playW, y + (TITLE_H - BUTTON_H) * 0.5f, playW, true,
                              blocked || songs.empty(), Icon::PLAY, BUTTON_H)) {
-                Player::play(songs, 0);
+                Player::playAll(songs);
             }
             return right - playW;
         }

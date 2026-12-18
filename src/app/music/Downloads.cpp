@@ -4,6 +4,7 @@
 #include "app/music/MusicApi.h"
 #include "app/music/NcmFile.h"
 #include "app/music/SongJson.h"
+#include "app/music/SongRights.h"
 #include "app/player/Player.h"
 #include "app/system/Config.h"
 #include "app/system/Notices.h"
@@ -579,13 +580,13 @@ namespace Downloads {
                     });
         }
 
-        void queue(const MusicSearch::Song& song) {
+        bool queue(const MusicSearch::Song& song) {
             if (song.id <= 0) {
-                return;
+                return false;
             }
             for (const Task& task : list) {
                 if (task.song.id == song.id && task.state != State::Failed && task.state != State::Cancelled) {
-                    return;
+                    return false;
                 }
             }
             list.erase(std::remove_if(list.begin(), list.end(),
@@ -600,6 +601,7 @@ namespace Downloads {
             int preferred = Config::data().value("downloadQuality", -1);
             task.quality = preferred >= 0 && preferred < Player::QUALITY_COUNT ? preferred : (int) Player::quality();
             list.push_back(std::move(task));
+            return true;
         }
     }
 
@@ -609,28 +611,47 @@ namespace Downloads {
     }
 
     void add(const MusicSearch::Song& song) {
-        load();
-        size_t before = list.size();
-        queue(song);
-        if (list.size() > before) {
-            Notices::add(Notices::Kind::Info, "已加入下载队列", 2000);
-        } else {
-            Notices::add(Notices::Kind::Info, downloaded(song.id) ? "这首歌已经下载过了" : "这首歌已在下载队列中",
-                         2000);
+        if (downloaded(song.id)) {
+            Notices::add(Notices::Kind::Info, "这首歌已经下载过了", 2000);
+            return;
         }
+        if (SongRights::pending(song)) {
+            SongRights::whenReady(song, [song] { add(song); });
+            return;
+        }
+        if (SongRights::missing(song)) {
+            Notices::add(Notices::Kind::Failed, "无版权", 3000);
+            return;
+        }
+        Notices::add(Notices::Kind::Info, queue(song) ? "已加入下载队列" : "这首歌已在下载队列中", 2000);
     }
 
     void add(const std::vector<MusicSearch::Song>& songs) {
-        load();
-        size_t before = list.size();
-        for (const MusicSearch::Song& song : songs) {
-            queue(song);
+        if (SongRights::pending(songs)) {
+            SongRights::whenReady(songs, [songs] { add(songs); });
+            return;
         }
-        size_t added = list.size() - before;
-        Notices::add(Notices::Kind::Info,
-                     added > 0 ? "已加入下载队列 " + std::to_string(added) + " 首"
-                               : std::string("这些歌都已下载或在队列中"),
-                     2000);
+        load();
+        size_t added = 0;
+        size_t locked = 0;
+        for (const MusicSearch::Song& song : songs) {
+            if (Player::copyrightLocked(song)) {
+                locked++;
+            } else if (queue(song)) {
+                added++;
+            }
+        }
+        if (locked && locked == songs.size()) {
+            Notices::add(Notices::Kind::Failed, "无版权", 3000);
+            return;
+        }
+        std::string message = added ? "已加入下载队列 " + std::to_string(added) + " 首"
+                : locked            ? "其余歌曲已下载或在队列中"
+                                    : "这些歌都已下载或在队列中";
+        if (locked) {
+            message = "已跳过 " + std::to_string(locked) + " 首无版权歌曲，" + message;
+        }
+        Notices::add(Notices::Kind::Info, message, 2000);
     }
 
     void cancel(std::uint64_t id) {

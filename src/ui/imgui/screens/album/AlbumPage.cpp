@@ -104,7 +104,7 @@ namespace AlbumPage {
             float playW = Page::buttonWidth(play, Icon::PLAY);
             if (Page::button("album#play", play, x, actionsY, playW, true, blocked || detail.tracks.empty(), Icon::PLAY,
                              BUTTON_H)) {
-                Player::play(detail.tracks, 0);
+                Player::playAll(detail.tracks);
             }
             bool on = detail.subscribed;
             std::string count = MusicRows::amount(detail.subscribers);

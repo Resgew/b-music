@@ -5,8 +5,11 @@
 #include "app/player/MediaControls.h"
 #include "app/player/MediaSession.h"
 #include "app/music/Account.h"
+#include "app/music/Downloads.h"
 #include "app/music/Library.h"
 #include "app/music/SongJson.h"
+#include "app/music/SongRights.h"
+#include "app/music/Together.h"
 #include "app/system/Config.h"
 #include "app/system/Store.h"
 #include "app/system/Notices.h"
@@ -22,6 +25,7 @@
 #include <memory>
 #include <numeric>
 #include <random>
+#include <span>
 #include <string_view>
 #include <unordered_set>
 
@@ -51,7 +55,9 @@ namespace Player {
         bool mute = false;
         bool fadeEnabled = false;
         double playbackSpeed = 1.0;
-        bool unblockEnabled = true;
+        unsigned selection = 0;
+        bool copyrightNotified = false;
+        bool checkingCopyright = false;
         bool balanceEnabled = false;
         std::string outputName;
         Mode playMode = Mode::Loop;
@@ -92,6 +98,7 @@ namespace Player {
         bool fresh = false;
         bool fetching = false;
         bool chasing = false;
+        bool retriedRoam = false;
         int sourceTicket = 0;
         std::chrono::steady_clock::time_point armAt = std::chrono::steady_clock::now();
         std::chrono::steady_clock::time_point retryAt = std::chrono::steady_clock::now();
@@ -205,6 +212,7 @@ namespace Player {
         }
 
         void release() {
+            checkingCopyright = false;
             if (session) {
                 AudioOutput::detach(session.get());
             }
@@ -337,33 +345,103 @@ namespace Player {
             return (at + 1) % count;
         }
 
-        void advance(int step) {
+        void noCopyright() {
+            Notices::add(Notices::Kind::Failed, "无版权", 3000);
+        }
+
+        void notifySkip() {
+            if (!copyrightNotified) {
+                noCopyright();
+                copyrightNotified = true;
+            }
+        }
+
+        void stopSkipping() {
+            ++ticket;
+            release();
+            status = State::Paused;
+            resumeAt = 0.0;
+            failures = 0;
+            chasing = false;
+            confirming = false;
+            Together::syncLocalPause();
+        }
+
+        void waitForCopyright() {
+            status = State::Paused;
+            Together::syncLocalPause();
+        }
+
+        void advance(int step, bool automatic = false) {
             if (list.empty()) {
                 return;
             }
             size_t count = list.size();
-            if (playMode == Mode::Roam && engaged) {
-                if (step > 0 && at + 1 >= count) {
-                    chasing = true;
-                    retryAt = std::chrono::steady_clock::now();
-                    return;
+            size_t pos = at;
+            if (shuffling()) {
+                pos = (size_t) (std::find(shuffled.begin(), shuffled.end(), at) - shuffled.begin());
+            }
+            for (size_t i = 0; i < count; i++) {
+                if (automatic && playMode == Mode::Order && pos + 1 >= count) {
+                    break;
                 }
-                if (step < 0 && at == 0) {
-                    if (session) {
-                        session->seek(0.0);
+                if (playMode == Mode::Roam && engaged) {
+                    if (step < 0 && pos == 0) {
+                        if (session) {
+                            session->seek(0.0);
+                        }
+                        return;
                     }
+                    if (step > 0 && pos + 1 >= count) {
+                        if (automatic && retriedRoam && copyrightNotified) {
+                            break;
+                        }
+                        retriedRoam = copyrightNotified;
+                        chasing = true;
+                        retryAt = std::chrono::steady_clock::now();
+                        if (automatic) {
+                            status = State::Loading;
+                            autoplay = true;
+                        }
+                        return;
+                    }
+                }
+                pos = (pos + (step > 0 ? 1 : count - 1)) % count;
+                size_t target = shuffling() ? shuffled[pos] : pos;
+                if (SongRights::pending(list[target])) {
+                    for (size_t j = 1; j < std::min(count, SongRights::BATCH); j++) {
+                        size_t next = (pos + (step > 0 ? j : count - j)) % count;
+                        SongRights::pending(list[shuffling() ? shuffled[next] : next]);
+                    }
+                    if (automatic) {
+                        waitForCopyright();
+                    }
+                    SongRights::whenReady(list[target], [serial = ++selection, step, automatic] {
+                        if (serial == selection) {
+                            advance(step, automatic);
+                        }
+                    });
                     return;
                 }
+                if (!copyrightLocked(list[target])) {
+                    load(target, 0.0, true);
+                    return;
+                }
+                notifySkip();
+                if (automatic && Together::active()) {
+                    break;
+                }
             }
-            size_t target = 0;
-            if (playMode == Mode::Shuffle && shuffled.size() == count) {
-                size_t place = (size_t) (std::find(shuffled.begin(), shuffled.end(), at) - shuffled.begin());
-                place = place >= count ? 0 : place;
-                target = shuffled[(place + count + (size_t) (step % (int) count + (int) count)) % count];
+            stopSkipping();
+        }
+
+        void skipCopyright(bool play) {
+            notifySkip();
+            if (!play || playMode == Mode::Single || Together::active()) {
+                stopSkipping();
             } else {
-                target = (at + count + (size_t) (step % (int) count + (int) count)) % count;
+                advance(1, true);
             }
-            load(target, 0.0, true);
         }
 
         void skip(const std::string& message) {
@@ -377,7 +455,7 @@ namespace Player {
                 status = State::Paused;
                 return;
             }
-            advance(1);
+            advance(1, true);
         }
 
         void countLikes(int serial, std::int64_t id) {
@@ -416,7 +494,29 @@ namespace Player {
             delivered = "本地文件";
         }
 
+        bool handleCopyright(double startAt) {
+            if (SongRights::pending(list[at])) {
+                checkingCopyright = true;
+                resumeAt = startAt;
+                return true;
+            }
+            if (!SongRights::missing(list[at])) {
+                return false;
+            }
+            std::string path = Downloads::pathOf(list[at].id);
+            if (path.empty()) {
+                skipCopyright(autoplay);
+            } else {
+                heardLocal = true;
+                openLocal(path, startAt);
+                saveQueue();
+            }
+            return true;
+        }
+
         void load(size_t index, double startAt, bool play) {
+            ++selection;
+            chasing = false;
             listen();
             report("ui");
             release();
@@ -447,6 +547,9 @@ namespace Player {
                 saveQueue();
                 return;
             }
+            if (handleCopyright(startAt)) {
+                return;
+            }
             Quality quality = preferred;
             MusicDetail detail;
             detail.song_id = id;
@@ -457,7 +560,7 @@ namespace Player {
             }
             detail.album = list[at].album;
             detail.duration = list[at].durationMs;
-            bool fallback = unblockEnabled;
+            bool fallback = unblock();
             MusicApi::request<std::vector<PlayUrlInfo>>(
                     [id, quality, detail,
                      fallback](MusicApi::Client& client) -> MusicApi::Result<std::vector<PlayUrlInfo>> {
@@ -465,7 +568,7 @@ namespace Player {
                         auto found = client.get_songs_play_url(ids, (AudioLevel) quality,
                                                                quality <= Quality::Exhigh ? "mp3" : "flac");
                         bool missing = !found || found->empty() || found->front().url.empty();
-                        if (!missing || !fallback) {
+                        if (!missing || !fallback || !unblock()) {
                             return found;
                         }
                         auto other = b_music_base_ncm::unblock::unblock_play_url(client.http(), detail, "standard");
@@ -478,7 +581,11 @@ namespace Player {
                         if (serial != ticket) {
                             return;
                         }
-                        if (!result || result->empty() || result->front().url.empty()) {
+                        if (at >= list.size() || handleCopyright(pendingSeek >= 0.0 ? pendingSeek : startAt)) {
+                            return;
+                        }
+                        if (!result || result->empty() || result->front().url.empty() ||
+                            (!unblock() && !result->front().source.empty() && result->front().source != "ncm")) {
                             skip("这首歌暂时无法播放");
                             return;
                         }
@@ -515,7 +622,7 @@ namespace Player {
             data["muted"] = mute;
             data["fade"] = fadeEnabled;
             data["playbackSpeed"] = playbackSpeed;
-            data["unblock"] = unblockEnabled;
+            data["unblock"] = unblock();
             data["automix"] = automixEnabled;
             data["previousAction"] = (int) prevAction;
             data["volumeBalance"] = balanceEnabled;
@@ -641,11 +748,11 @@ namespace Player {
                 }
                 return;
             }
+            size_t firstAdded = list.size();
             list.insert(list.end(), songs.begin(), songs.end());
             reshuffle();
             if (chasing) {
-                chasing = false;
-                load(at + 1, 0.0, status != State::Paused);
+                load(firstAdded, 0.0, status == State::Loading ? autoplay : status != State::Paused);
             } else {
                 saveQueue();
             }
@@ -700,34 +807,38 @@ namespace Player {
                 return;
             }
             if (playMode == Mode::Roam && engaged && !fetching && Account::signedIn() &&
-                at + ROAM_AHEAD >= list.size() && now >= retryAt) {
+                (chasing || at + ROAM_AHEAD >= list.size()) && now >= retryAt) {
                 source();
             }
+        }
+
+        void rewindCurrent(bool repeat) {
+            if (!heardLocal && SongRights::pending(list[at])) {
+                waitForCopyright();
+                SongRights::whenReady(list[at], [serial = ++selection, repeat] {
+                    if (serial == selection && session) {
+                        rewindCurrent(repeat);
+                    }
+                });
+                return;
+            }
+            if (!heardLocal && SongRights::missing(list[at])) {
+                skipCopyright(false);
+                return;
+            }
+            session->seek(0.0);
+            session->setPaused(!repeat);
+            status = repeat ? State::Playing : State::Paused;
         }
 
         void finished() {
             listen();
             report("playend");
             heardAt = 0.0;
-            if (playMode == Mode::Roam && engaged && at + 1 >= list.size()) {
-                chasing = true;
-                retryAt = std::chrono::steady_clock::now();
-                status = State::Loading;
-                autoplay = true;
-                return;
-            }
-            switch (playMode) {
-                case Mode::Single: session->seek(0.0); break;
-                case Mode::Order:
-                    if (at + 1 >= list.size()) {
-                        session->seek(0.0);
-                        session->setPaused(true);
-                        status = State::Paused;
-                    } else {
-                        advance(1);
-                    }
-                    break;
-                default: advance(1); break;
+            if (playMode == Mode::Single || (playMode == Mode::Order && at + 1 >= list.size())) {
+                rewindCurrent(playMode == Mode::Single);
+            } else {
+                advance(1, true);
             }
         }
 
@@ -881,6 +992,9 @@ namespace Player {
                 return;
             }
             std::optional<size_t> target = upcoming();
+            if (target && (SongRights::pending(list[*target]) || SongRights::missing(list[*target]))) {
+                target.reset();
+            }
             std::int64_t nextId = target && list[*target].file.empty() ? list[*target].id : 0;
             double now = session->position() * 1000.0;
             switch (blend.stage) {
@@ -946,7 +1060,7 @@ namespace Player {
         mute = data.value("muted", false);
         fadeEnabled = data.value("fade", false);
         playbackSpeed = std::clamp(data.value("playbackSpeed", 1.0), 0.5, 2.0);
-        unblockEnabled = data.value("unblock", true);
+        SongRights::setUnblock(data.value("unblock", true));
         automixEnabled = data.value("automix", false);
         prevAction = (PreviousAction) std::clamp(data.value("previousAction", (int) PreviousAction::Restart), 0,
                                                  PREVIOUS_ACTION_COUNT - 1);
@@ -973,6 +1087,10 @@ namespace Player {
     }
 
     void poll() {
+        SongRights::poll();
+        if (checkingCopyright && at < list.size() && !SongRights::pending(list[at])) {
+            load(at, pendingSeek >= 0.0 ? pendingSeek : resumeAt, autoplay);
+        }
         MediaControls::poll();
         MediaSession::reap(false);
         AudioOutput::revive();
@@ -983,6 +1101,8 @@ namespace Player {
         if (confirming && session->opened()) {
             confirming = false;
             failures = 0;
+            retriedRoam = false;
+            copyrightNotified = false;
         }
         if (session->failed()) {
             skip("这首歌播放失败");
@@ -1010,10 +1130,55 @@ namespace Player {
         status = State::Idle;
     }
 
-    void play(const std::vector<MusicSearch::Song>& songs, size_t index) {
-        if (songs.empty() || index >= songs.size()) {
+    bool copyrightLocked(const MusicSearch::Song& song) {
+        return SongRights::missing(song) && Downloads::pathOf(song.id).empty();
+    }
+
+    void playAll(const std::vector<MusicSearch::Song>& songs) {
+        ++selection;
+        size_t first = 0;
+        while (first < songs.size() && copyrightLocked(songs[first])) {
+            first++;
+        }
+        if (first == songs.size()) {
+            if (first > 0) {
+                noCopyright();
+            }
             return;
         }
+        if (SongRights::pending(songs[first])) {
+            SongRights::pending(std::span(songs).subspan(first, std::min(songs.size() - first, SongRights::BATCH)));
+            SongRights::whenReady(songs[first], [serial = selection, songs] {
+                if (serial == selection) {
+                    playAll(songs);
+                }
+            });
+            return;
+        }
+        play(songs, first);
+        if (first > 0) {
+            notifySkip();
+        }
+    }
+
+    void play(const std::vector<MusicSearch::Song>& songs, size_t index) {
+        if (index >= songs.size()) {
+            return;
+        }
+        unsigned serial = ++selection;
+        if (SongRights::pending(songs[index])) {
+            SongRights::whenReady(songs[index], [serial, songs, index] {
+                if (serial == selection) {
+                    play(songs, index);
+                }
+            });
+            return;
+        }
+        if (copyrightLocked(songs[index])) {
+            noCopyright();
+            return;
+        }
+        copyrightNotified = false;
         if (special(playMode)) {
             Mode back = baseMode;
             leave(false);
@@ -1037,6 +1202,7 @@ namespace Player {
             playMode = back;
             persist();
         }
+        ++selection;
         bool same = at < list.size() && songs[index].id > 0 && list[at].id == songs[index].id;
         list = songs;
         at = index;
@@ -1050,17 +1216,32 @@ namespace Player {
     }
 
     void jump(size_t index) {
-        if (index < list.size()) {
-            load(index, 0.0, true);
+        if (index >= list.size()) {
+            return;
         }
+        unsigned serial = ++selection;
+        if (SongRights::pending(list[index])) {
+            SongRights::whenReady(list[index], [serial, index, id = list[index].id] {
+                if (serial == selection && index < list.size() && list[index].id == id) {
+                    jump(index);
+                }
+            });
+            return;
+        }
+        if (copyrightLocked(list[index])) {
+            noCopyright();
+            return;
+        }
+        copyrightNotified = false;
+        load(index, 0.0, true);
     }
 
     void playNext(const std::vector<MusicSearch::Song>& songs) {
         if (songs.empty()) {
             return;
         }
-        if (list.empty()) {
-            play(songs, 0);
+        if (SongRights::pending(songs)) {
+            SongRights::whenReady(songs, [songs] { playNext(songs); });
             return;
         }
         auto keyOf = [](const MusicSearch::Song& song) {
@@ -1069,16 +1250,40 @@ namespace Player {
             }
             return song.file.empty() ? std::string() : "f|" + song.file;
         };
-        std::string playing = keyOf(list[at]);
+        std::string playing = list.empty() ? std::string() : keyOf(list[at]);
         std::unordered_set<std::string> keys;
         std::vector<MusicSearch::Song> adding;
+        size_t locked = 0;
         for (const MusicSearch::Song& song : songs) {
+            if (copyrightLocked(song)) {
+                locked++;
+                continue;
+            }
             std::string key = keyOf(song);
             if (key.empty()) {
                 adding.push_back(song);
             } else if (key != playing && keys.insert(key).second) {
                 adding.push_back(song);
             }
+        }
+        if (locked == songs.size()) {
+            noCopyright();
+            return;
+        }
+        if (adding.empty()) {
+            if (locked) {
+                Notices::add(Notices::Kind::Info, "已跳过无版权歌曲，其余歌曲正在播放", 2000);
+            }
+            return;
+        }
+        std::string message = "已添加到下一首播放";
+        if (songs.size() > 1) {
+            message += " " + std::to_string(adding.size()) + " 首";
+        }
+        if (list.empty()) {
+            play(adding, 0);
+            Notices::add(Notices::Kind::Done, message, 1500);
+            return;
         }
         for (size_t i = list.size(); i-- > 0;) {
             if (i == at || keys.count(keyOf(list[i])) == 0) {
@@ -1090,17 +1295,27 @@ namespace Player {
             }
             dropOrder(i);
         }
-        if (adding.empty()) {
-            saveQueue();
-            return;
-        }
         size_t where = std::min(at + 1, list.size());
         list.insert(list.begin() + (std::ptrdiff_t) where, adding.begin(), adding.end());
         spliceOrder(where, adding.size());
         saveQueue();
+        Notices::add(Notices::Kind::Done, message, 1500);
     }
 
     void playNow(const MusicSearch::Song& song) {
+        unsigned serial = ++selection;
+        if (SongRights::pending(song)) {
+            SongRights::whenReady(song, [serial, song] {
+                if (serial == selection) {
+                    playNow(song);
+                }
+            });
+            return;
+        }
+        if (copyrightLocked(song)) {
+            noCopyright();
+            return;
+        }
         if (list.empty()) {
             play({song}, 0);
             return;
@@ -1150,6 +1365,7 @@ namespace Player {
     }
 
     void clear() {
+        ++selection;
         listen();
         report("ui");
         if (special(playMode)) {
@@ -1177,6 +1393,7 @@ namespace Player {
     }
 
     void pause() {
+        ++selection;
         if (status == State::Loading) {
             autoplay = false;
         }
@@ -1191,6 +1408,19 @@ namespace Player {
 
     void resume() {
         if (suspended || list.empty()) {
+            return;
+        }
+        bool reload = !session || session->ended();
+        if (reload && SongRights::pending(list[at])) {
+            SongRights::whenReady(list[at], [serial = ++selection] {
+                if (serial == selection) {
+                    resume();
+                }
+            });
+            return;
+        }
+        if (reload && copyrightLocked(list[at])) {
+            noCopyright();
             return;
         }
         if (status == State::Loading) {
@@ -1211,10 +1441,14 @@ namespace Player {
     }
 
     void next() {
+        ++selection;
+        copyrightNotified = false;
         advance(1);
     }
 
     void previous() {
+        ++selection;
+        copyrightNotified = false;
         if (prevAction == PreviousAction::Restart && session && position() > 3.0) {
             seek(0.0);
             return;
@@ -1377,11 +1611,11 @@ namespace Player {
     }
 
     bool unblock() {
-        return unblockEnabled;
+        return SongRights::unblock();
     }
 
     void setUnblock(bool value) {
-        unblockEnabled = value;
+        SongRights::setUnblock(value);
         persist();
     }
 

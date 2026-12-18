@@ -181,8 +181,10 @@ namespace SongPage {
             MusicRows::cover(song.cover, left, y, COVER, COVER_RADIUS, Icon::MUSIC);
             float x = left + COVER + TEXT_GAP;
             float room = std::max(0.0f, right - x);
-            UiRender::textLine(UiFont::fitEnd(song.name, UiFont::BOLD, TITLE_SIZE, room), x, y, TITLE_H,
-                               UiTheme::textPrimary(), UiFont::BOLD, TITLE_SIZE);
+            bool locked = Player::copyrightLocked(song);
+            auto title = MusicRows::songTitle(song.name, locked, UiFont::BOLD, TITLE_SIZE, room);
+            UiRender::textLine(title, x, y, TITLE_H, locked ? UiTheme::textFaint() : UiTheme::textPrimary(),
+                               UiFont::BOLD, TITLE_SIZE);
             float lineY = y + ARTIST_Y;
             if (!song.translation.empty()) {
                 UiRender::textLine(UiFont::fitEnd(song.translation, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room), x,
@@ -241,8 +243,8 @@ namespace SongPage {
             bool saved = Downloads::downloaded(song.id);
             std::string download = saved ? "已下载" : Downloads::pending(song.id) ? "下载中" : "下载";
             float downloadW = Page::buttonWidth("已下载", Icon::DOWNLOAD);
-            if (Page::button("song#download", download, extraX, actionsY, downloadW, false, blocked,
-                             saved ? Icon::CHECK : Icon::DOWNLOAD, BUTTON_H)) {
+            if (Page::button("song#download", download, extraX, actionsY, downloadW, false,
+                             blocked || (locked && !saved), saved ? Icon::CHECK : Icon::DOWNLOAD, BUTTON_H)) {
                 Downloads::add(song);
             }
             extraX += downloadW + BUTTON_GAP;

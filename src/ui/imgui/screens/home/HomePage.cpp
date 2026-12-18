@@ -136,9 +136,10 @@ namespace HomePage {
             }
             for (size_t i = 0; i < songs.size() && i < PREVIEW_ROWS; i++) {
                 float lineY = y + PREVIEW_TOP + (float) i * PREVIEW_LINE;
-                std::string name = UiFont::fitEnd(songs[i].name, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room);
-                UiRender::textLine(name, textX, lineY, PREVIEW_LINE, UiTheme::textSecondary(), UiFont::MEDIUM,
-                                   UiWidgets::TEXT_CONTROL);
+                bool locked = Player::copyrightLocked(songs[i]);
+                auto name = MusicRows::songTitle(songs[i].name, locked, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room);
+                auto ink = locked ? UiTheme::textFaint() : UiTheme::textSecondary();
+                UiRender::textLine(name, textX, lineY, PREVIEW_LINE, ink, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
                 float artistX = textX + UiFont::width(name, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) + 8.0f;
                 float artistRoom = textX + room - artistX;
                 if (!songs[i].artists.empty() && artistRoom > 24.0f) {
@@ -355,7 +356,7 @@ namespace HomePage {
             float playW = Page::buttonWidth(play, Icon::PLAY);
             if (Page::button("daily#play", play, x, y + DAILY_COVER - DAILY_BUTTON_H, playW, true,
                              blocked || daily.songs.empty(), Icon::PLAY, DAILY_BUTTON_H)) {
-                Player::play(daily.songs, 0);
+                Player::playAll(daily.songs);
             }
             const std::string download = "下载全部";
             float downloadW = Page::buttonWidth(download, Icon::DOWNLOAD);

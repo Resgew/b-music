@@ -24,6 +24,8 @@ namespace Player {
     void poll();
     void stop();
 
+    bool copyrightLocked(const MusicSearch::Song& song);
+    void playAll(const std::vector<MusicSearch::Song>& songs);
     void play(const std::vector<MusicSearch::Song>& songs, size_t index);
     void replaceQueue(const std::vector<MusicSearch::Song>& songs, size_t index, bool start);
     void jump(size_t index);

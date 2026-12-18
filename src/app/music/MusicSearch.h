@@ -13,6 +13,8 @@ namespace b_music_base_ncm {
 
 namespace MusicSearch {
 
+    enum class Copyright { Unknown, Available, Missing, Exempt };
+
     struct Song {
         std::int64_t id = 0;
         std::string name;
@@ -28,8 +30,11 @@ namespace MusicSearch {
         bool vip = false;
         std::vector<std::string> lyric;
         std::string file;
+        Copyright copyright = Copyright::Unknown;
+        std::uint64_t copyrightSession = 0;
     };
 
+    Copyright copyrightOf(const b_music_base_ncm::MusicDetail& detail);
     Song songFrom(const b_music_base_ncm::MusicDetail& detail);
 
     struct Artist {

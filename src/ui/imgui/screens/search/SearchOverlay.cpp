@@ -5,6 +5,7 @@
 #include "ui/imgui/panel/Icon.h"
 #include "app/music/MusicSearch.h"
 #include "app/player/Player.h"
+#include "ui/imgui/screens/music/MusicRows.h"
 #include "ui/imgui/screens/shell/Covers.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
 #include "ui/imgui/screens/shell/Page.h"
@@ -177,6 +178,7 @@ namespace SearchOverlay {
             std::string trail;
             std::string note;
             std::string extra;
+            bool locked = false;
         };
 
         bool row(const Row& item, int index, int count, float x, float y, float w, bool blocked) {
@@ -197,9 +199,9 @@ namespace SearchOverlay {
             bool single = item.detail.empty() && item.extra.empty();
             float titleY = single ? y : y + 7.0f;
             float titleH = single ? ROW_H : 18.0f;
-            std::string title = UiFont::fitEnd(item.title, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room);
-            UiRender::textLine(title, x + TEXT_X, titleY, titleH, UiTheme::textPrimary(), UiFont::MEDIUM,
-                               UiWidgets::TEXT_CONTROL);
+            auto title = MusicRows::songTitle(item.title, item.locked, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room);
+            auto ink = item.locked ? UiTheme::textFaint() : UiTheme::textPrimary();
+            UiRender::textLine(title, x + TEXT_X, titleY, titleH, ink, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
             float noteX = x + TEXT_X + UiFont::width(title, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) + 6.0f;
             float textEnd = x + TEXT_X + room;
             if (!item.note.empty() && noteX + 12.0f < textEnd) {
@@ -272,6 +274,7 @@ namespace SearchOverlay {
                         duration(song.durationMs),
                         song.translation,
                         std::string()};
+                row.locked = Player::copyrightLocked(song);
                 if (song.album != song.name) {
                     row.extra = song.album;
                 }
@@ -414,7 +417,9 @@ namespace SearchOverlay {
                              });
             cursor = section("单曲", songRows(found), x, cursor, w, listTop, listBottom, blocked, [&found](size_t i) {
                 Player::play(found.songs, i);
-                close();
+                if (!Player::copyrightLocked(found.songs[i])) {
+                    close();
+                }
             });
             cursor = section("歌手", artistRows(found), x, cursor, w, listTop, listBottom, blocked);
             cursor = section("专辑", albumRows(found), x, cursor, w, listTop, listBottom, blocked);

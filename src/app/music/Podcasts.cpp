@@ -73,6 +73,8 @@ namespace Podcasts {
             if (info.duration_ms > 0) {
                 song.durationMs = info.duration_ms;
             }
+            song.copyright = MusicSearch::Copyright::Exempt;
+            song.copyrightSession = 0;
             program.song = std::move(song);
             return program;
         }

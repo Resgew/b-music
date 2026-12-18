@@ -112,11 +112,13 @@ namespace MusicMenus {
                 "menu#song",
                 [target, playlist] {
                     MenuItems items;
-                    items.push_back(ActionMenuItem::make("播放", Icon::PLAY, [target] { Player::playNow(target); }));
+                    auto available = [target] { return !Player::copyrightLocked(target); };
+                    items.push_back(ActionMenuItem::make("播放", Icon::PLAY, [target] {
+                                        Player::playNow(target);
+                                    })->enabledIf(available));
                     items.push_back(ActionMenuItem::make("下一首播放", Icon::LIST_MUSIC, [target] {
-                        Player::playNext({target});
-                        Notices::add(Notices::Kind::Done, "已添加到下一首播放", 1500);
-                    }));
+                                        Player::playNext({target});
+                                    })->enabledIf(available));
                     if (target.id > 0) {
                         items.push_back(ActionMenuItem::make("歌曲详情", Icon::INFO,
                                                              [target] { MainWindow::showSong(target, true); }));
@@ -147,8 +149,9 @@ namespace MusicMenus {
                             Platform::reveal(std::filesystem::path(std::u8string(path.begin(), path.end())));
                         }));
                     } else if (target.id > 0) {
-                        items.push_back(
-                                ActionMenuItem::make("下载", Icon::DOWNLOAD, [target] { Downloads::add(target); }));
+                        items.push_back(ActionMenuItem::make("下载", Icon::DOWNLOAD, [target] {
+                                            Downloads::add(target);
+                                        })->enabledIf(available));
                     }
                     if (playlist == CLOUD) {
                         const Shelf::Cloud& cloud = Shelf::cloud();
@@ -241,16 +244,10 @@ namespace MusicMenus {
                     MenuItems items;
                     items.push_back(
                             ActionMenuItem::make("查看歌单", Icon::LIST_MUSIC, [id] { MainWindow::showPlaylist(id); }));
-                    items.push_back(ActionMenuItem::make("播放", Icon::PLAY, [id] {
-                        Playlists::tracks(id,
-                                          [](const std::vector<MusicSearch::Song>& songs) { Player::play(songs, 0); });
-                    }));
-                    items.push_back(ActionMenuItem::make("下一首播放", Icon::LIST_ORDERED, [id] {
-                        Playlists::tracks(id, [](const std::vector<MusicSearch::Song>& songs) {
-                            Player::playNext(songs);
-                            Notices::add(Notices::Kind::Done, "已添加到下一首播放", 1500);
-                        });
-                    }));
+                    items.push_back(
+                            ActionMenuItem::make("播放", Icon::PLAY, [id] { Playlists::tracks(id, Player::playAll); }));
+                    items.push_back(ActionMenuItem::make("下一首播放", Icon::LIST_ORDERED,
+                                                         [id] { Playlists::tracks(id, Player::playNext); }));
                     items.push_back(separator());
                     if (Account::signedIn() && !Appearance::hideCommunity()) {
                         items.push_back(ActionMenuItem::make("分享", Icon::SHARE)

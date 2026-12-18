@@ -490,7 +490,7 @@ namespace SearchPage {
             if (glyphButton("search#playAll", Icon::PLAY, "播放全部", collect - ACTION_STEP, cy, 12.0f,
                             songs.empty() ? UiTheme::textFaint() : UiTheme::textMuted(), UiTheme::textPrimary(),
                             !songs.empty(), false)) {
-                Player::play(songs, 0);
+                Player::playAll(songs);
             }
         }
     }

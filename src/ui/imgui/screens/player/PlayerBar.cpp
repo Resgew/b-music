@@ -268,11 +268,12 @@ namespace PlayerBar {
             if (Player::trial()) {
                 trialW = UiFont::width("试听", UiFont::MEDIUM, UiWidgets::TEXT_SMALL) + 16.0f;
             }
-            std::string title =
-                    UiFont::fitEnd(song.name, UiFont::MEDIUM, UiWidgets::TEXT_BODY, std::max(0.0f, room - trialW));
+            bool locked = Player::copyrightLocked(song);
+            auto title = MusicRows::songTitle(song.name, locked, UiFont::MEDIUM, UiWidgets::TEXT_BODY,
+                                              std::max(0.0f, room - trialW));
             float titleW = UiFont::width(title, UiFont::MEDIUM, UiWidgets::TEXT_BODY);
-            UiRender::textLine(title, textX, cy - 20.0f, 20.0f, UiTheme::textPrimary(), UiFont::MEDIUM,
-                               UiWidgets::TEXT_BODY);
+            UiRender::textLine(title, textX, cy - 20.0f, 20.0f, locked ? UiTheme::textFaint() : UiTheme::textPrimary(),
+                               UiFont::MEDIUM, UiWidgets::TEXT_BODY);
             if (trialW > 0.0f) {
                 Page::tag("试听", textX + titleW + 6.0f, cy - 10.0f - Page::ROW_H * 0.5f, UiTheme::overlay(24),
                           UiTheme::textSecondary(), 5.0f);

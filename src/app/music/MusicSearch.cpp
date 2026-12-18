@@ -51,7 +51,7 @@ namespace MusicSearch {
             return out;
         }
 
-        Song songOf(const b_music_base_ncm::MusicDetail& song) {
+        Song songOf(const b_music_base_ncm::MusicDetail& song, std::uint64_t session) {
             Song out;
             out.id = song.song_id;
             out.name = song.name;
@@ -66,6 +66,8 @@ namespace MusicSearch {
             out.cover = song.pic_url;
             out.durationMs = song.duration;
             out.vip = song.need_vip || song.fee == 1;
+            out.copyright = copyrightOf(song);
+            out.copyrightSession = session;
             return out;
         }
 
@@ -103,12 +105,12 @@ namespace MusicSearch {
             return out;
         }
 
-        void fill(SearchType type, const TypedSearchResult& found) {
+        void fill(SearchType type, const TypedSearchResult& found, std::uint64_t session) {
             switch (type) {
                 case SearchType::Song:
                     shown.songs.clear();
                     for (const b_music_base_ncm::MusicDetail& song : found.songs) {
-                        shown.songs.push_back(songOf(song));
+                        shown.songs.push_back(songOf(song, session));
                     }
                     break;
                 case SearchType::Artist:
@@ -136,7 +138,7 @@ namespace MusicSearch {
         void fetch(const std::string& text, SearchType type, int limit, int ticket) {
             MusicApi::request<TypedSearchResult>(
                     [text, type, limit](MusicApi::Client& client) { return client.search_typed(text, type, limit); },
-                    [type, ticket](MusicApi::Result<TypedSearchResult> result) {
+                    [type, ticket, session = MusicApi::sessionId()](MusicApi::Result<TypedSearchResult> result) {
                         if (ticket != serial) {
                             return;
                         }
@@ -147,7 +149,7 @@ namespace MusicSearch {
                             }
                             return;
                         }
-                        fill(type, *result);
+                        fill(type, *result, session);
                     });
         }
 
@@ -400,7 +402,7 @@ namespace MusicSearch {
             return lines;
         }
 
-        void lyricsOf(const std::string& raw, Listing& out, const TypedSearchResult& found) {
+        void lyricsOf(const std::string& raw, Listing& out, const TypedSearchResult& found, std::uint64_t session) {
             nlohmann::json doc = nlohmann::json::parse(raw, nullptr, false);
             const nlohmann::json* songs = nullptr;
             if (doc.is_object() && doc.contains("result") && doc["result"].is_object() &&
@@ -408,7 +410,7 @@ namespace MusicSearch {
                 songs = &doc["result"]["songs"];
             }
             for (size_t i = 0; i < found.songs.size(); i++) {
-                Song song = songOf(found.songs[i]);
+                Song song = songOf(found.songs[i], session);
                 if (songs != nullptr && i < songs->size() && (*songs)[i].is_object()) {
                     song.lyric = lyricLines((*songs)[i]);
                 }
@@ -483,8 +485,8 @@ namespace MusicSearch {
             int offset = state.offset;
             std::string words = detailText;
             MusicApi::post(
-                    [kind, ticket, offset, words](MusicApi::Client& client,
-                                                  std::stop_token) -> AsyncTasks::Continuation {
+                    [kind, ticket, offset, words, session = MusicApi::sessionId()](
+                            MusicApi::Client& client, std::stop_token) -> AsyncTasks::Continuation {
                         auto found = client.search_typed(words, typeOf(kind), PAGE_SIZE, offset);
                         if (!found) {
                             std::string message = MusicApi::describe(found.error());
@@ -502,12 +504,12 @@ namespace MusicSearch {
                         switch (kind) {
                             case Kind::Songs:
                                 for (const auto& song : found->songs) {
-                                    page.songs.push_back(songOf(song));
+                                    page.songs.push_back(songOf(song, session));
                                 }
                                 received = found->songs.size();
                                 break;
                             case Kind::Lyrics:
-                                lyricsOf(found->raw_json, page, *found);
+                                lyricsOf(found->raw_json, page, *found, session);
                                 received = found->songs.size();
                                 break;
                             case Kind::Playlists:
@@ -664,8 +666,18 @@ namespace MusicSearch {
         return bestMatch;
     }
 
+    Copyright copyrightOf(const b_music_base_ncm::MusicDetail& detail) {
+        if (detail.is_cloud_disk_song) {
+            return Copyright::Exempt;
+        }
+        if (detail.no_copyright) {
+            return Copyright::Missing;
+        }
+        return detail.copyright_known ? Copyright::Available : Copyright::Unknown;
+    }
+
     Song songFrom(const b_music_base_ncm::MusicDetail& detail) {
-        return songOf(detail);
+        return songOf(detail, MusicApi::sessionId());
     }
 
     Artist artistFrom(const b_music_base_ncm::ArtistBrief& artist) {

@@ -2,6 +2,7 @@
 #include "app/music/Account.h"
 #include "app/music/MusicApi.h"
 #include "app/music/MusicSearch.h"
+#include "app/music/SongRights.h"
 #include "app/player/Player.h"
 #include "app/system/Notices.h"
 
@@ -398,12 +399,32 @@ namespace Together {
                 return;
             }
             lastServerSeq = std::max(lastServerSeq, command.server_seq);
+            if (SongRights::pending(queue[index])) {
+                SongRights::whenReady(queue[index], [serial = generation, seq = lastServerSeq, command, issuedAt] {
+                    if (serial == generation && seq == lastServerSeq) {
+                        applyCommand(command, true, false, issuedAt);
+                    }
+                });
+                return;
+            }
+            if (Player::copyrightLocked(queue[index])) {
+                if (Player::state() != Player::State::Paused || Player::index() != index) {
+                    Notices::add(Notices::Kind::Failed, "无版权", 3000);
+                }
+                Player::pause();
+                syncLocalPause();
+                quietUntil = now() + QUIET_MS;
+                return;
+            }
             bool playing = command.play_status != "PAUSE";
             double late = playing ? std::clamp((double) (now() - issuedAt) / 1000.0, 0.0, MAX_LATE) : 0.0;
             double seconds = (double) command.progress_ms / 1000.0 + late;
             const MusicSearch::Song* song = Player::current();
             if (song == nullptr || song->id != target) {
                 Player::jump(index);
+                if (!Player::current() || Player::current()->id != target) {
+                    return;
+                }
                 if (seconds > 0.5) {
                     Player::seek(seconds);
                 }
@@ -855,6 +876,13 @@ namespace Together {
 
     bool active() {
         return state.stage != Stage::Idle;
+    }
+
+    void syncLocalPause() {
+        if (active()) {
+            seen = capture();
+            pending = Pending{Player::state() == Player::State::Loading, seen.song, seen.position, false, now()};
+        }
     }
 
     std::string link() {

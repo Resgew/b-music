@@ -169,6 +169,7 @@ struct MusicDetail {
   std::int64_t duration = 0;
   bool need_vip = false;
   bool no_copyright = false;
+  bool copyright_known = false;
   int fee = 0;
   int sp = 0;
   std::string play_level;

@@ -197,8 +197,10 @@ namespace FollowPage {
             MusicRows::cover(item.resourceCover, x + 8.0f, coverY, RESOURCE_COVER, 6.0f, glyph);
             float textX = x + 8.0f + RESOURCE_COVER + 12.0f;
             float room = std::max(0.0f, x + w - 12.0f - textX);
-            UiRender::textLine(UiFont::fitEnd(item.resourceName, UiFont::MEDIUM, UiWidgets::TEXT_BODY, room), textX,
-                               y + 12.0f, 22.0f, UiTheme::textPrimary(), UiFont::MEDIUM, UiWidgets::TEXT_BODY);
+            bool locked = item.resource == "song" && Player::copyrightLocked(item.song);
+            auto title = MusicRows::songTitle(item.resourceName, locked, UiFont::MEDIUM, UiWidgets::TEXT_BODY, room);
+            UiRender::textLine(title, textX, y + 12.0f, 22.0f, locked ? UiTheme::textFaint() : UiTheme::textPrimary(),
+                               UiFont::MEDIUM, UiWidgets::TEXT_BODY);
             if (!item.resourceDetail.empty()) {
                 UiRender::textLine(UiFont::fitEnd(item.resourceDetail, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room),
                                    textX, y + 34.0f, 18.0f, UiTheme::textMuted(), UiFont::MEDIUM,
