@@ -15,6 +15,16 @@ namespace LocalMusic {
         bool custom = false;
     };
 
+    struct SyncStats {
+        int totalFiles = 0;
+        int officialFiles = 0;
+        int embedded163Files = 0;
+        int plainLocalFiles = 0;
+        int probedFiles = 0;
+        int cachedHits = 0;
+        std::int64_t elapsedMs = 0;
+    };
+
     void poll();
     void stop();
     void refresh();
@@ -22,6 +32,7 @@ namespace LocalMusic {
     bool scanned();
     int found();
     int revision();
+    SyncStats lastSyncStats();
     const std::vector<MusicSearch::Song>& songs();
     const std::vector<std::int64_t>& sizes();
     std::vector<Folder> folders();

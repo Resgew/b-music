@@ -27,6 +27,10 @@ namespace LocalTags {
             std::string album;
             std::string meta;
             std::int64_t duration = 0;
+            int sampleRate = 0;
+            int bitDepth = 0;
+            int channels = 0;
+            int bitrateKbps = 0;
         };
 
         void append(std::string& out, std::uint32_t code) {
@@ -244,7 +248,7 @@ namespace LocalTags {
             return end + ((head[5] & 0x10) != 0 ? 10 : 0);
         }
 
-        std::int64_t mpegLength(std::ifstream& in, std::int64_t start, std::int64_t total) {
+        std::int64_t mpegLength(std::ifstream& in, std::int64_t start, std::int64_t total, Fields& fields) {
             std::vector<std::uint8_t> data = blockAt(in, start, std::min<std::int64_t>(65536, total - start));
             static const int RATES_V1[16] = {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0};
             static const int RATES_V2[16] = {0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0};
@@ -265,6 +269,9 @@ namespace LocalTags {
                 int perFrame = version == 3 ? 1152 : 576;
                 int kbps = version == 3 ? RATES_V1[rateIndex] : RATES_V2[rateIndex];
                 bool mono = (data[i + 3] >> 6) == 3;
+                fields.sampleRate = rate;
+                fields.channels = mono ? 1 : 2;
+                fields.bitrateKbps = kbps;
                 size_t side = version == 3 ? (mono ? 21 : 36) : (mono ? 13 : 21);
                 auto frames = [&](size_t at, size_t field) -> std::int64_t {
                     if (at + field + 4 > data.size()) {
@@ -316,6 +323,9 @@ namespace LocalTags {
                                 ((std::int64_t) info[14] << 24) | ((std::int64_t) info[15] << 16) |
                                 ((std::int64_t) info[16] << 8) | info[17];
                         if (rate > 0) {
+                            fields.sampleRate = (int) rate;
+                            fields.channels = ((info[12] >> 1) & 0x07) + 1;
+                            fields.bitDepth = (((info[12] & 0x01) << 4) | (info[13] >> 4)) + 1;
                             fields.duration = samples * 1000 / rate;
                         }
                     }
@@ -489,7 +499,13 @@ namespace LocalTags {
             return found != data.end() && found->is_string() ? found->get<std::string>() : std::string();
         }
 
-        void fromMeta(const std::string& text, MusicSearch::Song& song) {
+        std::string lower(std::string text) {
+            std::transform(text.begin(), text.end(), text.begin(),
+                           [](unsigned char c) { return (char) std::tolower(c); });
+            return text;
+        }
+
+        void fromMeta(const std::string& text, ProbeResult& out) {
             nlohmann::json data = nlohmann::json::parse(text, nullptr, false);
             if (!data.is_object()) {
                 return;
@@ -498,6 +514,19 @@ namespace LocalTags {
             if (id <= 0) {
                 return;
             }
+            out.has163Key = true;
+            out.embeddedSongId = id;
+            if (data.contains("bitrate")) {
+                std::int64_t br = number(data["bitrate"]);
+                if (br > 0) {
+                    out.metaBitrateKbps = br > 10000 ? (int) (br / 1000) : (int) br;
+                }
+            }
+            std::string fmt = lower(word(data, "format"));
+            if (!fmt.empty()) {
+                out.metaFormat = std::move(fmt);
+            }
+            MusicSearch::Song& song = out.song;
             song.id = id;
             std::string name = word(data, "musicName");
             if (!name.empty()) {
@@ -542,12 +571,6 @@ namespace LocalTags {
             }
         }
 
-        std::string lower(std::string text) {
-            std::transform(text.begin(), text.end(), text.begin(),
-                           [](unsigned char c) { return (char) std::tolower(c); });
-            return text;
-        }
-
         std::string joined(const std::vector<std::string>& names) {
             std::string out;
             for (const std::string& name : names) {
@@ -560,8 +583,8 @@ namespace LocalTags {
         }
     }
 
-    MusicSearch::Song read(const std::filesystem::path& path) {
-        MusicSearch::Song song;
+    ProbeResult probe(const std::filesystem::path& path) {
+        ProbeResult out;
         Fields fields;
         std::string extension = lower(path.extension().string());
         std::error_code error;
@@ -578,8 +601,11 @@ namespace LocalTags {
                     mp4(in, total, fields);
                 } else {
                     std::int64_t start = id3(in, fields);
-                    if (!flac(in, start, fields) && extension == ".mp3" && fields.duration <= 0) {
-                        fields.duration = mpegLength(in, start, total);
+                    if (!flac(in, start, fields) && extension == ".mp3") {
+                        std::int64_t mpegDuration = mpegLength(in, start, total, fields);
+                        if (fields.duration <= 0) {
+                            fields.duration = mpegDuration;
+                        }
                     }
                 }
             }
@@ -593,6 +619,7 @@ namespace LocalTags {
             stemArtist = stem.substr(0, dash);
             stemTitle = stem.substr(dash + 3);
         }
+        MusicSearch::Song& song = out.song;
         song.name = fields.title.empty() ? stemTitle : fields.title;
         song.artistNames = fields.artists;
         if (song.artistNames.empty() && !stemArtist.empty()) {
@@ -602,9 +629,17 @@ namespace LocalTags {
         song.album = fields.album;
         song.durationMs = std::max<std::int64_t>(0, fields.duration);
         if (!fields.meta.empty()) {
-            fromMeta(fields.meta, song);
+            fromMeta(fields.meta, out);
         }
         song.artists = joined(song.artistNames);
-        return song;
+        out.sampleRate = fields.sampleRate;
+        out.bitDepth = fields.bitDepth;
+        out.channels = fields.channels;
+        out.streamBitrateKbps = fields.bitrateKbps;
+        return out;
+    }
+
+    MusicSearch::Song read(const std::filesystem::path& path) {
+        return probe(path).song;
     }
 }

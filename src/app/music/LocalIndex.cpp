@@ -539,6 +539,10 @@ namespace LocalIndex {
         return out;
     }
 
+    std::unordered_map<std::string, IndexedFile> snapshotByPath() {
+        return byPathKey_;
+    }
+
     size_t fileCount() {
         return byPathKey_.size();
     }
@@ -574,6 +578,126 @@ namespace LocalIndex {
                 db.upsertBindingsBatch(bindings);
             }
             publishSnapshot(db, false);
+        });
+    }
+
+    void commitScan(ScanCommit commit) {
+        enqueue([commit = std::move(commit)](LocalDatabase::Db& db) mutable {
+            if (!db.isOpen()) {
+                return;
+            }
+            if (commit.files.empty() && commit.clouds.empty() && commit.bindings.empty() &&
+                !commit.reconcileMissing) {
+                return;
+            }
+
+            std::unordered_map<std::string, std::int64_t> upsertedIds;
+            bool changed = false;
+            if (!commit.files.empty()) {
+                if (!db.upsertFilesBatch(commit.files)) {
+                    return;
+                }
+                changed = true;
+                upsertedIds.reserve(commit.files.size());
+                for (const LocalDatabase::FileRecord& file : commit.files) {
+                    if (file.id > 0 && !file.pathKey.empty()) {
+                        upsertedIds[file.pathKey] = file.id;
+                    }
+                }
+            }
+
+            std::unordered_map<std::string, LocalDatabase::LoadedEntry> existingByPath;
+            if (!commit.bindings.empty() || commit.reconcileMissing) {
+                std::vector<LocalDatabase::LoadedEntry> existing = db.loadAll();
+                existingByPath.reserve(existing.size());
+                for (LocalDatabase::LoadedEntry& entry : existing) {
+                    std::string key = entry.file.pathKey.empty()
+                            ? LocalDatabase::normalizePathKey(entry.file.path)
+                            : entry.file.pathKey;
+                    existingByPath.try_emplace(std::move(key), std::move(entry));
+                }
+            }
+
+            std::vector<LocalDatabase::BindingRecord> bindingsToWrite;
+            if (!commit.bindings.empty()) {
+                bindingsToWrite.reserve(commit.bindings.size());
+                for (PendingBinding& pb : commit.bindings) {
+                    std::int64_t fileId = pb.binding.fileId;
+                    if (fileId <= 0) {
+                        auto upIt = upsertedIds.find(pb.pathKey);
+                        if (upIt != upsertedIds.end()) {
+                            fileId = upIt->second;
+                        }
+                    }
+                    auto exIt = existingByPath.find(pb.pathKey);
+                    if (exIt != existingByPath.end()) {
+                        if (fileId <= 0) {
+                            fileId = exIt->second.file.id;
+                        }
+                        if (exIt->second.binding) {
+                            if (exIt->second.binding->locked &&
+                                pb.binding.bindSource != LocalDatabase::BindSource::Manual) {
+                                continue;
+                            }
+                            if (!pb.binding.preferred && exIt->second.binding->preferred) {
+                                pb.binding.preferred = true;
+                            }
+                        }
+                    }
+                    if (fileId <= 0) {
+                        continue;
+                    }
+                    pb.binding.fileId = fileId;
+                    bindingsToWrite.push_back(pb.binding);
+                }
+            }
+
+            if (!commit.clouds.empty()) {
+                if (db.upsertCloudTracksBatch(commit.clouds)) {
+                    changed = true;
+                }
+            }
+            if (!bindingsToWrite.empty()) {
+                if (db.upsertBindingsBatch(bindingsToWrite)) {
+                    changed = true;
+                }
+            }
+
+            if (commit.reconcileMissing) {
+                std::vector<std::int64_t> missingIds;
+                std::error_code ec;
+                for (const auto& [key, entry] : existingByPath) {
+                    if (!entry.file.available ||
+                        entry.file.sourceKind == LocalDatabase::SourceKind::OwnDownload) {
+                        continue;
+                    }
+                    if (commit.presentPathKeys.find(key) != commit.presentPathKeys.end()) {
+                        continue;
+                    }
+                    if (!std::filesystem::exists(Text::toPath(entry.file.path), ec)) {
+                        missingIds.push_back(entry.file.id);
+                    }
+                }
+                if (!missingIds.empty()) {
+                    LocalDatabase::Transaction tx(db);
+                    if (tx.active()) {
+                        bool ok = true;
+                        for (std::int64_t id : missingIds) {
+                            if (!db.markFileAvailable(id, false)) {
+                                ok = false;
+                                break;
+                            }
+                        }
+                        if (ok && tx.commit()) {
+                            changed = true;
+                        }
+                    }
+                }
+            }
+
+            if (changed) {
+                publishSnapshot(db, false);
+            }
         });
     }
 

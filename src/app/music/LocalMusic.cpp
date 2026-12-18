@@ -1,8 +1,13 @@
 #include "app/music/LocalMusic.h"
+#include "app/music/AudioProbe.h"
 #include "app/music/Downloads.h"
+#include "app/music/LocalDatabase.h"
+#include "app/music/LocalIndex.h"
 #include "app/music/LocalTags.h"
+#include "app/music/OfficialNeteaseImporter.h"
 #include "app/system/Config.h"
 #include "app/system/Platform.h"
+#include "app/system/Text.h"
 
 #include <core/crypto/crypto.hpp>
 #include <nlohmann/json.hpp>
@@ -10,13 +15,14 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -39,14 +45,22 @@ namespace LocalMusic {
             std::int64_t modified = 0;
         };
 
+        struct Candidate {
+            std::filesystem::path path;
+            std::string pathKey;
+            std::int64_t size = 0;
+            std::int64_t mtimeNs = 0;
+        };
+
         struct Outcome {
             std::vector<Track> tracks;
-            std::unordered_map<std::string, Track> cache;
+            LocalIndex::ScanCommit commit;
+            SyncStats stats;
         };
 
         std::vector<MusicSearch::Song> shownSongs;
         std::vector<std::int64_t> shownSizes;
-        std::unordered_map<std::string, Track> cache;
+        SyncStats currentStats;
         std::thread worker;
         std::atomic<bool> busy{false};
         std::atomic<bool> cancel{false};
@@ -54,17 +68,9 @@ namespace LocalMusic {
         std::mutex lock;
         std::optional<Outcome> outcome;
         bool again = false;
+        bool waitingIndex = false;
         bool done = false;
         int changes = 0;
-
-        std::filesystem::path fromUtf8(const std::string& text) {
-            return std::filesystem::path(std::u8string(text.begin(), text.end()));
-        }
-
-        std::string toUtf8(const std::filesystem::path& path) {
-            std::u8string text = path.u8string();
-            return std::string(text.begin(), text.end());
-        }
 
         std::string lower(std::string text) {
             std::transform(text.begin(), text.end(), text.begin(),
@@ -81,7 +87,7 @@ namespace LocalMusic {
             return key == MY_MUSIC || key == DOWNLOAD || key == WINDOWS_MEDIA || key == ITUNES || key == NETEASE;
         }
 
-        std::filesystem::path netease() {
+        std::vector<std::filesystem::path> fallbackNeteaseDirectories() {
             std::filesystem::path best;
             std::uint64_t most = 0;
             for (const Platform::Drive& drive : Platform::fixedDrives()) {
@@ -91,7 +97,26 @@ namespace LocalMusic {
                     most = drive.free;
                 }
             }
-            return best;
+            if (best.empty()) {
+                return {};
+            }
+            return {best};
+        }
+
+        std::vector<std::filesystem::path> neteaseDirectories() {
+            std::vector<std::filesystem::path> dirs = OfficialNeteaseImporter::cachedDownloadDirectories();
+            if (dirs.empty()) {
+                dirs = OfficialNeteaseImporter::detectDownloadDirectories();
+            }
+            if (dirs.empty()) {
+                dirs = fallbackNeteaseDirectories();
+            }
+            return dirs;
+        }
+
+        std::filesystem::path netease() {
+            std::vector<std::filesystem::path> dirs = neteaseDirectories();
+            return dirs.empty() ? std::filesystem::path() : dirs.front();
         }
 
         std::filesystem::path itunes() {
@@ -120,7 +145,7 @@ namespace LocalMusic {
                         break;
                     }
                 }
-                std::filesystem::path folder = fromUtf8(url);
+                std::filesystem::path folder = Text::toPath(url);
                 if (directory(folder)) {
                     return folder;
                 }
@@ -133,7 +158,8 @@ namespace LocalMusic {
             return std::filesystem::path();
         }
 
-        std::vector<std::filesystem::path> resolve(const std::string& key) {
+        std::vector<std::filesystem::path> resolve(const std::string& key,
+                                                   const std::vector<std::filesystem::path>* officialDirs) {
             if (key == MY_MUSIC) {
                 return {Platform::musicFolder()};
             }
@@ -147,9 +173,12 @@ namespace LocalMusic {
                 return {itunes()};
             }
             if (key == NETEASE) {
-                return {netease()};
+                if (officialDirs != nullptr && !officialDirs->empty()) {
+                    return *officialDirs;
+                }
+                return neteaseDirectories();
             }
-            return {fromUtf8(key)};
+            return {Text::toPath(key)};
         }
 
         std::vector<std::string> defaults() {
@@ -180,23 +209,25 @@ namespace LocalMusic {
                 return "iTunes";
             }
             if (key == NETEASE) {
-                return toUtf8(netease().make_preferred());
+                std::filesystem::path dir = netease();
+                return dir.empty() ? std::string() : Text::fromPath(dir.make_preferred());
             }
             return key;
-        }
-
-        std::string identity(const std::filesystem::path& path) {
-            std::string text = toUtf8(path.lexically_normal());
-#ifdef _WIN32
-            text = lower(text);
-#endif
-            return text;
         }
 
         bool audio(const std::filesystem::path& path) {
             std::string extension = lower(path.extension().string());
             return std::any_of(std::begin(EXTENSIONS), std::end(EXTENSIONS),
                                [&](const char* known) { return extension == known; });
+        }
+
+        std::int64_t entryMtimeNs(const std::filesystem::directory_entry& entry, std::error_code& ec) {
+            auto ft = entry.last_write_time(ec);
+            if (ec) {
+                return 0;
+            }
+            auto sys = std::chrono::clock_cast<std::chrono::system_clock>(ft);
+            return std::chrono::duration_cast<std::chrono::nanoseconds>(sys.time_since_epoch()).count();
         }
 
         std::string folded(const std::string& text) {
@@ -241,50 +272,446 @@ namespace LocalMusic {
             return keys;
         }
 
-        Outcome scan(const std::vector<std::string>& keys, std::unordered_map<std::string, Track> previous) {
-            Outcome out;
-            std::unordered_set<std::string> seen;
-            for (const std::string& key : keys) {
-                for (const std::filesystem::path& root : resolve(key)) {
-                    if (!directory(root)) {
-                        continue;
+        std::vector<std::filesystem::path> deduplicateRoots(std::vector<std::filesystem::path> raw) {
+            std::vector<std::pair<std::string, std::filesystem::path>> keyed;
+            keyed.reserve(raw.size());
+            for (std::filesystem::path& p : raw) {
+                if (!directory(p)) {
+                    continue;
+                }
+                std::filesystem::path norm = p.lexically_normal().make_preferred();
+                std::string key = LocalDatabase::normalizePathKey(norm);
+                while (key.size() > 1 && (key.back() == '\\' || key.back() == '/')) {
+                    if (key.size() == 3 && key[1] == ':') {
+                        break;
                     }
-                    std::error_code error;
-                    std::filesystem::recursive_directory_iterator it(
-                            root, std::filesystem::directory_options::skip_permission_denied, error);
-                    std::filesystem::recursive_directory_iterator end;
-                    for (; !error && it != end; it.increment(error)) {
-                        if (cancel) {
-                            return out;
-                        }
-                        const std::filesystem::directory_entry& entry = *it;
-                        std::error_code status;
-                        if (!entry.is_regular_file(status) || !audio(entry.path())) {
-                            continue;
-                        }
-                        std::string id = identity(entry.path());
-                        if (!seen.insert(id).second) {
-                            continue;
-                        }
-                        Track track;
-                        track.size = (std::int64_t) entry.file_size(status);
-                        track.modified = (std::int64_t) entry.last_write_time(status).time_since_epoch().count();
-                        auto known = previous.find(id);
-                        if (known != previous.end() && known->second.size == track.size &&
-                            known->second.modified == track.modified) {
-                            track.song = known->second.song;
-                        } else {
-                            track.song = LocalTags::read(entry.path());
-                            track.song.file = toUtf8(entry.path());
-                        }
-                        out.cache[id] = track;
-                        out.tracks.push_back(std::move(track));
-                        counted++;
-                    }
+                    key.pop_back();
+                }
+                if (!key.empty()) {
+                    keyed.emplace_back(std::move(key), std::move(norm));
                 }
             }
+            std::sort(keyed.begin(), keyed.end(),
+                      [](const auto& a, const auto& b) { return a.first.size() < b.first.size(); });
+
+            std::vector<std::string> keptKeys;
+            std::vector<std::filesystem::path> out;
+            for (auto& [key, path] : keyed) {
+                bool covered = false;
+                for (const std::string& parent : keptKeys) {
+                    if (key == parent) {
+                        covered = true;
+                        break;
+                    }
+                    if (key.size() > parent.size() && key.compare(0, parent.size(), parent) == 0 &&
+                        (parent.back() == '\\' || parent.back() == '/' || key[parent.size()] == '\\' ||
+                         key[parent.size()] == '/')) {
+                        covered = true;
+                        break;
+                    }
+                }
+                if (!covered) {
+                    keptKeys.push_back(key);
+                    out.push_back(std::move(path));
+                }
+            }
+            return out;
+        }
+
+        MusicSearch::Song songFromFileRecord(const LocalDatabase::FileRecord& file, std::int64_t songId) {
+            MusicSearch::Song song;
+            song.id = songId;
+            song.name = file.tagTitle;
+            song.artists = file.tagArtists;
+            if (!file.tagArtists.empty()) {
+                size_t start = 0;
+                while (start < file.tagArtists.size()) {
+                    size_t sep = file.tagArtists.find(" / ", start);
+                    std::string part = sep == std::string::npos ? file.tagArtists.substr(start)
+                                                                : file.tagArtists.substr(start, sep - start);
+                    if (!part.empty()) {
+                        song.artistNames.push_back(std::move(part));
+                    }
+                    if (sep == std::string::npos) {
+                        break;
+                    }
+                    start = sep + 3;
+                }
+                song.artistIds.assign(song.artistNames.size(), 0);
+            }
+            song.album = file.tagAlbum;
+            song.durationMs = file.durationMs;
+            song.file = file.path;
+            return song;
+        }
+
+        void enrichCloudFromSong(LocalDatabase::CloudTrackRecord& cloud, const MusicSearch::Song& song) {
+            if (cloud.name.empty()) {
+                cloud.name = song.name;
+            }
+            if (cloud.artistNames.empty() && !song.artistNames.empty()) {
+                cloud.artistNames = song.artistNames;
+                cloud.artistIds = song.artistIds;
+                cloud.artistIds.resize(cloud.artistNames.size(), 0);
+                cloud.artists = song.artists;
+            }
+            if (cloud.album.empty()) {
+                cloud.album = song.album;
+            }
+            if (cloud.albumId <= 0) {
+                cloud.albumId = song.albumId;
+            }
+            if (cloud.mvId <= 0) {
+                cloud.mvId = song.mvId;
+            }
+            if (cloud.cover.empty()) {
+                cloud.cover = song.cover;
+            }
+            if (cloud.translation.empty()) {
+                cloud.translation = song.translation;
+            }
+            if (cloud.durationMs <= 0) {
+                cloud.durationMs = song.durationMs;
+            }
+        }
+
+        Outcome scan(const std::vector<std::string>& keys,
+                     const std::unordered_map<std::string, LocalIndex::IndexedFile>& dbSnapshot) {
+            Outcome out;
+            auto t0 = std::chrono::steady_clock::now();
+
+            OfficialNeteaseImporter::ImportResult official = OfficialNeteaseImporter::load();
+            if (cancel) {
+                return out;
+            }
+
+            std::unordered_map<std::string, const OfficialNeteaseImporter::OfficialTrack*> officialByPathKey;
+            officialByPathKey.reserve(official.tracks.size());
+            for (const OfficialNeteaseImporter::OfficialTrack& item : official.tracks) {
+                if (!item.pathKey.empty()) {
+                    officialByPathKey[item.pathKey] = &item;
+                }
+            }
+
+            std::vector<std::filesystem::path> rawRoots;
+            for (const std::string& key : keys) {
+                for (std::filesystem::path& root : resolve(key, &official.downloadDirs)) {
+                    rawRoots.push_back(std::move(root));
+                }
+            }
+            std::vector<std::filesystem::path> scanRoots = deduplicateRoots(std::move(rawRoots));
+
+            std::vector<Candidate> candidates;
+            std::unordered_set<std::string> seen;
+
+            for (const std::filesystem::path& root : scanRoots) {
+                std::error_code error;
+                std::filesystem::recursive_directory_iterator it(
+                        root, std::filesystem::directory_options::skip_permission_denied, error);
+                std::filesystem::recursive_directory_iterator end;
+                for (; !error && it != end; it.increment(error)) {
+                    if (cancel) {
+                        return out;
+                    }
+                    const std::filesystem::directory_entry& entry = *it;
+                    std::error_code status;
+                    if (!entry.is_regular_file(status) || !audio(entry.path())) {
+                        continue;
+                    }
+                    std::string pathKey = LocalDatabase::normalizePathKey(entry.path());
+                    if (pathKey.empty() || !seen.insert(pathKey).second) {
+                        continue;
+                    }
+                    Candidate cand;
+                    cand.path = entry.path();
+                    cand.pathKey = std::move(pathKey);
+                    cand.size = (std::int64_t) entry.file_size(status);
+                    if (status) {
+                        cand.size = 0;
+                    }
+                    cand.mtimeNs = entryMtimeNs(entry, status);
+                    candidates.push_back(std::move(cand));
+                }
+            }
+
+            for (const OfficialNeteaseImporter::OfficialTrack& item : official.tracks) {
+                if (cancel) {
+                    return out;
+                }
+                if (item.path.empty() || item.pathKey.empty() || seen.find(item.pathKey) != seen.end()) {
+                    continue;
+                }
+                std::filesystem::path fsPath = Text::toPath(item.path);
+                if (!audio(fsPath)) {
+                    continue;
+                }
+                std::error_code status;
+                if (!std::filesystem::is_regular_file(fsPath, status)) {
+                    continue;
+                }
+                seen.insert(item.pathKey);
+                Candidate cand;
+                cand.path = std::move(fsPath);
+                cand.pathKey = item.pathKey;
+                cand.size = (std::int64_t) std::filesystem::file_size(cand.path, status);
+                if (status) {
+                    cand.size = 0;
+                }
+                cand.mtimeNs = LocalDatabase::fileMtimeNs(cand.path);
+                candidates.push_back(std::move(cand));
+            }
+
+            out.tracks.reserve(candidates.size());
+            out.commit.presentPathKeys.reserve(candidates.size());
+            std::unordered_set<std::int64_t> queuedCloudIds;
+            std::int64_t ts = LocalDatabase::nowMs();
+
+            for (const Candidate& cand : candidates) {
+                if (cancel) {
+                    return out;
+                }
+                out.commit.presentPathKeys.insert(cand.pathKey);
+
+                auto dbIt = dbSnapshot.find(cand.pathKey);
+                auto offIt = officialByPathKey.find(cand.pathKey);
+
+                bool dbValid = dbIt != dbSnapshot.end() && dbIt->second.file.available && dbIt->second.file.probed &&
+                        dbIt->second.file.fileSize == cand.size && dbIt->second.file.mtimeNs == cand.mtimeNs;
+                bool isLocked = dbIt != dbSnapshot.end() && dbIt->second.binding && dbIt->second.binding->locked;
+                bool officialChanged = offIt != officialByPathKey.end() && offIt->second->songId > 0 &&
+                        (!dbValid || dbIt->second.file.officialSongId != offIt->second->songId ||
+                         (!dbIt->second.bound() && !isLocked &&
+                          dbIt->second.file.sourceKind != LocalDatabase::SourceKind::OwnDownload));
+
+                if (dbValid && !officialChanged) {
+                    out.stats.cachedHits++;
+                    out.stats.totalFiles++;
+                    switch (dbIt->second.file.sourceKind) {
+                        case LocalDatabase::SourceKind::OfficialDb:
+                            out.stats.officialFiles++;
+                            break;
+                        case LocalDatabase::SourceKind::Ncm163Key:
+                            out.stats.embedded163Files++;
+                            break;
+                        case LocalDatabase::SourceKind::PlainLocal:
+                            out.stats.plainLocalFiles++;
+                            break;
+                        case LocalDatabase::SourceKind::OwnDownload:
+                            break;
+                    }
+
+                    Track track;
+                    track.size = cand.size;
+                    track.modified = cand.mtimeNs;
+                    if (dbIt->second.cloud && dbIt->second.cloud->songId > 0) {
+                        track.song = dbIt->second.cloud->toSong();
+                        track.song.file = dbIt->second.file.path;
+                        if (track.song.durationMs <= 0) {
+                            track.song.durationMs = dbIt->second.file.durationMs;
+                        }
+                    } else {
+                        track.song = songFromFileRecord(dbIt->second.file, dbIt->second.songId());
+                    }
+                    out.tracks.push_back(std::move(track));
+                    counted++;
+                    continue;
+                }
+
+                LocalTags::ProbeResult tag = LocalTags::probe(cand.path);
+
+                LocalDatabase::FileRecord rec;
+                if (dbIt != dbSnapshot.end()) {
+                    rec = dbIt->second.file;
+                }
+                rec.pathKey = cand.pathKey;
+                rec.path = Text::fromPath(cand.path);
+                rec.parentDir = Text::fromPath(cand.path.parent_path());
+                rec.fileSize = cand.size;
+                rec.mtimeNs = cand.mtimeNs;
+                rec.ext = lower(Text::fromPath(cand.path.extension()));
+                rec.isNcm = (rec.ext == ".ncm");
+                rec.tagTitle = tag.song.name;
+                rec.tagArtists = tag.song.artists;
+                rec.tagAlbum = tag.song.album;
+                rec.available = true;
+                rec.updatedAt = ts;
+
+                if (offIt != officialByPathKey.end() && offIt->second->songId > 0) {
+                    rec.officialSongId = offIt->second->songId;
+                    rec.officialMd5 = offIt->second->md5;
+                }
+                if (tag.has163Key && tag.embeddedSongId > 0) {
+                    rec.embeddedSongId = tag.embeddedSongId;
+                }
+
+                bool keepOwn = dbIt != dbSnapshot.end() &&
+                        dbIt->second.file.sourceKind == LocalDatabase::SourceKind::OwnDownload;
+                bool oldPreferred =
+                        dbIt != dbSnapshot.end() && dbIt->second.binding && dbIt->second.binding->preferred;
+                std::optional<LocalDatabase::CloudTrackRecord> cloudToSave;
+
+                if (keepOwn) {
+                    rec.sourceKind = LocalDatabase::SourceKind::OwnDownload;
+                    if (dbIt->second.cloud && dbIt->second.cloud->songId > 0) {
+                        cloudToSave = dbIt->second.cloud;
+                    }
+                } else if (offIt != officialByPathKey.end() && offIt->second->songId > 0) {
+                    rec.sourceKind = LocalDatabase::SourceKind::OfficialDb;
+                    std::int64_t songId = offIt->second->songId;
+                    if (!isLocked) {
+                        LocalDatabase::BindingRecord binding;
+                        binding.fileId = rec.id;
+                        binding.songId = songId;
+                        binding.bindSource = LocalDatabase::BindSource::OfficialDb;
+                        binding.confidence = 100;
+                        binding.locked = false;
+                        binding.preferred = oldPreferred;
+                        binding.boundAt = ts;
+                        out.commit.bindings.push_back({cand.pathKey, std::move(binding)});
+                    }
+                    if (offIt->second->cloudTrack) {
+                        cloudToSave = offIt->second->cloudTrack;
+                    } else {
+                        LocalDatabase::CloudTrackRecord c;
+                        c.songId = songId;
+                        c.syncedAt = ts;
+                        cloudToSave = std::move(c);
+                    }
+                    if (tag.has163Key && tag.embeddedSongId == songId) {
+                        enrichCloudFromSong(*cloudToSave, tag.song);
+                    }
+                } else if (tag.has163Key && tag.embeddedSongId > 0) {
+                    rec.sourceKind = LocalDatabase::SourceKind::Ncm163Key;
+                    std::int64_t songId = tag.embeddedSongId;
+                    if (!isLocked) {
+                        LocalDatabase::BindingRecord binding;
+                        binding.fileId = rec.id;
+                        binding.songId = songId;
+                        binding.bindSource = LocalDatabase::BindSource::Ncm163Key;
+                        binding.confidence = 100;
+                        binding.locked = false;
+                        binding.preferred = oldPreferred;
+                        binding.boundAt = ts;
+                        out.commit.bindings.push_back({cand.pathKey, std::move(binding)});
+                    }
+                    cloudToSave = LocalDatabase::CloudTrackRecord::fromSong(tag.song, false, ts);
+                } else {
+                    rec.sourceKind = LocalDatabase::SourceKind::PlainLocal;
+                }
+
+                std::string fmt = (offIt != officialByPathKey.end() && !offIt->second->format.empty())
+                        ? offIt->second->format
+                        : (!tag.metaFormat.empty() ? tag.metaFormat
+                                                   : (rec.ext.size() > 1 ? rec.ext.substr(1) : std::string()));
+                std::int64_t dur = tag.song.durationMs > 0
+                        ? tag.song.durationMs
+                        : (offIt != officialByPathKey.end() ? offIt->second->durationMs : 0);
+                int sr = tag.sampleRate;
+                int bd = tag.bitDepth;
+                int ch = tag.channels;
+                int br = tag.streamBitrateKbps > 0
+                        ? tag.streamBitrateKbps
+                        : (offIt != officialByPathKey.end() && offIt->second->bitrateKbps > 0
+                                   ? offIt->second->bitrateKbps
+                                   : tag.metaBitrateKbps);
+
+                if (rec.ext == ".flac" && sr > 0 && bd > 0 && ch > 0 && dur > 0) {
+                    fmt = "flac";
+                    br = (int) ((cand.size * 8) / dur);
+                } else {
+                    bool isLossless = AudioProbe::isLosslessFormat(fmt);
+                    bool needProbe = rec.isNcm || (isLossless && (sr <= 0 || bd <= 0 || ch <= 0)) || dur <= 0 ||
+                            br <= 0;
+                    if (needProbe) {
+                        AudioProbe::Info info = AudioProbe::probe(cand.path);
+                        out.stats.probedFiles++;
+                        if (info.valid) {
+                            if (!info.format.empty()) {
+                                fmt = std::move(info.format);
+                            }
+                            if (info.sampleRate > 0) {
+                                sr = info.sampleRate;
+                            }
+                            if (info.bitDepth > 0) {
+                                bd = info.bitDepth;
+                            }
+                            if (info.channels > 0) {
+                                ch = info.channels;
+                            }
+                            if (info.durationMs > 0) {
+                                dur = info.durationMs;
+                            }
+                            if (info.bitrateKbps > 0) {
+                                br = info.bitrateKbps;
+                            }
+                        }
+                    }
+                }
+
+                rec.format = std::move(fmt);
+                rec.sampleRate = sr;
+                rec.bitDepth = bd;
+                rec.channels = ch;
+                rec.durationMs = dur;
+                rec.bitrateKbps = br;
+                rec.qualityLevel = AudioProbe::estimateQuality(rec.format, rec.bitrateKbps, rec.sampleRate,
+                                                               rec.bitDepth, rec.channels);
+                rec.probed = true;
+
+                if (cloudToSave && cloudToSave->songId > 0 && !keepOwn &&
+                    queuedCloudIds.insert(cloudToSave->songId).second) {
+                    bool alreadyDetailed = dbIt != dbSnapshot.end() && dbIt->second.cloud &&
+                            dbIt->second.cloud->songId == cloudToSave->songId && dbIt->second.cloud->detailSynced;
+                    if (!alreadyDetailed) {
+                        out.commit.clouds.push_back(*cloudToSave);
+                    }
+                }
+
+                out.stats.totalFiles++;
+                switch (rec.sourceKind) {
+                    case LocalDatabase::SourceKind::OfficialDb:
+                        out.stats.officialFiles++;
+                        break;
+                    case LocalDatabase::SourceKind::Ncm163Key:
+                        out.stats.embedded163Files++;
+                        break;
+                    case LocalDatabase::SourceKind::PlainLocal:
+                        out.stats.plainLocalFiles++;
+                        break;
+                    case LocalDatabase::SourceKind::OwnDownload:
+                        break;
+                }
+
+                Track track;
+                track.size = cand.size;
+                track.modified = cand.mtimeNs;
+                if (cloudToSave && cloudToSave->songId > 0) {
+                    track.song = cloudToSave->toSong();
+                    track.song.file = rec.path;
+                    if (track.song.durationMs <= 0) {
+                        track.song.durationMs = rec.durationMs;
+                    }
+                } else {
+                    track.song = std::move(tag.song);
+                    track.song.file = rec.path;
+                    if (track.song.durationMs <= 0) {
+                        track.song.durationMs = rec.durationMs;
+                    }
+                    if (rec.sourceKind == LocalDatabase::SourceKind::PlainLocal) {
+                        track.song.id = 0;
+                    }
+                }
+
+                out.commit.files.push_back(std::move(rec));
+                out.tracks.push_back(std::move(track));
+                counted++;
+            }
+
+            out.commit.reconcileMissing = true;
             std::stable_sort(out.tracks.begin(), out.tracks.end(),
                              [](const Track& a, const Track& b) { return a.modified > b.modified; });
+            auto t1 = std::chrono::steady_clock::now();
+            out.stats.elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
             return out;
         }
 
@@ -296,8 +723,9 @@ namespace LocalMusic {
             busy = true;
             counted = 0;
             std::vector<std::string> keys = checkedKeys();
-            worker = std::thread([keys, previous = cache]() mutable {
-                Outcome result = scan(keys, std::move(previous));
+            std::unordered_map<std::string, LocalIndex::IndexedFile> snapshot = LocalIndex::snapshotByPath();
+            worker = std::thread([keys = std::move(keys), snapshot = std::move(snapshot)]() mutable {
+                Outcome result = scan(keys, snapshot);
                 std::lock_guard<std::mutex> guard(lock);
                 outcome = std::move(result);
                 busy = false;
@@ -306,6 +734,11 @@ namespace LocalMusic {
     }
 
     void poll() {
+        if (waitingIndex && LocalIndex::ready() && !busy) {
+            waitingIndex = false;
+            start();
+        }
+
         std::optional<Outcome> result;
         {
             std::lock_guard<std::mutex> guard(lock);
@@ -323,18 +756,21 @@ namespace LocalMusic {
         if (cancel) {
             return;
         }
-        cache = std::move(result->cache);
+
+        LocalIndex::commitScan(std::move(result->commit));
+        currentStats = result->stats;
+
         std::unordered_map<std::string, const MusicSearch::Song*> recorded;
         for (const Downloads::Task& task : Downloads::tasks()) {
             if (task.state == Downloads::State::Done && !task.path.empty() && task.song.id > 0) {
-                recorded[identity(fromUtf8(task.path))] = &task.song;
+                recorded[LocalDatabase::normalizePathKey(task.path)] = &task.song;
             }
         }
         std::vector<Track> merged;
         std::unordered_map<std::string, std::vector<size_t>> groups;
         for (Track& track : result->tracks) {
             if (track.song.id <= 0) {
-                auto known = recorded.find(identity(fromUtf8(track.song.file)));
+                auto known = recorded.find(LocalDatabase::normalizePathKey(track.song.file));
                 if (known != recorded.end()) {
                     std::string file = track.song.file;
                     track.song = *known->second;
@@ -361,18 +797,28 @@ namespace LocalMusic {
         changes++;
         if (again) {
             again = false;
-            start();
+            if (!LocalIndex::ready()) {
+                waitingIndex = true;
+            } else {
+                start();
+            }
         }
     }
 
     void stop() {
         cancel = true;
+        waitingIndex = false;
+        again = false;
         if (worker.joinable()) {
             worker.join();
         }
     }
 
     void refresh() {
+        if (!LocalIndex::ready()) {
+            waitingIndex = true;
+            return;
+        }
         if (busy) {
             again = true;
             return;
@@ -381,7 +827,7 @@ namespace LocalMusic {
     }
 
     bool scanning() {
-        return busy;
+        return busy || waitingIndex;
     }
 
     bool scanned() {
@@ -394,6 +840,10 @@ namespace LocalMusic {
 
     int revision() {
         return changes;
+    }
+
+    SyncStats lastSyncStats() {
+        return currentStats;
     }
 
     const std::vector<MusicSearch::Song>& songs() {
@@ -456,7 +906,7 @@ namespace LocalMusic {
 
     Folder custom(const std::string& path) {
         Folder folder;
-        folder.key = toUtf8(fromUtf8(path).make_preferred());
+        folder.key = Text::fromPath(Text::toPath(path).make_preferred());
         folder.label = folder.key;
         folder.custom = true;
         return folder;
