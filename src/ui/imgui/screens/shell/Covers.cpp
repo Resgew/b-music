@@ -204,7 +204,8 @@ namespace Covers {
             }
         }
 
-        std::vector<std::shared_ptr<Pixels>> ambientImages(const std::vector<unsigned char>& data) {
+        std::vector<std::shared_ptr<Pixels>> ambientImages(const std::vector<unsigned char>& data,
+                                                           std::array<uint32_t, 4>& colors) {
             std::vector<std::shared_ptr<Pixels>> out;
             std::shared_ptr<const Pixels> decoded = Pixels::decode(data.data(), data.size());
             if (!decoded || decoded->width <= 0 || decoded->height <= 0) {
@@ -217,6 +218,13 @@ namespace Covers {
                     std::make_shared<Pixels>(Pixels::resized(*decoded, x, y, side, side, AMBIENT_SIZE, AMBIENT_SIZE));
             if (base->rgba.empty()) {
                 return out;
+            }
+            uint32_t overall = dominant(*base);
+            int half = AMBIENT_SIZE / 2;
+            for (int i = 0; i < 4; ++i) {
+                auto sample = Pixels::resized(*base, (i % 2) * half, (i / 2) * half, half, half, 16, 16);
+                colors[i] = dominant(sample);
+                if (!colors[i]) colors[i] = overall;
             }
             soften(*base, AMBIENT_BLUR);
             out.push_back(base);
@@ -276,22 +284,12 @@ namespace Covers {
                         std::array<uint32_t, 4> colors{};
                         if (UiHttp::get(url, {}, TIMEOUT_MS, MAX_BYTES, data, status, stop) && status == 200) {
                             if (ambient) {
-                                images = ambientImages(data);
+                                images = ambientImages(data, colors);
                             } else if (std::shared_ptr<Pixels> image = shrink(data, pixels, tall)) {
                                 images.push_back(image);
                             }
                             if (!images.empty()) {
                                 tint = dominant(*images.front());
-                                if (ambient) {
-                                    const Pixels& image = *images.front();
-                                    int side = image.width / 2;
-                                    for (int i = 0; i < 4; ++i) {
-                                        auto sample = Pixels::resized(image, (i % 2) * side, (i / 2) * side,
-                                                                      side, side, 16, 16);
-                                        colors[i] = dominant(sample);
-                                        if (!colors[i]) colors[i] = tint;
-                                    }
-                                }
                             }
                         }
                         return [key, images, tint, colors] {

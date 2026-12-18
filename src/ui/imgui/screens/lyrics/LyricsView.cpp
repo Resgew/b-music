@@ -1,4 +1,5 @@
 #include "ui/imgui/screens/lyrics/LyricsView.h"
+#include "ui/imgui/screens/lyrics/LyricsAppearance.h"
 #include "ui/imgui/screens/lyrics/DesktopLyrics.h"
 #include "ui/imgui/screens/lyrics/LyricsExport.h"
 #include "ui/imgui/screens/lyrics/LyricsFeed.h"
@@ -1137,6 +1138,7 @@ namespace LyricsView {
 
         void scroll(float x, float y, float w, float h, float alpha, bool blocked, float dt, const Metrics& m) {
             bool offline = LyricsFeed::offline();
+            auto options = LyricsAppearance::options();
             unsigned revision = LyricsFeed::revision();
             bool translation = translationOn();
             if (revision != builtRevision || std::fabs(w - builtWidth) > 0.5f || translation != builtTranslation ||
@@ -1211,7 +1213,7 @@ namespace LyricsView {
             for (size_t i = 0; i < items.size(); i++) {
                 float goal = anchor + offsets[i] - origin;
                 items[i].goal = goal;
-                if (!placed) {
+                if (!placed || !options.spring) {
                     items[i].y = goal;
                     items[i].velocity = 0.0f;
                 } else {
@@ -1249,7 +1251,8 @@ namespace LyricsView {
                         (item.duration <= 0 || ms < (double) item.start + (double) item.duration);
                 bool focused = ((int) i == highlight || sung || sameStart) && !item.credit;
                 item.focus = approach(item.focus, focused ? 1.0f : 0.0f, 8.5f, dt);
-                float blurGoal = browsing || !synced || item.credit || over || picked || focused ? 0.0f : blurFor(distance);
+                float blurGoal = !options.blur || browsing || !synced || item.credit || over || picked || focused
+                        ? 0.0f : blurFor(distance);
                 item.blur = approach(item.blur, blurGoal, 7.0f, dt);
                 item.dim = approach(item.dim, browsing || !synced || over || picked ? BROWSE : INACTIVE, 6.0f, dt);
                 if (!visible || fade <= 0.002f) {
@@ -1279,7 +1282,7 @@ namespace LyricsView {
                 bool live = (int) i == highlight || sung || sameStart;
                 float extraAlpha = (item.dim * 0.92f + (0.74f - item.dim * 0.92f) * item.focus) * fade;
                 if (item.backing) {
-                    if (synced && item.dynamic && item.focus > 0.01f) {
+                    if (options.words && synced && item.dynamic && item.focus > 0.01f) {
                         drawBack(item, left, top, ms, live, fade, m);
                     } else {
                         drawRows(item.rows, left, top, m.backRowH, UiFont::SCROLL_NOTE, m.backSize, extraAlpha);
@@ -1287,7 +1290,7 @@ namespace LyricsView {
                     drawRows(item.extra, left, top, m.noteRowH, UiFont::SCROLL_NOTE, m.noteSize, extraAlpha * 0.82f);
                     continue;
                 }
-                if (item.dynamic && item.focus > 0.01f) {
+                if (options.words && item.dynamic && item.focus > 0.01f) {
                     drawDynamic(item, left, top, ms, live, fade, m);
                 } else {
                     drawRows(item.rows, left, top, m.rowH, UiFont::SCROLL_LYRIC, m.size,
