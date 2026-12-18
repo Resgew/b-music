@@ -21,6 +21,7 @@ namespace Ui {
         return encode((char32_t) codepoint);
     }
     int length(const std::string& text);
+    size_t byteOffset(const std::string& text, int index);
     std::string substring(const std::string& text, int from, int to);
     std::string substring(const std::string& text, int from);
     int indexOf(const std::string& text, const std::string& needle, int from = 0);

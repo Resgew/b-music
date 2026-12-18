@@ -35,19 +35,21 @@ namespace SvgIcon {
         std::map<std::tuple<int, int, bool, int>, uint32_t> textures;
         NSVGrasterizer* rasterizer = nullptr;
 
-        std::string strokeFor(int pixels, float stroke) {
-            float k = UiRender::uiScale * UiRender::pixelScale();
+        float unit() {
+            return UiRender::uiScale * UiRender::pixelScale();
+        }
+
+        std::string strokeFor(int pixels, float stroke, float k) {
             char out[16];
             std::snprintf(out, sizeof(out), "%.3f", stroke * k * GRID / (float) std::max(1, pixels));
             return out;
         }
 
-        int strokeKey(int pixels, float stroke) {
-            float k = UiRender::uiScale * UiRender::pixelScale();
+        int strokeKey(int pixels, float stroke, float k) {
             return (int) std::lround(stroke * k * GRID / (float) std::max(1, pixels) * 1000.0f);
         }
 
-        std::string source(Shape shape, bool filled, int pixels, float stroke) {
+        std::string source(Shape shape, bool filled, int pixels, float stroke, float k) {
             std::string body;
             switch (shape) {
                 case Shape::Heart:
@@ -176,7 +178,7 @@ namespace SvgIcon {
             }
             std::string fill = filled ? "#ffffff" : "none";
             return R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill=")" +
-                    fill + R"(" stroke="#ffffff" stroke-width=")" + strokeFor(pixels, stroke) +
+                    fill + R"(" stroke="#ffffff" stroke-width=")" + strokeFor(pixels, stroke, k) +
                     R"(" stroke-linecap="round" stroke-linejoin="round">)" + body + "</svg>";
         }
 
@@ -231,26 +233,26 @@ namespace SvgIcon {
         }
 
         uint32_t texture(Shape shape, int pixels, bool filled, float stroke) {
-            std::tuple<int, int, bool, int> key{(int) shape, pixels, filled, strokeKey(pixels, stroke)};
+            std::tuple<int, int, bool, int> key{(int) shape, pixels, filled, strokeKey(pixels, stroke, unit())};
             auto found = textures.find(key);
             if (found != textures.end()) {
                 return found->second;
             }
-            return rasterize(key, source(shape, filled, pixels, stroke), pixels);
+            return rasterize(key, source(shape, filled, pixels, stroke, unit()), pixels);
         }
 
-        std::string morphSource(float t, int pixels) {
+        std::string morphSource(float t, int pixels, float k) {
             auto mix = [t](float a, float b) { return a + (b - a) * t; };
             char path[256];
             std::snprintf(path, sizeof(path), "M%.2f %.2fL%.2f %.2fM%.2f %.2fL%.2f %.2fL%.2f %.2f", mix(8.0f, 5.5f),
                           mix(5.0f, 4.5f), mix(8.0f, 5.5f), mix(19.0f, 19.5f), mix(16.0f, 5.5f), mix(5.0f, 4.5f),
                           mix(16.0f, 18.5f), 12.0f, mix(16.0f, 5.5f), mix(19.0f, 19.5f));
             return R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width=")" +
-                    strokeFor(pixels, STROKE) + R"(" stroke-linecap="round" stroke-linejoin="round"><path d=")" + path +
-                    R"("/></svg>)";
+                    strokeFor(pixels, STROKE, k) + R"(" stroke-linecap="round" stroke-linejoin="round"><path d=")" +
+                    path + R"("/></svg>)";
         }
 
-        std::string lockSource(float open, int pixels) {
+        std::string lockSource(float open, int pixels, float k) {
             float raise = LOCK_LIFT * open;
             float sink = LOCK_SINK * std::max(0.0f, open);
             float angle = -LOCK_SWING * open;
@@ -262,17 +264,16 @@ namespace SvgIcon {
                     "d=\"M7 11V7a5 5 0 0 1 10 0v4\"/></g>",
                     sink, -raise, angle);
             return R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width=")" +
-                    strokeFor(pixels, STROKE) + R"(" stroke-linecap="round" stroke-linejoin="round">)" + body +
+                    strokeFor(pixels, STROKE, k) + R"(" stroke-linecap="round" stroke-linejoin="round">)" + body +
                     "</svg>";
         }
 
-        std::string chevronSource(float open, int pixels, float stroke) {
+        std::string chevronSource(float open, int pixels, float stroke, float k) {
             float angle = 90.0f * open;
             char body[160];
-            std::snprintf(body, sizeof(body),
-                          "<path transform=\"rotate(%.3f 12 12)\" d=\"m9 6 6 6-6 6\"/>", angle);
+            std::snprintf(body, sizeof(body), "<path transform=\"rotate(%.3f 12 12)\" d=\"m9 6 6 6-6 6\"/>", angle);
             return R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width=")" +
-                    strokeFor(pixels, stroke) + R"(" stroke-linecap="round" stroke-linejoin="round">)" + body +
+                    strokeFor(pixels, stroke, k) + R"(" stroke-linecap="round" stroke-linejoin="round">)" + body +
                     "</svg>";
         }
 
@@ -281,7 +282,7 @@ namespace SvgIcon {
             char body[160];
             std::snprintf(body, sizeof(body), "<path transform=\"rotate(%.3f 12 12)\" d=\"m18 15-6-6-6 6\"/>", angle);
             return R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width=")" +
-                    strokeFor(pixels, stroke) + R"(" stroke-linecap="round" stroke-linejoin="round">)" + body +
+                    strokeFor(pixels, stroke, unit()) + R"(" stroke-linecap="round" stroke-linejoin="round">)" + body +
                     "</svg>";
         }
 
@@ -301,7 +302,7 @@ namespace SvgIcon {
             auto q = [k](float value) { return (int) std::lround(value * k * 4.0f); };
             char head[192];
             std::snprintf(head, sizeof(head), "%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:", (int) shape, pixels, filled ? 1 : 0,
-                          strokeKey(pixels, STROKE), badge.family, (int) std::lround(badge.size * k * 8.0f),
+                          strokeKey(pixels, STROKE, k), badge.family, (int) std::lround(badge.size * k * 8.0f),
                           q(badge.left), q(badge.middle), q(badge.cutX), q(badge.cutY), q(badge.cutRadius));
             return std::string(head) + badge.text;
         }
@@ -318,7 +319,7 @@ namespace SvgIcon {
             }
             Composite out;
             UiFont::Raster text = UiFont::raster(badge.text, badge.family, badge.size);
-            NSVGimage* image = parse(source(shape, filled, pixels, STROKE));
+            NSVGimage* image = parse(source(shape, filled, pixels, STROKE, k));
             if (image == nullptr || !ready() || text.width <= 0) {
                 if (image != nullptr) {
                     nsvgDelete(image);
@@ -434,14 +435,14 @@ namespace SvgIcon {
         float k = UiRender::uiScale * UiRender::pixelScale();
         int pixels = std::max(1, (int) std::lround(size * k));
         int step = (int) std::lround(std::clamp(t, 0.0f, 1.0f) * MORPH_STEPS);
-        std::tuple<int, int, bool, int> key{MORPH_KEY + step, pixels, false, strokeKey(pixels, STROKE)};
+        std::tuple<int, int, bool, int> key{MORPH_KEY + step, pixels, false, strokeKey(pixels, STROKE, unit())};
         uint32_t id = 0;
         auto found = textures.find(key);
         if (found != textures.end()) {
             id = found->second;
         } else {
             float f = (float) step / MORPH_STEPS;
-            id = rasterize(key, morphSource(f, pixels), pixels);
+            id = rasterize(key, morphSource(f, pixels, unit()), pixels);
         }
         if (id != 0) {
             place(id, pixels, cx, cy, color);
@@ -452,13 +453,14 @@ namespace SvgIcon {
         float k = UiRender::uiScale * UiRender::pixelScale();
         int pixels = std::max(1, (int) std::lround(size * k));
         int step = (int) std::lround(std::clamp(open, -0.25f, 1.25f) * LOCK_STEPS);
-        std::tuple<int, int, bool, int> key{LOCK_KEY + LOCK_STEPS + step, pixels, false, strokeKey(pixels, STROKE)};
+        std::tuple<int, int, bool, int> key{LOCK_KEY + LOCK_STEPS + step, pixels, false,
+                                            strokeKey(pixels, STROKE, unit())};
         uint32_t id = 0;
         auto found = textures.find(key);
         if (found != textures.end()) {
             id = found->second;
         } else {
-            id = rasterize(key, lockSource((float) step / LOCK_STEPS, pixels), pixels);
+            id = rasterize(key, lockSource((float) step / LOCK_STEPS, pixels, unit()), pixels);
         }
         if (id != 0) {
             place(id, pixels, cx, cy, color);
@@ -469,24 +471,40 @@ namespace SvgIcon {
         float k = UiRender::uiScale * UiRender::pixelScale();
         int pixels = std::max(1, (int) std::lround(size * k));
         int step = (int) std::lround(std::clamp(open, 0.0f, 1.0f) * CHEVRON_STEPS);
-        std::tuple<int, int, bool, int> key{CHEVRON_KEY + step, pixels, false, strokeKey(pixels, stroke)};
+        std::tuple<int, int, bool, int> key{CHEVRON_KEY + step, pixels, false, strokeKey(pixels, stroke, unit())};
         uint32_t id = 0;
         auto found = textures.find(key);
         if (found != textures.end()) {
             id = found->second;
         } else {
-            id = rasterize(key, chevronSource((float) step / CHEVRON_STEPS, pixels, stroke), pixels);
+            id = rasterize(key, chevronSource((float) step / CHEVRON_STEPS, pixels, stroke, unit()), pixels);
         }
         if (id != 0) {
             place(id, pixels, cx, cy, color);
         }
     }
 
+    std::vector<unsigned char> pixels(Shape shape, int size, bool filled, float stroke) {
+        std::vector<unsigned char> rgba;
+        if (size <= 0) {
+            return rgba;
+        }
+        NSVGimage* image = parse(source(shape, filled, size, stroke, 1.0f));
+        if (image == nullptr) {
+            return rgba;
+        }
+        if (ready()) {
+            rgba = render(image, size);
+        }
+        nsvgDelete(image);
+        return rgba;
+    }
+
     void chevronFlip(float open, float cx, float cy, float size, uint32_t color, float stroke) {
         float k = UiRender::uiScale * UiRender::pixelScale();
         int pixels = std::max(1, (int) std::lround(size * k));
         int step = (int) std::lround(std::clamp(open, 0.0f, 1.0f) * CHEVRON_STEPS);
-        std::tuple<int, int, bool, int> key{CHEVRON_FLIP_KEY + step, pixels, false, strokeKey(pixels, stroke)};
+        std::tuple<int, int, bool, int> key{CHEVRON_FLIP_KEY + step, pixels, false, strokeKey(pixels, stroke, unit())};
         uint32_t id = 0;
         auto found = textures.find(key);
         if (found != textures.end()) {

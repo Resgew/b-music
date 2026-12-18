@@ -9,6 +9,7 @@
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiInput.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSelection.h"
 #include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/panel/UiTheme.h"
@@ -582,9 +583,13 @@ namespace CommentSection {
                     MainWindow::showUser(comment.userId);
                 }
             } else {
-                UiRender::textLine(name, textX, nameY, NAME_H, nameInk, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
+                UiSelection::textLine(name, textX, nameY, NAME_H, nameInk, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
             }
             std::string prefix = prefixOf(comment);
+            if (!scope.blocked) {
+                UiSelection::paragraph(lines, textX, textY, LINE, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL,
+                                       wraps.at(comment.id).text);
+            }
             for (size_t i = 0; i < lines.size(); i++) {
                 float lineY = textY + (float) i * LINE;
                 const std::string& line = lines[i];
@@ -603,7 +608,7 @@ namespace CommentSection {
             std::string when = comment.time > 0 ? MusicRows::moment(comment.time) : comment.when;
             float metaX = textX;
             if (!when.empty()) {
-                UiRender::textLine(when, metaX, metaY, META_H, UiTheme::textFaint(), UiFont::MEDIUM,
+                UiSelection::textLine(when, metaX, metaY, META_H, UiTheme::textFaint(), UiFont::MEDIUM,
                                    UiWidgets::TEXT_SMALL);
                 metaX += UiFont::width(when, UiFont::MEDIUM, UiWidgets::TEXT_SMALL) + META_SPACE;
             }

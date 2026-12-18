@@ -5,6 +5,7 @@
 #include "ui/imgui/panel/Icon.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSelection.h"
 #include "ui/imgui/panel/UiTheme.h"
 #include "ui/imgui/panel/UiWidgets.h"
 #include "ui/imgui/screens/music/MusicGrid.h"
@@ -104,10 +105,10 @@ namespace RecordPage {
         float y = top - scroll.offset;
         if (y + TITLE_H > top) {
             std::string title = titleOf(id, detail);
-            UiRender::textLine(title, left, y, TITLE_H, UiTheme::textPrimary(), UiFont::BOLD, TITLE_SIZE);
+            UiSelection::textLine(title, left, y, TITLE_H, UiTheme::textPrimary(), UiFont::BOLD, TITLE_SIZE);
             if (detail.listened > 0) {
                 float countX = left + UiFont::width(title, UiFont::BOLD, TITLE_SIZE) + 10.0f;
-                UiRender::textLine("累计听歌 " + std::to_string(detail.listened) + " 首", countX, y + 4.0f, TITLE_H,
+                UiSelection::textLine("累计听歌 " + std::to_string(detail.listened) + " 首", countX, y + 4.0f, TITLE_H,
                                    UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
             }
             const std::string play = "播放全部";
@@ -130,8 +131,7 @@ namespace RecordPage {
         int last = std::min(count - 1, (int) std::ceil((bottom - listY) / MusicRows::ROW_H));
         for (int i = first; i <= last; i++) {
             if (MusicRows::row(items[(size_t) i], left, listY + (float) i * MusicRows::ROW_H, width, MusicRows::ROW_H,
-                               i, count, std::string(), blocked || locate.hovered) &&
-                MusicRows::doubled()) {
+                               i, count, std::string(), blocked || locate.hovered)) {
                 Player::play(record.songs, (size_t) i);
             }
         }

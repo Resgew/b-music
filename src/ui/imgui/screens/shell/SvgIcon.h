@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace SvgIcon {
 
@@ -83,6 +84,7 @@ namespace SvgIcon {
     void draw(Shape shape, float cx, float cy, float size, uint32_t color, bool filled = false, float stroke = STROKE);
     void draw(Shape shape, float cx, float cy, float size, uint32_t color, bool filled, const Badge& badge,
               uint32_t textColor);
+    std::vector<unsigned char> pixels(Shape shape, int size, bool filled, float stroke = STROKE);
     void morph(float t, float cx, float cy, float size, uint32_t color);
     void lock(float open, float cx, float cy, float size, uint32_t color);
     void chevron(float open, float cx, float cy, float size, uint32_t color, float stroke = STROKE);

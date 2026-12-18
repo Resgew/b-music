@@ -7,6 +7,7 @@
 #include "ui/imgui/panel/UiCursor.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSelection.h"
 #include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/panel/UiTheme.h"
@@ -178,7 +179,7 @@ namespace PodcastPages {
             MusicRows::cover(radio.cover, left, y, COVER, COVER_RADIUS, Icon::PODCAST);
             float x = left + COVER + TEXT_GAP;
             float room = std::max(0.0f, right - x);
-            UiRender::textLine(UiFont::fitEnd(radio.name, UiFont::BOLD, HEAD_SIZE, room), x, y, HEAD_H,
+            UiSelection::textLine(UiFont::fitEnd(radio.name, UiFont::BOLD, HEAD_SIZE, room), x, y, HEAD_H,
                                UiTheme::textPrimary(), UiFont::BOLD, HEAD_SIZE);
             float lineY = y + LINE_Y;
             if (!radio.host.empty()) {
@@ -207,7 +208,7 @@ namespace PodcastPages {
                     break;
                 }
                 std::string text = UiFont::fitEnd(part, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, right - metaX);
-                UiRender::textLine(text, metaX, lineY, LINE_H, UiTheme::textMuted(), UiFont::MEDIUM,
+                UiSelection::textLine(text, metaX, lineY, LINE_H, UiTheme::textMuted(), UiFont::MEDIUM,
                                    UiWidgets::TEXT_SMALL);
                 metaX += UiFont::width(text, UiFont::MEDIUM, UiWidgets::TEXT_SMALL) + META_SPACE;
             }
@@ -320,7 +321,7 @@ namespace PodcastPages {
         bool blocked = scroll.begin();
         float y = top - scroll.offset;
         if (y + TITLE_H > top) {
-            UiRender::textLine("播客", left, y, TITLE_H, UiTheme::textPrimary(), UiFont::BOLD, TITLE_SIZE);
+            UiSelection::textLine("播客", left, y, TITLE_H, UiTheme::textPrimary(), UiFont::BOLD, TITLE_SIZE);
         }
         drawChips(chips, left, right, y + chipsOffset, top, bottom, blocked);
         float cursor = y + bodyOffset;
@@ -328,12 +329,12 @@ namespace PodcastPages {
             float voicesH = voicesHeight(voices);
             if (voicesH > 0.0f && cursor + voicesH >= top && cursor <= bottom) {
                 float titleY = cursor + SECTION_GAP;
-                UiRender::textLine("推荐声音", left, titleY, SECTION_H, UiTheme::textPrimary(), UiFont::BOLD,
+                UiSelection::textLine("推荐声音", left, titleY, SECTION_H, UiTheme::textPrimary(), UiFont::BOLD,
                                    SECTION_SIZE);
                 float listY = titleY + SECTION_H + SECTION_BODY;
                 int clicked = MusicRows::list(voices, left, listY, width, MusicRows::ROW_H, top, bottom, std::string(),
                                               blocked);
-                if (clicked >= 0 && MusicRows::doubled()) {
+                if (clicked >= 0) {
                     Podcasts::playVoice((size_t) clicked);
                 }
             }
@@ -342,7 +343,7 @@ namespace PodcastPages {
                 float h = sectionHeight(section, width);
                 if (cursor + h >= top && cursor <= bottom) {
                     float titleY = cursor + SECTION_GAP;
-                    UiRender::textLine(UiFont::fitEnd(section.title, UiFont::BOLD, SECTION_SIZE, width), left, titleY,
+                    UiSelection::textLine(UiFont::fitEnd(section.title, UiFont::BOLD, SECTION_SIZE, width), left, titleY,
                                        SECTION_H, UiTheme::textPrimary(), UiFont::BOLD, SECTION_SIZE);
                     float gridY = titleY + SECTION_H + SECTION_BODY;
                     int clicked = MusicGrid::draw("podcast#" + section.title, cardsOf(section.radios), left, gridY,
@@ -399,10 +400,10 @@ namespace PodcastPages {
         float y = top - scroll.offset;
         if (y + TITLE_H > top) {
             const std::string title = "我的播客";
-            UiRender::textLine(title, left, y, TITLE_H, UiTheme::textPrimary(), UiFont::BOLD, TITLE_SIZE);
+            UiSelection::textLine(title, left, y, TITLE_H, UiTheme::textPrimary(), UiFont::BOLD, TITLE_SIZE);
             if (!state.radios.empty()) {
                 float countX = left + UiFont::width(title, UiFont::BOLD, TITLE_SIZE) + 10.0f;
-                UiRender::textLine(std::to_string(state.radios.size()), countX, y + 4.0f, TITLE_H, UiTheme::textMuted(),
+                UiSelection::textLine(std::to_string(state.radios.size()), countX, y + 4.0f, TITLE_H, UiTheme::textMuted(),
                                    UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
             }
         }
@@ -480,6 +481,8 @@ namespace PodcastPages {
                 UiRender::textLine("暂无播客介绍", left, bodyY, ABOUT_LINE, UiTheme::textMuted(), UiFont::MEDIUM,
                                    UiWidgets::TEXT_CONTROL);
             }
+            UiSelection::paragraph(lines, left, bodyY, ABOUT_LINE, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL,
+                                   detail.radio.description);
             for (size_t i = 0; i < lines.size(); i++) {
                 float lineY = bodyY + (float) i * ABOUT_LINE;
                 if (lineY + ABOUT_LINE >= top && lineY <= bottom) {
@@ -490,7 +493,7 @@ namespace PodcastPages {
         } else {
             int clicked =
                     MusicRows::list(rows, left, bodyY, width, MusicRows::ROW_H, top, bottom, std::string(), blocked);
-            if (clicked >= 0 && MusicRows::doubled()) {
+            if (clicked >= 0) {
                 Podcasts::play(id, (size_t) clicked);
             }
             float footY = bodyY + (float) rows.size() * MusicRows::ROW_H;

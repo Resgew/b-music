@@ -6,6 +6,7 @@
 #include "ui/imgui/panel/UiCommon.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSelection.h"
 #include "ui/imgui/panel/UiTheme.h"
 #include "ui/imgui/panel/UiWidgets.h"
 #include "ui/imgui/screens/account/LoginDialog.h"
@@ -82,16 +83,16 @@ namespace ArtistPage {
             MusicRows::cover(detail.avatar, left, y, COVER, COVER * 0.5f, Icon::SINGER);
             float x = left + COVER + TEXT_GAP;
             float room = std::max(0.0f, right - x);
-            UiRender::textLine(UiFont::fitEnd(detail.name, UiFont::BOLD, TITLE_SIZE, room), x, y, TITLE_H,
+            UiSelection::textLine(UiFont::fitEnd(detail.name, UiFont::BOLD, TITLE_SIZE, room), x, y, TITLE_H,
                                UiTheme::textPrimary(), UiFont::BOLD, TITLE_SIZE);
             float lineY = y + LINE_Y;
             if (!detail.alias.empty()) {
-                UiRender::textLine(UiFont::fitEnd(detail.alias, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room), x,
+                UiSelection::textLine(UiFont::fitEnd(detail.alias, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room), x,
                                    lineY, LINE_H, UiTheme::textSecondary(), UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
                 lineY += LINE_H;
             }
             if (!detail.identity.empty()) {
-                UiRender::textLine(UiFont::fitEnd(detail.identity, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room), x,
+                UiSelection::textLine(UiFont::fitEnd(detail.identity, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room), x,
                                    lineY, LINE_H, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
                 lineY += LINE_H;
             }
@@ -283,7 +284,7 @@ namespace ArtistPage {
         } else if (tab == TAB_ABOUT) {
             float lineY = bodyY;
             if (!detail.identity.empty()) {
-                UiRender::textLine(UiFont::fitEnd(detail.identity, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, width),
+                UiSelection::textLine(UiFont::fitEnd(detail.identity, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, width),
                                    left, lineY, ABOUT_LINE, UiTheme::textPrimary(), UiFont::MEDIUM,
                                    UiWidgets::TEXT_CONTROL);
                 lineY += ABOUT_LINE + ABOUT_GAP;
@@ -293,6 +294,7 @@ namespace ArtistPage {
                 UiRender::textLine("暂无歌手介绍", left, lineY, ABOUT_LINE, UiTheme::textMuted(), UiFont::MEDIUM,
                                    UiWidgets::TEXT_CONTROL);
             }
+            UiSelection::paragraph(lines, left, lineY, ABOUT_LINE, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, detail.brief);
             for (size_t i = 0; i < lines.size(); i++) {
                 float rowY = lineY + (float) i * ABOUT_LINE;
                 if (rowY + ABOUT_LINE >= top && rowY <= bottom) {

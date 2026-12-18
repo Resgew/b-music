@@ -14,6 +14,7 @@
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiInput.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSelection.h"
 #include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/panel/UiTheme.h"
@@ -401,11 +402,15 @@ namespace MessagesPage {
             UiRender::roundRect(x, y, layout.bubbleW, layout.bubbleH, BUBBLE_RADIUS, fill);
             float lineY = y + BUBBLE_PAD;
             float textX = x + BUBBLE_PAD;
+            UiSelection::paragraph(layout.title, textX, lineY, LINE, UiFont::BOLD, UiWidgets::TEXT_CONTROL,
+                                   message.content.title);
             for (const std::string& line : layout.title) {
                 UiRender::textLine(line, textX, lineY, LINE, UiTheme::textPrimary(), UiFont::BOLD,
                                    UiWidgets::TEXT_CONTROL);
                 lineY += LINE;
             }
+            UiSelection::paragraph(layout.lines, textX, lineY, LINE, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL,
+                                   message.content.text);
             for (const std::string& line : layout.lines) {
                 UiRender::textLine(line, textX, lineY, LINE, UiTheme::textPrimary(), UiFont::MEDIUM,
                                    UiWidgets::TEXT_CONTROL);
@@ -448,13 +453,13 @@ namespace MessagesPage {
             auto title =
                     MusicRows::songTitle(cardTitle(content), locked, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room);
             auto ink = locked ? UiTheme::textFaint() : UiTheme::textPrimary();
+            auto cardText = link ? UiRender::textLine : UiSelection::textLine;
             if (content.detail.empty()) {
-                UiRender::textLine(title, infoX, lineY, CARD_H, ink, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
+                cardText(title, infoX, lineY, CARD_H, ink, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, 0.0f);
             } else {
-                UiRender::textLine(title, infoX, lineY + 7.0f, 20.0f, ink, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
-                UiRender::textLine(UiFont::fitEnd(flat(content.detail), UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room),
-                                   infoX, lineY + 27.0f, 18.0f, UiTheme::textMuted(), UiFont::MEDIUM,
-                                   UiWidgets::TEXT_SMALL);
+                cardText(title, infoX, lineY + 7.0f, 20.0f, ink, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, 0.0f);
+                cardText(UiFont::fitEnd(flat(content.detail), UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room), infoX,
+                         lineY + 27.0f, 18.0f, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_SMALL, 0.0f);
             }
             if (hovered) {
                 UiCursor::hand();
@@ -618,7 +623,7 @@ namespace MessagesPage {
                         if (layout.stamp) {
                             std::string stamp = stampOf(message.time, false);
                             float stampW = UiFont::width(stamp, UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
-                            UiRender::textLine(stamp, innerX + (innerW - stampW) * 0.5f, rowY, STAMP_H,
+                            UiSelection::textLine(stamp, innerX + (innerW - stampW) * 0.5f, rowY, STAMP_H,
                                                UiTheme::textFaint(), UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
                             rowY += STAMP_H;
                         }

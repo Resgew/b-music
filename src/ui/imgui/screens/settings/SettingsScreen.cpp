@@ -48,6 +48,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -645,8 +646,37 @@ namespace SettingsScreen {
                    ModeBinding::mapped<int>(
                            "settings#themeFrameCap", [] { return ThemeRuntime::frameCap(); },
                            [](int fps) { ThemeRuntime::setFrameCap(fps); },
-                           {{24, "24 FPS"}, {30, "30 FPS"}, {60, "60 FPS"}}),
+                           {{0, "跟随屏幕刷新率"}, {60, "60 FPS"}, {30, "30 FPS"}, {24, "24 FPS"}}),
                    y, blocked);
+        }
+
+        void systemThemeRows(float y, bool blocked) {
+            bool enabled = ThemeRuntime::followsSystem();
+            Page::label("主题跟随系统", y);
+            toggle("settings#themeFollowSystem", ThemeRuntime::followsSystem, ThemeRuntime::setFollowSystem, y, blocked);
+            if (!enabled) {
+                return;
+            }
+            const auto& themes = Appearance::themes();
+            std::unordered_map<std::string, int> counts;
+            for (const auto& theme : themes) {
+                ++counts[theme.label];
+            }
+            std::vector<std::pair<std::string, std::string>> options;
+            for (const auto& theme : themes) {
+                bool duplicate = counts[theme.label] > 1;
+                options.emplace_back(theme.key, duplicate ? theme.label + " (" + theme.key + ")" : theme.label);
+            }
+            for (bool dark : {false, true}) {
+                y += Page::ROW_H;
+                Page::label(dark ? "暗色主题" : "亮色主题", y);
+                std::string id = dark ? "settings#themeDark" : "settings#themeLight";
+                select(id,
+                       ModeBinding::mapped<std::string>(
+                               id, [dark] { return ThemeRuntime::systemTheme(dark); },
+                               [dark](const std::string& key) { ThemeRuntime::setSystemTheme(dark, key); }, options),
+                       y, blocked, DEVICE_W);
+            }
         }
 
         void themeEffectRows(float y, bool blocked) {
@@ -931,6 +961,7 @@ namespace SettingsScreen {
 
         void lookSection(bool covered) {
             std::vector<Group> groups = {{"样式", 4, styleRows},
+                                         {"主题切换", ThemeRuntime::followsSystem() ? 3 : 1, systemThemeRows},
                                          {"颜色", 2, colorRows},
                                          {TOOLS_CAPTION, (int) settingTools().size(), toolRows},
                                          {nullptr, 1, toolResetRows}};

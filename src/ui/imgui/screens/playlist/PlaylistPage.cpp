@@ -23,6 +23,7 @@
 #include "ui/imgui/panel/UiCursor.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSelection.h"
 #include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/panel/UiTheme.h"
@@ -237,7 +238,7 @@ namespace PlaylistPage {
             }
             MusicRows::cover(detail.cover, left, y, COVER, COVER_RADIUS, Icon::LIST_MUSIC);
             plays(detail, left, y);
-            UiRender::textLine(UiFont::fitEnd(titleOf(detail), UiFont::BOLD, TITLE_SIZE, room), x, y, TITLE_H,
+            UiSelection::textLine(UiFont::fitEnd(titleOf(detail), UiFont::BOLD, TITLE_SIZE, room), x, y, TITLE_H,
                                UiTheme::textPrimary(), UiFont::BOLD, TITLE_SIZE);
             float creatorY = y + CREATOR_Y;
             if (!detail.creator.empty()) {
@@ -260,18 +261,20 @@ namespace PlaylistPage {
                         MainWindow::showUser(detail.creatorId);
                     }
                 } else {
-                    UiRender::textLine(name, nameX, creatorY, CREATOR_H, UiTheme::textSecondary(), UiFont::MEDIUM,
+                    UiSelection::textLine(name, nameX, creatorY, CREATOR_H, UiTheme::textSecondary(), UiFont::MEDIUM,
                                        UiWidgets::TEXT_CONTROL);
                 }
                 std::string made = MusicRows::day(detail.created);
                 float madeX = nameX + UiFont::width(name, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) + 12.0f;
                 if (!made.empty() && madeX < right) {
-                    UiRender::textLine(
+                    UiSelection::textLine(
                             UiFont::fitEnd(made + " 创建", UiFont::MEDIUM, UiWidgets::TEXT_SMALL, right - madeX), madeX,
                             creatorY, CREATOR_H, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_SMALL,
                             UiWidgets::TEXT_CONTROL);
                 }
             }
+            UiSelection::paragraph(std::span(lines).first(folded ? shown - 1 : shown), x, y + ABOUT_Y, ABOUT_LINE,
+                                   UiFont::MEDIUM, UiWidgets::TEXT_SMALL, detail.description);
             for (size_t i = 0; i < shown; i++) {
                 float lineY = y + ABOUT_Y + (float) i * ABOUT_LINE;
                 if (folded && i + 1 == shown) {
@@ -279,7 +282,7 @@ namespace PlaylistPage {
                     float labelW = UiFont::width(label, UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
                     std::string line = UiFont::fitEnd(lines[i] + " " + lines[i + 1], UiFont::MEDIUM,
                                                       UiWidgets::TEXT_SMALL, std::max(0.0f, room - labelW - 10.0f));
-                    UiRender::textLine(line, x, lineY, ABOUT_LINE, UiTheme::textMuted(), UiFont::MEDIUM,
+                    UiSelection::textLine(line, x, lineY, ABOUT_LINE, UiTheme::textMuted(), UiFont::MEDIUM,
                                        UiWidgets::TEXT_SMALL);
                     float toggleX = x + UiFont::width(line, UiFont::MEDIUM, UiWidgets::TEXT_SMALL) + 10.0f;
                     if (toggle(label, toggleX, lineY, blocked)) {
@@ -495,10 +498,12 @@ namespace PlaylistPage {
             int last = dragging ? -1 : std::min(count - 1, (int) std::ceil((bottom - y) / MusicRows::ROW_H));
             for (int i = first; i <= last; i++) {
                 if (MusicRows::row(MusicRows::songRow(detail.tracks[at(i)], detail.id), left,
-                                   y + (float) i * MusicRows::ROW_H, width, MusicRows::ROW_H, i, count, query, blocked) &&
-                    MusicRows::doubled()) {
+                                   y + (float) i * MusicRows::ROW_H, width, MusicRows::ROW_H, i, count, query, blocked)) {
                     Player::play(detail.tracks, at(i));
                 }
+            }
+            if (NewUi::pendingClick && NewUi::clickConsumed) {
+                trackDrag.press = -1;
             }
             for (int i = std::max(0, first - PREFETCH); i <= std::min(count - 1, last + PREFETCH); i++) {
                 if (i < first || i > last) {

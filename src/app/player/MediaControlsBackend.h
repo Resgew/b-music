@@ -1,5 +1,7 @@
 #pragma once
 
+#include "app/music/CoverCache.h"
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -15,7 +17,7 @@ namespace MediaControls {
         std::string artist;
         std::vector<std::string> artists;
         std::string album;
-        std::string cover;
+        std::shared_ptr<const CoverCache::Image> cover;
         double duration = 0.0;
     };
 

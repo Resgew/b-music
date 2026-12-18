@@ -7,6 +7,11 @@
 #include <optional>
 #include <utility>
 
+#if defined(_WIN32)
+#include <winrt/Windows.Data.Text.h>
+#include <winrt/Windows.Foundation.h>
+#endif
+
 namespace UiInput {
 
     std::unordered_map<std::string, std::string> texts;
@@ -282,17 +287,39 @@ namespace UiInput {
         return index;
     }
 
-    std::pair<int, int> wordAt(const std::string& id, int index) {
-        std::u32string value = Ui::decode(get(id));
+    std::pair<int, int> wordRange(const std::string& text, int index) {
+        std::u32string value = Ui::decode(text);
         int length = (int) value.size();
         if (length == 0) {
             return {0, 0};
         }
         int at = std::max(0, std::min(length - 1, index));
+#if defined(_WIN32)
+        try {
+            static const winrt::Windows::Data::Text::WordsSegmenter segmenter{L"zh-Hans"};
+            std::vector<uint32_t> offsets;
+            offsets.reserve(value.size() + 1);
+            offsets.push_back(0);
+            for (char32_t c : value) {
+                offsets.push_back(offsets.back() + (c > 0xffff ? 2 : 1));
+            }
+            auto token = segmenter.GetTokenAt(winrt::to_hstring(text), offsets[at]);
+            if (token) {
+                auto range = token.SourceTextSegment();
+                uint32_t end = range.StartPosition + range.Length;
+                if (range.StartPosition <= offsets[at] && offsets[at] < end && end <= offsets.back()) {
+                    auto first = std::lower_bound(offsets.begin(), offsets.end(), range.StartPosition);
+                    auto last = std::lower_bound(first, offsets.end(), end);
+                    return {(int) (first - offsets.begin()), (int) (last - offsets.begin())};
+                }
+            }
+        } catch (const winrt::hresult_error&) {
+        }
+#endif
         bool word = wordChar(value[at]);
         bool blank = value[at] == ' ' || value[at] == '\t';
         auto same = [&](char32_t c) {
-            return word ? wordChar(c) : blank ? c == ' ' || c == '\t' : !wordChar(c) && c != ' ' && c != '\t';
+            return word ? wordChar(c) : blank ? c == ' ' || c == '\t' : c == value[at];
         };
         int from = at;
         while (from > 0 && same(value[from - 1])) {
@@ -313,7 +340,7 @@ namespace UiInput {
             selectAll(id);
             return;
         }
-        auto [from, to] = wordAt(id, index);
+        auto [from, to] = wordRange(get(id), index);
         selectRange(id, from, to);
     }
 

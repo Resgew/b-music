@@ -7,6 +7,7 @@
 #include "UiIme.h"
 #include "UiInput.h"
 #include "UiRender.h"
+#include "UiSelection.h"
 #include "UiState.h"
 #include "UiTheme.h"
 #include "UiWidgets.h"
@@ -308,6 +309,10 @@ namespace NewUi {
             recordingShortcut = nullptr;
         }
         pollInput();
+        if (UiSelection::beginFrame()) {
+            clickArmed = false;
+            releaseConsumed = true;
+        }
         if (!mouseDown && !draggingPicker.empty()) {
             draggingPicker.clear();
         }
@@ -458,6 +463,7 @@ namespace NewUi {
             docLayer();
         }
         tooltipLayer();
+        UiSelection::endFrame();
         drawingOverlay = false;
         if (overlaysEnabled && pendingClick && (dismissClick || !clickConsumed) &&
             !UiOverlays::dismiss(mouseX, mouseY)) {
@@ -2195,7 +2201,7 @@ namespace NewUi {
             target->record(UiKeys::combo(key, io.KeyCtrl, io.KeyShift, io.KeyAlt));
             return true;
         }
-        if (hooks.keyPress && hooks.keyPress(key)) {
+        if (UiSelection::keyPressed(key) || (hooks.keyPress && hooks.keyPress(key))) {
             return true;
         }
         std::string target = UiInput::focused;
@@ -2314,13 +2320,17 @@ namespace NewUi {
         UiRender::roundRect(x, y, 1.2f, h, 0, UiTheme::textPrimary());
     }
 
-    int caretIndexAt(const std::string& id, float textX, float pointerX, int family, float size) {
+    int caretIndexAt(const std::string& id, float textX, float pointerX, int family, float size, bool onGlyph) {
         std::string value = UiInput::shown(id);
         float best = std::fabs(pointerX - textX);
         int index = 0;
         int length = Ui::length(value);
         for (int i = 1; i <= length; i++) {
-            float distance = std::fabs(pointerX - (textX + UiFont::width(Ui::substring(value, 0, i), family, size)));
+            float edge = textX + UiFont::width(Ui::substring(value, 0, i), family, size);
+            if (onGlyph && (pointerX < edge || i == length)) {
+                return i - 1;
+            }
+            float distance = std::fabs(pointerX - edge);
             if (distance < best) {
                 best = distance;
                 index = i;
@@ -2373,7 +2383,6 @@ namespace NewUi {
             clickConsumed = true;
             pendingClick = false;
             UiInput::focus(id, maxLength);
-            int index = caretIndexAt(id, textX, mouseX, family, size);
             long long now = Ui::millis();
             bool sameSpot = id == fieldClickId && now - fieldClickAt < 500 && std::fabs(mouseX - fieldClickX) < 5.0f &&
                     std::fabs(mouseY - fieldClickY) < 5.0f;
@@ -2386,11 +2395,12 @@ namespace NewUi {
             if (fieldClicks >= 3) {
                 UiInput::selectAll(id);
             } else if (fieldClicks == 2) {
+                int index = caretIndexAt(id, textX, mouseX, family, size, true);
                 UiInput::selectWordAt(id, index);
                 fieldWordFrom = UiInput::selectionStart(id);
                 fieldWordTo = UiInput::selectionEnd(id);
             } else {
-                UiInput::moveCaret(id, index, UiInput::shiftDown());
+                UiInput::moveCaret(id, caretIndexAt(id, textX, mouseX, family, size), UiInput::shiftDown());
             }
             return;
         }
@@ -2398,8 +2408,12 @@ namespace NewUi {
             if (!mouseDown) {
                 fieldDragId.clear();
             } else if (fieldClicks == 2 && UiInput::secrets.count(id) == 0) {
-                int index = caretIndexAt(id, textX, mouseX, family, size);
-                auto [from, to] = UiInput::wordAt(id, std::max(0, index < fieldWordFrom ? index : index - 1));
+                int index = caretIndexAt(id, textX, mouseX, family, size, true);
+                if (index >= fieldWordFrom && index < fieldWordTo) {
+                    UiInput::selectRange(id, fieldWordFrom, fieldWordTo);
+                    return;
+                }
+                auto [from, to] = UiInput::wordRange(UiInput::get(id), index);
                 if (index < fieldWordFrom) {
                     UiInput::selectRange(id, fieldWordTo, std::min(from, fieldWordFrom));
                 } else {

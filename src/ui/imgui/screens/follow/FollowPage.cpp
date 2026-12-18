@@ -15,6 +15,7 @@
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiInput.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSelection.h"
 #include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/panel/UiTheme.h"
@@ -305,7 +306,7 @@ namespace FollowPage {
             if (!item.location.empty()) {
                 when += (when.empty() ? "" : "  ") + std::string("IP属地：") + item.location;
             }
-            UiRender::textLine(UiFont::fitEnd(when, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room), nameX,
+            UiSelection::textLine(UiFont::fitEnd(when, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room), nameX,
                                avatarY + NAME_H + 2.0f, DATE_H, UiTheme::textFaint(), UiFont::MEDIUM,
                                UiWidgets::TEXT_SMALL);
             float bodyX = x + PAD;
@@ -324,6 +325,7 @@ namespace FollowPage {
                 if (!item.message.empty()) {
                     gap();
                     const std::vector<std::string>& lines = linesOf("m" + key, item.message, bodyW);
+                    UiSelection::paragraph(lines, bodyX, cursor, LINE, UiFont::MEDIUM, UiWidgets::TEXT_BODY, item.message);
                     for (const std::string& line : lines) {
                         UiRender::textLine(line, bodyX, cursor, LINE, UiTheme::textPrimary(), UiFont::MEDIUM,
                                            UiWidgets::TEXT_BODY);
@@ -337,6 +339,8 @@ namespace FollowPage {
                     float panelH = (float) lines.size() * LINE + FORWARD_PAD * 2.0f;
                     UiRender::roundRect(bodyX, cursor, bodyW, panelH, 10.0f, UiTheme::overlay(8));
                     float lineY = cursor + FORWARD_PAD;
+                    UiSelection::paragraph(lines, bodyX + FORWARD_PAD, lineY, LINE, UiFont::MEDIUM,
+                                           UiWidgets::TEXT_BODY, forward);
                     for (const std::string& line : lines) {
                         UiRender::textLine(line, bodyX + FORWARD_PAD, lineY, LINE, UiTheme::textSecondary(),
                                            UiFont::MEDIUM, UiWidgets::TEXT_BODY);
@@ -493,7 +497,7 @@ namespace FollowPage {
                 float textX = x + 22.0f;
                 float room = std::max(0.0f, x + w - textX - 28.0f);
                 std::string name = UiFont::fitEnd(attached->name, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room);
-                UiRender::textLine(name, textX, y, TOOL_HIT, UiTheme::textPrimary(), UiFont::MEDIUM,
+                UiSelection::textLine(name, textX, y, TOOL_HIT, UiTheme::textPrimary(), UiFont::MEDIUM,
                                    UiWidgets::TEXT_CONTROL);
                 float nameW = UiFont::width(name, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
                 float artistX = textX + nameW + 6.0f;
@@ -501,7 +505,7 @@ namespace FollowPage {
                 std::string artists =
                         UiFont::fitEnd(attached->artists, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, artistRoom);
                 if (!artists.empty() && artistRoom > 12.0f) {
-                    UiRender::textLine(artists, artistX, y, TOOL_HIT, UiTheme::textMuted(), UiFont::MEDIUM,
+                    UiSelection::textLine(artists, artistX, y, TOOL_HIT, UiTheme::textMuted(), UiFont::MEDIUM,
                                        UiWidgets::TEXT_SMALL);
                 }
                 float closeX = std::min(

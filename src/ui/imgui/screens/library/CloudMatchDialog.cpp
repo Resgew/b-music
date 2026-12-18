@@ -8,6 +8,7 @@
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiInput.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSelection.h"
 #include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/panel/UiTheme.h"
@@ -95,10 +96,10 @@ namespace CloudMatchDialog {
             float textX = x + COVER + 12.0f;
             float room = std::max(0.0f, x + w - textX);
             std::string name = UiFont::fitEnd(stored.song.name, UiFont::MEDIUM, UiWidgets::TEXT_BODY, room);
-            UiRender::textLine(name, textX, y + 1.0f, 20.0f, UiTheme::textPrimary(), UiFont::MEDIUM,
+            UiSelection::textLine(name, textX, y + 1.0f, 20.0f, UiTheme::textPrimary(), UiFont::MEDIUM,
                                UiWidgets::TEXT_BODY);
             std::string file = stored.fileName.empty() ? stored.song.artists : stored.fileName;
-            UiRender::textLine(UiFont::fitEnd(file, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room), textX, y + 21.0f,
+            UiSelection::textLine(UiFont::fitEnd(file, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room), textX, y + 21.0f,
                                18.0f, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
         }
 

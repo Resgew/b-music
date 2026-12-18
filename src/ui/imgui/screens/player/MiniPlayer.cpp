@@ -11,6 +11,7 @@
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiInput.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSelection.h"
 #include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/panel/UiTheme.h"
@@ -46,7 +47,6 @@ namespace MiniPlayer {
         constexpr float SMALL = 12.0f;
         constexpr float ROW_H = 40.0f;
         constexpr float LINE = 2.0f;
-        constexpr double DOUBLE_CLICK = 0.35;
 
         bool on = false;
         bool listed = false;
@@ -54,8 +54,6 @@ namespace MiniPlayer {
         bool center = false;
         float offset = 0.0f;
         float smooth = 0.0f;
-        size_t lastRow = (size_t) -1;
-        double lastClick = 0.0;
         std::vector<MainWindow::Rect> controls;
 
         void claim(float cx, float cy, float size) {
@@ -198,7 +196,13 @@ namespace MiniPlayer {
             }
             bool current = index == Player::index();
             float cy = y + ROW_H * 0.5f;
-            if (current) {
+            if (hovered) {
+                if (MusicRows::glyphButton("mini#play#" + std::to_string(index), Icon::PLAY, "播放", 26.0f, cy,
+                                           12.0f, UiTheme::textMuted(), UiTheme::textPrimary(), true, false)) {
+                    Player::jump(index);
+                    return true;
+                }
+            } else if (current) {
                 UiWidgets::icon(Ui::glyph(Icon::VOLUME), 26.0f, cy, UiTheme::textPrimary(), 10.0f);
             } else {
                 std::string number = std::to_string(place + 1);
@@ -214,13 +218,13 @@ namespace MiniPlayer {
             int font = current ? UiFont::BOLD : UiFont::MEDIUM;
             auto name = MusicRows::songTitle(song.name, locked, font, UiWidgets::TEXT_CONTROL, room);
             float nameW = UiFont::width(name, font, UiWidgets::TEXT_CONTROL);
-            UiRender::textLine(name, textX, y, ROW_H, locked ? UiTheme::textFaint() : UiTheme::textPrimary(), font,
-                               UiWidgets::TEXT_CONTROL);
+            UiSelection::textLine(name, textX, y, ROW_H, locked ? UiTheme::textFaint() : UiTheme::textPrimary(), font,
+                                  UiWidgets::TEXT_CONTROL);
             float artistRoom = room - nameW - 8.0f;
             if (artistRoom > 24.0f && !song.artists.empty()) {
-                UiRender::textLine(UiFont::fitEnd(song.artists, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, artistRoom),
-                                   textX + nameW + 8.0f, y, ROW_H, UiTheme::textMuted(), UiFont::MEDIUM,
-                                   UiWidgets::TEXT_SMALL);
+                UiSelection::textLine(UiFont::fitEnd(song.artists, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, artistRoom),
+                                      textX + nameW + 8.0f, y, ROW_H, UiTheme::textMuted(), UiFont::MEDIUM,
+                                      UiWidgets::TEXT_SMALL);
             }
             UiRender::textLine(length, w - 16.0f - lengthW, y, ROW_H, UiTheme::textFaint(), UiFont::MEDIUM,
                                UiWidgets::TEXT_CAPTION);
@@ -228,17 +232,6 @@ namespace MiniPlayer {
                 NewUi::rightClick = false;
                 NewUi::closeMenu();
                 MusicMenus::song(song, 0, NewUi::mouseX, NewUi::mouseY);
-            }
-            if (hovered && NewUi::click(6.0f, y, w - 12.0f, ROW_H)) {
-                double now = ImGui::GetTime();
-                bool twice = lastRow == index && now - lastClick < DOUBLE_CLICK;
-                lastRow = twice ? (size_t) -1 : index;
-                lastClick = now;
-                if (twice) {
-                    UiSound::request(UiSound::TICK);
-                    Player::jump(index);
-                    return true;
-                }
             }
             return false;
         }

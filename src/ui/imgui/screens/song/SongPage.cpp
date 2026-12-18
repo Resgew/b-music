@@ -9,6 +9,7 @@
 #include "ui/imgui/panel/Icon.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSelection.h"
 #include "ui/imgui/panel/UiTheme.h"
 #include "ui/imgui/panel/UiWidgets.h"
 #include "ui/imgui/screens/account/LoginDialog.h"
@@ -94,7 +95,7 @@ namespace SongPage {
             for (const SongInfo::Fact& fact : info.facts) {
                 float h = factHeight(fact, width);
                 if (y + h > top && y < bottom) {
-                    UiRender::textLine(
+                    UiSelection::textLine(
                             UiFont::fitEnd(fact.title, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, FACT_LABEL - 12.0f),
                             left, y, FACT_ROW, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
                     float x = left + FACT_LABEL;
@@ -109,7 +110,7 @@ namespace SongPage {
                         UiRender::roundRect(x, pillY, w, PILL_H, PILL_H * 0.5f, UiTheme::surfaceRaised());
                         std::string text =
                                 UiFont::fitEnd(value, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, w - PILL_PAD * 2.0f);
-                        UiRender::textLine(text, x + PILL_PAD, pillY, PILL_H, UiTheme::textSecondary(), UiFont::MEDIUM,
+                        UiSelection::textLine(text, x + PILL_PAD, pillY, PILL_H, UiTheme::textSecondary(), UiFont::MEDIUM,
                                            UiWidgets::TEXT_SMALL);
                         x += w + PILL_GAP;
                     }
@@ -134,7 +135,7 @@ namespace SongPage {
         }
 
         void partTitle(const std::string& title, float left, float y) {
-            UiRender::textLine(title, left, y, PART_TITLE_H, UiTheme::textPrimary(), UiFont::BOLD,
+            UiSelection::textLine(title, left, y, PART_TITLE_H, UiTheme::textPrimary(), UiFont::BOLD,
                                UiWidgets::TEXT_CONTROL + 1.0f);
         }
 
@@ -183,11 +184,11 @@ namespace SongPage {
             float room = std::max(0.0f, right - x);
             bool locked = Player::copyrightLocked(song);
             auto title = MusicRows::songTitle(song.name, locked, UiFont::BOLD, TITLE_SIZE, room);
-            UiRender::textLine(title, x, y, TITLE_H, locked ? UiTheme::textFaint() : UiTheme::textPrimary(),
-                               UiFont::BOLD, TITLE_SIZE);
+            UiSelection::textLine(title, x, y, TITLE_H, locked ? UiTheme::textFaint() : UiTheme::textPrimary(),
+                                  UiFont::BOLD, TITLE_SIZE);
             float lineY = y + ARTIST_Y;
             if (!song.translation.empty()) {
-                UiRender::textLine(UiFont::fitEnd(song.translation, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room), x,
+                UiSelection::textLine(UiFont::fitEnd(song.translation, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room), x,
                                    lineY, LINE_H, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
                 lineY += LINE_H;
             }
@@ -197,7 +198,7 @@ namespace SongPage {
                                            UiWidgets::TEXT_CONTROL, UiTheme::textSecondary(), UiTheme::textPrimary(),
                                            blocked);
                 } else {
-                    UiRender::textLine(UiFont::fitEnd(song.artists, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room), x,
+                    UiSelection::textLine(UiFont::fitEnd(song.artists, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room), x,
                                        lineY, LINE_H, UiTheme::textSecondary(), UiFont::MEDIUM,
                                        UiWidgets::TEXT_CONTROL);
                 }
@@ -210,7 +211,7 @@ namespace SongPage {
                         MainWindow::showAlbum(song.albumId);
                     }
                 } else {
-                    UiRender::textLine(UiFont::fitEnd(song.album, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room), x,
+                    UiSelection::textLine(UiFont::fitEnd(song.album, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room), x,
                                        lineY, LINE_H, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
                 }
             }

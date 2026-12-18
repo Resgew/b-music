@@ -38,5 +38,5 @@ namespace Appearance {
     bool hideCommunity();
     void setHideCommunity(bool on);
 
-    std::string windowTitle();
+    bool updateWindowTitle(std::string& title);
 }

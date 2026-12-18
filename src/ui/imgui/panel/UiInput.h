@@ -53,7 +53,7 @@ namespace UiInput {
     int wordLeft(const std::string& id, int from);
     int wordRight(const std::string& id, int from);
     void selectWordAt(const std::string& id, int index);
-    std::pair<int, int> wordAt(const std::string& id, int index);
+    std::pair<int, int> wordRange(const std::string& text, int index);
     void cut(const std::string& id);
     void copy(const std::string& id);
     void paste(const std::string& id);

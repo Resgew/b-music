@@ -8,6 +8,7 @@
 #include "ui/imgui/panel/UiCommon.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSelection.h"
 #include "ui/imgui/panel/UiTheme.h"
 #include "ui/imgui/panel/UiWidgets.h"
 #include "ui/imgui/screens/account/LoginDialog.h"
@@ -76,7 +77,7 @@ namespace AlbumPage {
             MusicRows::cover(detail.cover, left, y, COVER, COVER_RADIUS, Icon::ALBUM);
             float x = left + COVER + TEXT_GAP;
             float room = std::max(0.0f, right - x);
-            UiRender::textLine(UiFont::fitEnd(detail.name, UiFont::BOLD, TITLE_SIZE, room), x, y, TITLE_H,
+            UiSelection::textLine(UiFont::fitEnd(detail.name, UiFont::BOLD, TITLE_SIZE, room), x, y, TITLE_H,
                                UiTheme::textPrimary(), UiFont::BOLD, TITLE_SIZE);
             float lineY = y + LINE_Y;
             MusicRows::artistLinks("album#artists", detail.artistNames, detail.artistIds, x, lineY, LINE_H, room,
@@ -86,7 +87,7 @@ namespace AlbumPage {
             std::string day = MusicRows::day(detail.published);
             if (!day.empty()) {
                 std::string text = day + " 发行";
-                UiRender::textLine(text, metaX, lineY, LINE_H, UiTheme::textMuted(), UiFont::MEDIUM,
+                UiSelection::textLine(text, metaX, lineY, LINE_H, UiTheme::textMuted(), UiFont::MEDIUM,
                                    UiWidgets::TEXT_SMALL);
                 metaX += UiFont::width(text, UiFont::MEDIUM, UiWidgets::TEXT_SMALL) + META_SPACE;
             }
@@ -95,7 +96,7 @@ namespace AlbumPage {
                     continue;
                 }
                 std::string text = UiFont::fitEnd(part, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, right - metaX);
-                UiRender::textLine(text, metaX, lineY, LINE_H, UiTheme::textFaint(), UiFont::MEDIUM,
+                UiSelection::textLine(text, metaX, lineY, LINE_H, UiTheme::textFaint(), UiFont::MEDIUM,
                                    UiWidgets::TEXT_SMALL);
                 metaX += UiFont::width(text, UiFont::MEDIUM, UiWidgets::TEXT_SMALL) + META_SPACE;
             }
@@ -205,6 +206,8 @@ namespace AlbumPage {
                 UiRender::textLine("暂无专辑介绍", left, bodyY, ABOUT_LINE, UiTheme::textMuted(), UiFont::MEDIUM,
                                    UiWidgets::TEXT_CONTROL);
             }
+            UiSelection::paragraph(lines, left, bodyY, ABOUT_LINE, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL,
+                                   detail.description);
             for (size_t i = 0; i < lines.size(); i++) {
                 float lineY = bodyY + (float) i * ABOUT_LINE;
                 if (lineY + ABOUT_LINE >= top && lineY <= bottom) {

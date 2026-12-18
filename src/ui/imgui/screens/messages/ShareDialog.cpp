@@ -8,6 +8,7 @@
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiInput.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSelection.h"
 #include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/panel/UiTheme.h"
@@ -113,12 +114,12 @@ namespace ShareDialog {
             std::string title = UiFont::fitEnd(subject.name, UiFont::MEDIUM, UiWidgets::TEXT_BODY, room);
             bool twoLines = !subject.detail.empty();
             float titleY = twoLines ? y + 1.0f : y + (SUBJECT_COVER - 20.0f) * 0.5f;
-            UiRender::textLine(title, textX, titleY, 20.0f, UiTheme::textPrimary(), UiFont::MEDIUM,
+            UiSelection::textLine(title, textX, titleY, 20.0f, UiTheme::textPrimary(), UiFont::MEDIUM,
                                UiWidgets::TEXT_BODY);
             if (twoLines) {
                 std::string detail = UiFont::fitEnd(std::string(kind) + "  " + subject.detail, UiFont::MEDIUM,
                                                     UiWidgets::TEXT_SMALL, room);
-                UiRender::textLine(detail, textX, y + 21.0f, 18.0f, UiTheme::textMuted(), UiFont::MEDIUM,
+                UiSelection::textLine(detail, textX, y + 21.0f, 18.0f, UiTheme::textMuted(), UiFont::MEDIUM,
                                    UiWidgets::TEXT_SMALL);
             }
         }

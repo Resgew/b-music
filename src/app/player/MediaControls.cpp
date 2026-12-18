@@ -1,5 +1,7 @@
 #include "app/player/MediaControls.h"
 
+#include "app/music/CoverCache.h"
+#include "app/system/AsyncTasks.h"
 #include "app/player/MediaControlsBackend.h"
 #include "app/player/Player.h"
 
@@ -37,14 +39,42 @@ namespace MediaControls {
             return std::chrono::duration<double>(Clock::now() - at).count();
         }
 
-        std::string coverUrl(const std::string& cover) {
-            if (cover.rfind("http", 0) != 0) {
-                return std::string();
+        AsyncTasks covers;
+        std::string source;
+        std::shared_ptr<const CoverCache::Image> image;
+        Clock::time_point retry;
+        std::vector<std::string> loading;
+
+        void pollCover() {
+            auto song = Player::current();
+            if (song ? source != song->cover : !source.empty()) {
+                source = song ? song->cover : std::string();
+                image.reset();
+                retry = {};
             }
-            if (cover.find('?') != std::string::npos) {
-                return cover;
+            covers.poll();
+            if (source.empty() || image || Clock::now() < retry || loading.size() >= 3 ||
+                std::find(loading.begin(), loading.end(), source) != loading.end()) {
+                return;
             }
-            return cover + "?param=300y300";
+            loading.push_back(source);
+            covers.run([url = source](std::stop_token stop) {
+                auto result = CoverCache::load(url, stop);
+                return [url, result] {
+                    std::erase(loading, url);
+                    if (url == source) {
+                        image = result;
+                        retry = Clock::now() + std::chrono::seconds(30);
+                    }
+                };
+            }, [url = source](const std::string&) {
+                return [url] {
+                    std::erase(loading, url);
+                    if (source == url) {
+                        retry = Clock::now() + std::chrono::seconds(30);
+                    }
+                };
+            });
         }
 
         Track describe() {
@@ -61,7 +91,9 @@ namespace MediaControls {
                 track.artists.push_back(song->artists);
             }
             track.album = song->album;
-            track.cover = coverUrl(song->cover);
+            if (image && song->cover == source) {
+                track.cover = image;
+            }
             track.duration = (double) song->durationMs / 1000.0;
             return track;
         }
@@ -151,7 +183,19 @@ namespace MediaControls {
         timelineSent = false;
     }
 
+    std::shared_ptr<const Pixels> artwork() {
+        auto song = Player::current();
+        return song && image && source == song->cover ? image->pixels : nullptr;
+    }
+
+    bool artworkPending() {
+        auto song = Player::current();
+        return song && !song->cover.empty() &&
+                (source != song->cover || (!image && Clock::now() >= retry));
+    }
+
     void poll() {
+        pollCover();
         if (!started) {
             return;
         }
@@ -194,6 +238,8 @@ namespace MediaControls {
     }
 
     void stop() {
+        covers.stop();
+        image.reset();
         if (!started) {
             return;
         }

@@ -1,7 +1,13 @@
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00
+#endif
+
 #include "app/player/MediaControlsBackend.h"
 
 #include <windows.h>
 #include <unknwn.h>
+#include <shcore.h>
+#include <shlwapi.h>
 
 #include <SystemMediaTransportControlsInterop.h>
 #include <winrt/Windows.Foundation.h>
@@ -15,7 +21,6 @@ namespace MediaControls::Backend {
 
     namespace {
         using winrt::Windows::Foundation::TimeSpan;
-        using winrt::Windows::Foundation::Uri;
         using winrt::Windows::Media::MediaPlaybackStatus;
         using winrt::Windows::Media::MediaPlaybackType;
         using winrt::Windows::Media::PlaybackPositionChangeRequestedEventArgs;
@@ -107,8 +112,16 @@ namespace MediaControls::Backend {
             music.Title(winrt::to_hstring(track.title));
             music.Artist(winrt::to_hstring(track.artist));
             music.AlbumTitle(winrt::to_hstring(track.album));
-            if (!track.cover.empty()) {
-                updater.Thumbnail(RandomAccessStreamReference::CreateFromUri(Uri(winrt::to_hstring(track.cover))));
+            if (track.cover) {
+                const auto& bytes = track.cover->bytes;
+                winrt::com_ptr<IStream> stream;
+                stream.attach(SHCreateMemStream(reinterpret_cast<const BYTE*>(bytes.data()), (UINT) bytes.size()));
+                winrt::Windows::Storage::Streams::IRandomAccessStream random{nullptr};
+                if (stream && SUCCEEDED(CreateRandomAccessStreamOverStream(stream.get(), BSOS_DEFAULT,
+                                                                           winrt::guid_of<decltype(random)>(),
+                                                                           winrt::put_abi(random)))) {
+                    updater.Thumbnail(RandomAccessStreamReference::CreateFromStream(random));
+                }
             }
             updater.Update();
         } catch (...) {

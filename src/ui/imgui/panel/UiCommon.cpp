@@ -97,7 +97,7 @@ namespace Ui {
         return out;
     }
 
-    static size_t byteOffset(const std::string& text, int index) {
+    size_t byteOffset(const std::string& text, int index) {
         size_t i = 0;
         int count = 0;
         while (i < text.size() && count < index) {

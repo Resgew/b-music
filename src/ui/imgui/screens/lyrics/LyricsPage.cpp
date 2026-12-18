@@ -20,6 +20,7 @@
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiInput.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSelection.h"
 #include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/panel/UiTheme.h"
@@ -354,8 +355,8 @@ namespace LyricsPage {
             float room = size - 36.0f;
             bool locked = Player::copyrightLocked(song);
             auto title = MusicRows::songTitle(song.name, locked, UiFont::STRONG, TITLE_SIZE, room);
-            UiRender::textLine(title, left, textTop, TITLE_H, locked ? UiTheme::textFaint() : white(0.96f),
-                               UiFont::STRONG, TITLE_SIZE);
+            UiSelection::textLine(title, left, textTop, TITLE_H, locked ? UiTheme::textFaint() : white(0.96f),
+                                  UiFont::STRONG, TITLE_SIZE);
             heart(song, left + size - 14.0f, textTop + TITLE_H * 0.5f, blocked);
             if (MusicRows::linked(song.artistIds)) {
                 if (MusicRows::artistLinks("lyrics#artists", song.artistNames, song.artistIds, left, textTop + TITLE_H,
@@ -364,7 +365,7 @@ namespace LyricsPage {
                 }
             } else {
                 std::string artist = UiFont::fitEnd(song.artists, UiFont::MEDIUM, ARTIST_SIZE, size);
-                UiRender::textLine(artist, left, textTop + TITLE_H, ARTIST_H, white(0.6f), UiFont::MEDIUM, ARTIST_SIZE);
+                UiSelection::textLine(artist, left, textTop + TITLE_H, ARTIST_H, white(0.6f), UiFont::MEDIUM, ARTIST_SIZE);
             }
             float seekY = textTop + TITLE_H + ARTIST_H + SEEK_GAP;
             seekBar(left, seekY, size, blocked);
@@ -394,8 +395,8 @@ namespace LyricsPage {
             bool locked = Player::copyrightLocked(song);
             auto title = MusicRows::songTitle(song.name, locked, UiFont::STRONG, DOCK_TITLE, room - 40.0f);
             float titleW = UiFont::width(title, UiFont::STRONG, DOCK_TITLE);
-            UiRender::textLine(title, MARGIN, cy - 21.0f, 22.0f, locked ? UiTheme::textFaint() : white(0.96f),
-                               UiFont::STRONG, DOCK_TITLE);
+            UiSelection::textLine(title, MARGIN, cy - 21.0f, 22.0f, locked ? UiTheme::textFaint() : white(0.96f),
+                                  UiFont::STRONG, DOCK_TITLE);
             heart(song, MARGIN + titleW + 22.0f, cy - 10.0f, blocked);
             if (MusicRows::linked(song.artistIds)) {
                 if (MusicRows::artistLinks("lyrics#dockArtists", song.artistNames, song.artistIds, MARGIN, cy + 1.0f,
@@ -404,7 +405,7 @@ namespace LyricsPage {
                 }
             } else {
                 std::string artist = UiFont::fitEnd(song.artists, UiFont::MEDIUM, DOCK_ARTIST, room);
-                UiRender::textLine(artist, MARGIN, cy + 1.0f, 20.0f, white(0.6f), UiFont::MEDIUM, DOCK_ARTIST);
+                UiSelection::textLine(artist, MARGIN, cy + 1.0f, 20.0f, white(0.6f), UiFont::MEDIUM, DOCK_ARTIST);
             }
             PlayerBar::controls("lyrics", w * 0.5f, cy, blocked, white(0.72f), white(1.0f));
             LyricsView::railRow(w - MARGIN + 6.0f, cy, blocked);

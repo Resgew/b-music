@@ -173,7 +173,9 @@ namespace ImGuiApp {
         float startH = std::min(remember ? storedSize("windowHeight", MainWindow::MIN_HEIGHT) : MainWindow::MIN_HEIGHT,
                                 std::max(MainWindow::MIN_HEIGHT, area.h * dpiScale / scale));
         bool startMaximized = remember && Json::boolean(Config::data(), "windowMaximized");
-        if (!window.create(Appearance::windowTitle(), pixels(startW, scale), pixels(startH, scale))) {
+        std::string windowTitle;
+        Appearance::updateWindowTitle(windowTitle);
+        if (!window.create(windowTitle, pixels(startW, scale), pixels(startH, scale))) {
             SDL_Quit();
             return 1;
         }
@@ -358,6 +360,9 @@ namespace ImGuiApp {
         };
 
         while (window.pumpMessages() && !exiting) {
+            if (Appearance::updateWindowTitle(windowTitle)) {
+                window.setTitle(windowTitle);
+            }
             if (window.minimized() || (shown && !window.visible())) {
                 if (!released) {
                     released = true;
@@ -387,11 +392,11 @@ namespace ImGuiApp {
             bool sighted = window.visible() && !window.occluded();
             bool lively = UiState::animating() || Notifications::active() || sinceMs(lastInput) < INPUT_GRACE_MS;
             bool watched = UiState::live() && sighted;
-            double themeMs = ThemeRuntime::frameInterval(foreground, sighted);
+            double themeMs = ThemeRuntime::frameInterval(foreground, sighted, frameMs);
             if (watched || (lively && foreground)) {
                 holdUntil(started, frameMs);
             } else if (themeMs > 0.0) {
-                sleepUntil(started, std::max(frameMs, themeMs));
+                sleepUntil(started, themeMs);
             } else {
                 sleepUntil(started, BACKGROUND_FRAME_MS);
                 if (!lively) {

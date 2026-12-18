@@ -24,6 +24,7 @@
 #include "ui/imgui/panel/UiCursor.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSelection.h"
 #include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/panel/UiTheme.h"
@@ -419,10 +420,10 @@ namespace MvPage {
         }
 
         void section(const std::string& title, const std::string& count, float x, float y) {
-            UiRender::textLine(title, x, y, SECTION_H, UiTheme::textPrimary(), UiFont::BOLD, SECTION_SIZE);
+            UiSelection::textLine(title, x, y, SECTION_H, UiTheme::textPrimary(), UiFont::BOLD, SECTION_SIZE);
             if (!count.empty()) {
                 float countX = x + UiFont::width(title, UiFont::BOLD, SECTION_SIZE) + 8.0f;
-                UiRender::textLine(count, countX, y, SECTION_H, UiTheme::textMuted(), UiFont::MEDIUM,
+                UiSelection::textLine(count, countX, y, SECTION_H, UiTheme::textMuted(), UiFont::MEDIUM,
                                    UiWidgets::TEXT_CONTROL);
             }
         }
@@ -491,11 +492,11 @@ namespace MvPage {
                     MainWindow::showArtist(info.artistId);
                 }
                 if (artist->mvCount > 0) {
-                    UiRender::textLine("共 " + std::to_string(artist->mvCount) + " 个 MV", textX, y + 26.0f, 18.0f,
+                    UiSelection::textLine("共 " + std::to_string(artist->mvCount) + " 个 MV", textX, y + 26.0f, 18.0f,
                                        UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
                 }
             } else {
-                UiRender::textLine(nameText, textX, y, CHANNEL_H, UiTheme::textPrimary(), UiFont::BOLD, 15.0f);
+                UiSelection::textLine(nameText, textX, y, CHANNEL_H, UiTheme::textPrimary(), UiFont::BOLD, 15.0f);
             }
         }
 
@@ -512,7 +513,7 @@ namespace MvPage {
                 statsX += UiFont::width(count, UiFont::BOLD, UiWidgets::TEXT_CONTROL) + 12.0f;
             }
             if (!info.published.empty()) {
-                UiRender::textLine(info.published, statsX, lineY, STATS_H, UiTheme::textSecondary(), UiFont::BOLD,
+                UiSelection::textLine(info.published, statsX, lineY, STATS_H, UiTheme::textSecondary(), UiFont::BOLD,
                                    UiWidgets::TEXT_CONTROL);
             }
             lineY += STATS_H;
@@ -520,6 +521,8 @@ namespace MvPage {
             if (shown > 0) {
                 lineY += 6.0f;
             }
+            UiSelection::paragraph(std::span(lines).first(shown), textX, lineY, DESC_LINE, UiFont::MEDIUM,
+                                   UiWidgets::TEXT_CONTROL, info.desc);
             for (size_t i = 0; i < shown; i++) {
                 UiRender::textLine(lines[i], textX, lineY, DESC_LINE, UiTheme::textSecondary(), UiFont::MEDIUM,
                                    UiWidgets::TEXT_CONTROL);
@@ -690,7 +693,7 @@ namespace MvPage {
         }
         float cursor = y + videoH + TITLE_GAP;
         if (cursor + TITLE_H > top && cursor < bottom) {
-            UiRender::textLine(UiFont::fitEnd(MvPlayer::title(), UiFont::BOLD, TITLE_SIZE, mainW), left, cursor,
+            UiSelection::textLine(UiFont::fitEnd(MvPlayer::title(), UiFont::BOLD, TITLE_SIZE, mainW), left, cursor,
                                TITLE_H, UiTheme::textPrimary(), UiFont::BOLD, TITLE_SIZE);
         }
         cursor += TITLE_H + CHANNEL_GAP;

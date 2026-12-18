@@ -5,6 +5,7 @@
 #include "ui/imgui/panel/Icon.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSelection.h"
 #include "ui/imgui/panel/UiTheme.h"
 #include "ui/imgui/panel/UiCommon.h"
 #include "ui/imgui/panel/UiSound.h"
@@ -55,10 +56,10 @@ namespace ShelfPages {
 
         float heading(const std::string& title, const std::string& count, float left, float right, float y,
                       const std::vector<MusicSearch::Song>& songs, const std::string& id, bool blocked) {
-            UiRender::textLine(title, left, y, TITLE_H, UiTheme::textPrimary(), UiFont::BOLD, TITLE_SIZE);
+            UiSelection::textLine(title, left, y, TITLE_H, UiTheme::textPrimary(), UiFont::BOLD, TITLE_SIZE);
             if (!count.empty()) {
                 float countX = left + UiFont::width(title, UiFont::BOLD, TITLE_SIZE) + 10.0f;
-                UiRender::textLine(count, countX, y + 4.0f, TITLE_H, UiTheme::textMuted(), UiFont::MEDIUM,
+                UiSelection::textLine(count, countX, y + 4.0f, TITLE_H, UiTheme::textMuted(), UiFont::MEDIUM,
                                    UiWidgets::TEXT_CONTROL);
             }
             const std::string play = "播放全部";
@@ -78,8 +79,7 @@ namespace ShelfPages {
             int last = std::min(count - 1, (int) std::ceil((bottom - y) / MusicRows::ROW_H));
             for (int i = first; i <= last; i++) {
                 if (MusicRows::row(items[(size_t) i], x, y + (float) i * MusicRows::ROW_H, w, MusicRows::ROW_H, i,
-                                   count, std::string(), blocked) &&
-                    MusicRows::doubled()) {
+                                   count, std::string(), blocked)) {
                     Player::play(songs, (size_t) i);
                 }
             }
@@ -174,7 +174,7 @@ namespace ShelfPages {
         bool blocked = scroll.begin();
         float y = top - scroll.offset;
         if (y + TITLE_H > top) {
-            UiRender::textLine("我的收藏", left, y, TITLE_H, UiTheme::textPrimary(), UiFont::BOLD, TITLE_SIZE);
+            UiSelection::textLine("我的收藏", left, y, TITLE_H, UiTheme::textPrimary(), UiFont::BOLD, TITLE_SIZE);
         }
         float tabsY = y + tabsOffset;
         if (tabsY + Segments::HEIGHT > top && tabsY < bottom) {
@@ -334,7 +334,7 @@ namespace ShelfPages {
         float usageY = y + usageOffset;
         if (cloud.capacity > 0 && usageY + USAGE_H > top) {
             std::string usage = "已用 " + amount(cloud.used) + "，共 " + amount(cloud.capacity);
-            UiRender::textLine(usage, left, usageY, 20.0f, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
+            UiSelection::textLine(usage, left, usageY, 20.0f, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
             float barW = std::min(320.0f, width);
             float barY = usageY + 22.0f;
             UiRender::roundRect(left, barY, barW, USAGE_BAR, USAGE_BAR * 0.5f, UiTheme::overlay(26));

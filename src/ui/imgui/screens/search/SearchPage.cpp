@@ -17,6 +17,7 @@
 #include "ui/imgui/panel/UiCursor.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSelection.h"
 #include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/panel/UiTheme.h"
@@ -267,9 +268,9 @@ namespace SearchPage {
             if (item.playlist > 0 || item.mv > 0 || item.album > 0 || item.artist > 0 || item.user > 0 ||
                 item.radio > 0) {
                 MusicRows::open(item);
-            } else if (item.voice > 0 && MusicRows::doubled()) {
+            } else if (item.voice > 0) {
                 Podcasts::playProgram(item.voice);
-            } else if (item.song > 0 && songs != nullptr && MusicRows::doubled() && (size_t) clicked < songs->size()) {
+            } else if (item.song > 0 && songs != nullptr && (size_t) clicked < songs->size()) {
                 Player::play(*songs, (size_t) clicked);
             }
         }
@@ -428,7 +429,7 @@ namespace SearchPage {
         }
 
         void heading(const std::string& text, int target, float left, float right, float y, bool blocked) {
-            UiRender::textLine(text, left + 2.0f, y, HEAD_H, UiTheme::textPrimary(), UiFont::MEDIUM, Page::TITLE_SIZE);
+            UiSelection::textLine(text, left + 2.0f, y, HEAD_H, UiTheme::textPrimary(), UiFont::MEDIUM, Page::TITLE_SIZE);
             if (glyphButton("search#more#" + std::to_string(target), Icon::CHEVRON_RIGHT, "查看全部",
                             right - GLYPH_HIT * 0.5f, y + HEAD_H * 0.5f, 11.0f, UiTheme::textMuted(),
                             UiTheme::textPrimary(), true, blocked)) {
@@ -507,7 +508,7 @@ namespace SearchPage {
         float right = Page::right();
         float titleY = Page::top();
         std::string title = UiFont::fitEnd(query, UiFont::BOLD, TITLE_SIZE, std::max(0.0f, right - left));
-        UiRender::textLine(title, left, titleY, TITLE_H, UiTheme::textPrimary(), UiFont::BOLD, TITLE_SIZE);
+        UiSelection::textLine(title, left, titleY, TITLE_H, UiTheme::textPrimary(), UiFont::BOLD, TITLE_SIZE);
         float tabsY = titleY + TITLE_H + TITLE_GAP;
         bool songs = tab == TAB_SONGS;
         float room = right - left - (songs ? actionsWidth() + 16.0f : 0.0f);

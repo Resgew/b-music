@@ -3,6 +3,7 @@
 #include "app/system/Config.h"
 #include "app/system/SystemColors.h"
 #include "ui/imgui/panel/UiTheme.h"
+#include "ui/imgui/screens/theme/ThemeStore.h"
 #include "ui/imgui/theme/ThemePaintSpec.h"
 #include "ui/imgui/theme/ThemeStyle.h"
 
@@ -23,7 +24,6 @@ namespace ThemeRuntime {
         std::string active;
         bool loaded = false;
         bool dirty = false;
-        bool systemRead = false;
         bool resolvedDark = false;
         std::chrono::steady_clock::time_point nextSystem;
         UiTheme::Palette pending;
@@ -39,8 +39,11 @@ namespace ThemeRuntime {
 
         void readSystem() {
             inputs.system = SystemColors::read();
-            systemRead = true;
             nextSystem = std::chrono::steady_clock::now() + SYSTEM_INTERVAL;
+        }
+
+        bool systemDark() {
+            return inputs.system.darkKnown && inputs.system.dark;
         }
 
         nlohmann::json storedSettings(const std::string& id) {
@@ -64,10 +67,7 @@ namespace ThemeRuntime {
         }
 
         bool load(const std::string& id) {
-            if (!systemRead) {
-                readSystem();
-            }
-            resolvedDark = inputs.system.darkKnown && inputs.system.dark;
+            resolvedDark = systemDark();
             if (!resolver.load(id, resolvedDark)) {
                 return false;
             }
@@ -89,6 +89,43 @@ namespace ThemeRuntime {
         }
         loaded = true;
         resolveNow();
+    }
+
+    bool followsSystem() {
+        return Json::boolean(Config::data(), "themeFollowSystem", false);
+    }
+
+    std::string systemTheme(bool dark) {
+        const char* fallback = dark ? "dark" : "light";
+        std::string id = Json::text(Config::data(), dark ? "themeDark" : "themeLight", fallback);
+        return ThemeStore::find(id) ? id : fallback;
+    }
+
+    void installConfigured() {
+        readSystem();
+        if (followsSystem()) {
+            install(systemTheme(systemDark()));
+        } else {
+            std::string id = Json::text(Config::data(), "theme", FALLBACK);
+            install(ThemeStore::find(id) ? id : FALLBACK);
+        }
+    }
+
+    void setFollowSystem(bool on) {
+        Config::data()["themeFollowSystem"] = on;
+        Config::save();
+        installConfigured();
+    }
+
+    void setSystemTheme(bool dark, const std::string& id) {
+        if (!ThemeStore::find(id)) {
+            return;
+        }
+        Config::data()[dark ? "themeDark" : "themeLight"] = id;
+        Config::save();
+        if (followsSystem() && dark == systemDark()) {
+            install(id);
+        }
     }
 
     const std::string& current() {
@@ -154,8 +191,10 @@ namespace ThemeRuntime {
             SystemColors::State before = inputs.system;
             readSystem();
             if (!(before == inputs.system)) {
-                bool dark = inputs.system.darkKnown && inputs.system.dark;
-                if (resolver.followsSystem() && dark != resolvedDark) {
+                bool dark = systemDark();
+                if (followsSystem() && dark != resolvedDark) {
+                    install(systemTheme(dark));
+                } else if (resolver.followsSystem() && dark != resolvedDark) {
                     install(active);
                 } else {
                     resolveNow();
@@ -219,9 +258,13 @@ namespace ThemeRuntime {
         }
     }
 
-    double frameInterval(bool foreground, bool visible) {
+    double frameInterval(bool foreground, bool visible, double frameMs) {
         ticking = animated() && animationEnabled() && foreground && visible;
-        return ticking ? 1000.0 / frameCap() : 0.0;
+        if (!ticking) {
+            return 0.0;
+        }
+        int fps = frameCap();
+        return fps == 0 ? frameMs : std::max(frameMs, 1000.0 / fps);
     }
 
     bool animationEnabled() {
@@ -236,12 +279,12 @@ namespace ThemeRuntime {
     int frameCap() {
         const nlohmann::json& doc = Config::data();
         auto it = doc.find("themeFrameCap");
-        int fps = it != doc.end() && it->is_number_integer() ? it->get<int>() : 30;
-        return std::clamp(fps, 15, 60);
+        int fps = it != doc.end() && it->is_number_integer() ? it->get<int>() : 0;
+        return fps == 0 ? 0 : std::clamp(fps, 15, 60);
     }
 
     void setFrameCap(int fps) {
-        Config::data()["themeFrameCap"] = std::clamp(fps, 15, 60);
+        Config::data()["themeFrameCap"] = fps == 0 ? 0 : std::clamp(fps, 15, 60);
         Config::save();
     }
 
