@@ -37,6 +37,13 @@ namespace Appearance {
     void setCloseToTray(bool on);
     bool hideCommunity();
     void setHideCommunity(bool on);
+    struct SidebarItem {
+        const char* key;
+        const char* label;
+    };
+    const std::vector<SidebarItem>& sidebarItems();
+    bool sidebarVisible(const std::string& key);
+    void setSidebarVisible(const std::string& key, bool visible);
 
     bool updateWindowTitle(std::string& title);
 }

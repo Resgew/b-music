@@ -13,6 +13,7 @@
 #include "ui/imgui/panel/UiTheme.h"
 #include "ui/imgui/panel/UiWidgets.h"
 #include "ui/imgui/screens/account/BindingsDialog.h"
+#include "ui/imgui/screens/account/LoginDialog.h"
 #include "ui/imgui/screens/account/ProfileDialog.h"
 #include "ui/imgui/screens/music/MusicRows.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
@@ -50,6 +51,9 @@ namespace AccountPage {
 
         bool opened = false;
         bool armed = false;
+        bool switching = false;
+        float offset = 0.0f;
+        float maxOffset = 0.0f;
         float anchorRight = 0.0f;
         float anchorTop = 0.0f;
         float rectX = 0.0f;
@@ -68,10 +72,17 @@ namespace AccountPage {
             void release() override {
                 opened = false;
                 armed = false;
+                switching = false;
+                offset = 0.0f;
             }
 
             void draw() override {
                 paint();
+            }
+
+            bool scroll(double amount) override {
+                offset = std::clamp(offset - (float) amount * ROW_H, 0.0f, maxOffset);
+                return true;
             }
 
             bool bounded() override {
@@ -418,8 +429,50 @@ namespace AccountPage {
         }
 
         float heightOf() {
+            if (switching) {
+                return 8.0f + ROW_H * (2.0f + (float) Account::savedProfiles().size());
+            }
             return 4.0f + HEADER_H + STATS_H + SEPARATOR_H + SIGN_H * 2.0f + ROW_H + SEPARATOR_H + ROW_H + SEPARATOR_H +
-                    ROW_H * 3.0f + SEPARATOR_H + ROW_H + 4.0f;
+                    ROW_H * 4.0f + SEPARATOR_H + ROW_H + 4.0f;
+        }
+
+        void accountList(float x, float y, bool blocked) {
+            if (action("account#switchBack", "返回账号", Icon::CHEVRON_LEFT, false, x, y, blocked)) {
+                switching = false;
+                offset = 0.0f;
+                return;
+            }
+            y += ROW_H;
+            for (const auto& saved : Account::savedProfiles()) {
+                std::string id = "account#saved#" + std::to_string(saved.userId);
+                bool current = saved.userId == Account::profile().userId;
+                hoverRow(id, x, y, ROW_H, blocked || current);
+                MusicRows::cover(saved.avatar, x + 12.0f, y + 5.0f, 30.0f, 15.0f, Icon::USER);
+                std::string name = saved.nickname.empty() ? std::to_string(saved.userId) : saved.nickname;
+                name = UiFont::fitEnd(name, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, WIDTH - 106.0f);
+                UiRender::textY(name, x + 50.0f, y, ROW_H, UiTheme::textPrimary(), UiFont::MEDIUM,
+                                UiWidgets::TEXT_CONTROL);
+                if (current) {
+                    UiRender::textY("当前", x + WIDTH - 46.0f, y, ROW_H, UiTheme::textMuted(), UiFont::MEDIUM,
+                                    UiWidgets::TEXT_SMALL);
+                } else if (!blocked && NewUi::click(x, y, WIDTH, ROW_H)) {
+                    UiSound::request(UiSound::TICK);
+                    if (Account::select(saved.userId)) close();
+                    return;
+                }
+                y += ROW_H;
+            }
+            if (action("account#add", "登录其他账号", Icon::LOG_IN, false, x, y, blocked)) {
+                close();
+                LoginDialog::open();
+            }
+        }
+
+        void scrollbar(float x, float y, float height) {
+            if (maxOffset > 0.5f) {
+                offset = NewUi::listScrollbar("account#scroll", x + WIDTH - 8.0f, y + 4.0f,
+                                              std::max(1.0f, height - 8.0f), height, maxOffset, offset, offset);
+            }
         }
 
         void paint() {
@@ -436,10 +489,13 @@ namespace AccountPage {
                 Checkin::refresh(false);
             }
             const Users::Detail& detail = Users::get(profile.userId);
-            float height = heightOf();
+            float contentHeight = heightOf();
             float limit = MainWindow::width();
             float px = UiRender::clamp(anchorRight - WIDTH, 6.0f, std::max(6.0f, limit - WIDTH - 6.0f));
             float py = anchorTop + 6.0f;
+            float height = std::min(contentHeight, std::max(0.0f, MainWindow::height() - py - 6.0f));
+            maxOffset = std::max(0.0f, contentHeight - height);
+            offset = std::clamp(offset, 0.0f, maxOffset);
             rectX = px;
             rectY = py;
             rectW = WIDTH;
@@ -458,8 +514,20 @@ namespace AccountPage {
             UiWidgets::menuPanel(px, py, WIDTH, height);
             NewUi::markOverlayUnion(px, py, WIDTH, height);
             NewUi::markAbove(px, py, WIDTH, height);
-            bool blocked = !opened;
-            float y = py + 4.0f;
+            bool blocked = !opened || !NewUi::hit(px, py, WIDTH, height) ||
+                    (maxOffset > 0.5f && NewUi::mouseX >= px + WIDTH - 14.0f);
+            UiRender::scissor(px, py, WIDTH, height);
+            float y = py + 4.0f - offset;
+            if (switching) {
+                accountList(px, y, blocked);
+                UiRender::unscissor();
+                scrollbar(px, py, height);
+                UiRender::alphaMul = savedAlpha;
+                UiRender::scaleFactor = savedScale;
+                UiRender::pivotX = savedPivotX;
+                UiRender::pivotY = savedPivotY;
+                return;
+            }
             header(profile, detail, px, y, blocked);
             y += HEADER_H;
             stats(detail, px, y, blocked);
@@ -489,6 +557,11 @@ namespace AccountPage {
                 MainWindow::showRecord(id);
             }
             y += ROW_H;
+            if (action("account#switch", "切换账号", Icon::USER, false, px, y, blocked)) {
+                switching = true;
+                offset = 0.0f;
+            }
+            y += ROW_H;
             separator(px, y);
             y += SEPARATOR_H;
             bool outHover = !blocked && NewUi::hit(px, y, WIDTH, ROW_H);
@@ -505,6 +578,8 @@ namespace AccountPage {
                 }
             }
 
+            UiRender::unscissor();
+            scrollbar(px, py, height);
             UiRender::alphaMul = savedAlpha;
             UiRender::scaleFactor = savedScale;
             UiRender::pivotX = savedPivotX;

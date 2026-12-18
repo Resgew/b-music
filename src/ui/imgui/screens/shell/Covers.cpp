@@ -21,9 +21,7 @@ namespace Covers {
         constexpr int MAX_ACTIVE = 12;
         constexpr size_t MAX_ENTRIES = 256;
         constexpr int AMBIENT_SIZE = 64;
-        constexpr int AMBIENT_BLUR = 6;
         constexpr int BLOB_SIZE = 48;
-        constexpr int BLOB_BLUR = 4;
         constexpr float BLOB_CROPS[BLOB_COUNT][3] = {{0.0f, 0.0f, 0.62f}, {0.38f, 0.38f, 0.62f}, {0.04f, 0.42f, 0.55f}};
 
         enum class State { Queued, Loading, Ready, Failed };
@@ -37,6 +35,7 @@ namespace Covers {
             long long used = 0;
             long long seen = 0;
             uint32_t tint = 0;
+            std::array<uint32_t, 4> colors{};
             bool ambient = false;
             int tall = 0;
             std::vector<uint32_t> extra;
@@ -123,42 +122,6 @@ namespace Covers {
             entry.extra.clear();
         }
 
-        void boxPass(Pixels& image, int radius, bool horizontal) {
-            int w = image.width;
-            int h = image.height;
-            std::vector<unsigned char> out(image.rgba.size());
-            int lines = horizontal ? h : w;
-            int length = horizontal ? w : h;
-            for (int line = 0; line < lines; line++) {
-                for (int i = 0; i < length; i++) {
-                    int sum[4] = {0, 0, 0, 0};
-                    for (int d = -radius; d <= radius; d++) {
-                        int at = std::clamp(i + d, 0, length - 1);
-                        int x = horizontal ? at : line;
-                        int y = horizontal ? line : at;
-                        const unsigned char* p = image.rgba.data() + ((size_t) y * (size_t) w + (size_t) x) * 4;
-                        for (int c = 0; c < 4; c++) {
-                            sum[c] += p[c];
-                        }
-                    }
-                    int x = horizontal ? i : line;
-                    int y = horizontal ? line : i;
-                    unsigned char* q = out.data() + ((size_t) y * (size_t) w + (size_t) x) * 4;
-                    for (int c = 0; c < 4; c++) {
-                        q[c] = (unsigned char) (sum[c] / (radius * 2 + 1));
-                    }
-                }
-            }
-            image.rgba = std::move(out);
-        }
-
-        void soften(Pixels& image, int radius) {
-            for (int pass = 0; pass < 3; pass++) {
-                boxPass(image, radius, true);
-                boxPass(image, radius, false);
-            }
-        }
-
         void feather(Pixels& image) {
             float half = (float) image.width * 0.5f;
             for (int y = 0; y < image.height; y++) {
@@ -173,7 +136,8 @@ namespace Covers {
             }
         }
 
-        std::vector<std::shared_ptr<Pixels>> ambientImages(const std::shared_ptr<const Pixels>& decoded) {
+        std::vector<std::shared_ptr<Pixels>> ambientImages(const std::shared_ptr<const Pixels>& decoded,
+                                                           std::array<uint32_t, 4>& colors) {
             std::vector<std::shared_ptr<Pixels>> out;
             if (!decoded || decoded->width <= 0 || decoded->height <= 0) {
                 return out;
@@ -186,7 +150,13 @@ namespace Covers {
             if (base->rgba.empty()) {
                 return out;
             }
-            soften(*base, AMBIENT_BLUR);
+            uint32_t overall = dominant(*base);
+            int half = AMBIENT_SIZE / 2;
+            for (int i = 0; i < 4; ++i) {
+                auto sample = Pixels::resized(*base, (i % 2) * half, (i / 2) * half, half, half, 16, 16);
+                colors[i] = dominant(sample);
+                if (!colors[i]) colors[i] = overall;
+            }
             out.push_back(base);
             for (const auto& crop : BLOB_CROPS) {
                 int cropX = x + (int) ((float) side * crop[0]);
@@ -198,7 +168,6 @@ namespace Covers {
                     out.clear();
                     return out;
                 }
-                soften(*blob, BLOB_BLUR);
                 feather(*blob);
                 out.push_back(blob);
             }
@@ -248,9 +217,10 @@ namespace Covers {
                     [key, url, pixels, tall, ambient](std::stop_token stop) -> AsyncTasks::Continuation {
                         std::vector<std::shared_ptr<Pixels>> images;
                         uint32_t tint = 0;
+                        std::array<uint32_t, 4> colors{};
                         if (auto source = CoverCache::load(url, stop)) {
                             if (ambient) {
-                                images = ambientImages(source->pixels);
+                                images = ambientImages(source->pixels, colors);
                             } else if (std::shared_ptr<Pixels> image = shrink(source->pixels, pixels, tall)) {
                                 images.push_back(image);
                             }
@@ -258,7 +228,7 @@ namespace Covers {
                                 tint = dominant(*images.front());
                             }
                         }
-                        return [key, images, tint] {
+                        return [key, images, tint, colors] {
                             active--;
                             auto entry = entries.find(key);
                             if (entry == entries.end()) {
@@ -277,6 +247,7 @@ namespace Covers {
                             entry->second.id = id;
                             entry->second.tint = tint;
                             entry->second.retry = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+                            entry->second.colors = colors;
                             entry->second.state = id != 0 ? State::Ready : State::Failed;
                         };
                     },
@@ -363,6 +334,7 @@ namespace Covers {
             return out;
         }
         out.base = found->second.id;
+        out.colors = found->second.colors;
         for (int i = 0; i < BLOB_COUNT && i < (int) found->second.extra.size(); i++) {
             out.blobs[i] = found->second.extra[(size_t) i];
         }

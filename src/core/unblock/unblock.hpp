@@ -17,6 +17,8 @@ enum class UnblockSource : std::uint8_t {
   Toubiec = 2,
 };
 
+enum class GdStudioNode : std::uint8_t { Auto, Org, Xyz, MusicApi };
+
 struct KuwoCandidate {
   std::string name;
   std::string rid;
@@ -30,7 +32,8 @@ Result<std::string> kuwo_track(HttpClient &http, std::string_view rid);
 Result<PlayUrlInfo> kuwo_match(HttpClient &http, const MusicDetail &song);
 
 Result<PlayUrlInfo> gdstudio_play_url(HttpClient &http, std::int64_t song_id,
-                                      int br = 320);
+                                      int br = 320,
+                                      GdStudioNode node = GdStudioNode::Auto);
 Result<PlayUrlInfo> toubiec_play_url(HttpClient &http, std::int64_t song_id,
                                      std::string_view level = "standard");
 

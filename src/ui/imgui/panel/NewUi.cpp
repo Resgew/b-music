@@ -230,16 +230,61 @@ namespace NewUi {
         return UiRender::guiHeight() / UiRender::uiScale;
     }
 
+    static float touchWheel = 0.0f;
+    static bool touchActive = false;
+    static bool touchSwipe = false;
+    static float touchStartX = 0.0f;
+    static float touchStartY = 0.0f;
+    static bool touchHoldSent = false;
+    static double touchStartedAt = 0.0;
+
     void pollInput() {
         ImGuiIO& io = ImGui::GetIO();
         escapePending = false;
+        touchWheel = 0.0f;
+        bool touch = io.MouseSource == ImGuiMouseSource_TouchScreen;
+        if (touch && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            touchActive = true;
+            touchSwipe = false;
+            touchStartX = mouseX;
+            touchStartY = mouseY;
+            touchHoldSent = false;
+            touchStartedAt = ImGui::GetTime();
+        }
+        if (touchActive && io.MouseDown[0]) {
+            float dx = mouseX - touchStartX;
+            float dy = mouseY - touchStartY;
+            if (!touchSwipe && std::abs(dy) > 9.0f && std::abs(dy) > std::abs(dx) &&
+                draggingSlider.empty() && draggingPicker.empty() && scrollDragOwner.empty() &&
+                !UiInput::isFocused(INPUT_TEXT)) {
+                touchSwipe = true;
+                clickArmed = false;
+            }
+            if (touchSwipe) {
+                touchWheel = io.MouseDelta.y / std::max(1.0f, UiRender::unit() * UiRender::uiScale * 46.0f);
+            } else if (!touchHoldSent && ImGui::GetTime() - touchStartedAt >= 0.55 &&
+                       std::abs(dx) < 9.0f && std::abs(dy) < 9.0f && draggingSlider.empty() &&
+                       draggingPicker.empty() && scrollDragOwner.empty()) {
+                touchHoldSent = true;
+                clickArmed = false;
+                rightClick = true;
+            }
+        }
         for (int button = 0; button < ImGuiMouseButton_COUNT; button++) {
             if (ImGui::IsMouseClicked(button)) {
                 onMouseClick(button, 1);
             }
             if (ImGui::IsMouseReleased(button)) {
                 onMouseClick(button, 0);
+                if (button == 0 && (touchSwipe || touchHoldSent)) {
+                    clickArmed = false;
+                    pendingRelease = false;
+                }
             }
+        }
+        if (!io.MouseDown[0] && !ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            touchActive = false;
+            touchSwipe = false;
         }
         for (int key = ImGuiKey_NamedKey_BEGIN; key < ImGuiKey_NamedKey_END; key++) {
             ImGuiKey imKey = (ImGuiKey) key;
@@ -271,9 +316,13 @@ namespace NewUi {
             }
         }
         wheelTaken = false;
-        if (io.MouseWheel != 0.0f) {
-            onMouseScroll(io.MouseWheel);
+        if (io.MouseWheel != 0.0f || touchWheel != 0.0f) {
+            onMouseScroll(io.MouseWheel + touchWheel);
         }
+    }
+
+    bool touchScrolling() {
+        return touchSwipe;
     }
 
     bool onMouseScroll(double amount) {
@@ -281,7 +330,7 @@ namespace NewUi {
             wheelTaken = true;
             return true;
         }
-        if (hoveredSlider != nullptr) {
+        if (hoveredSlider != nullptr && !touchSwipe) {
             hoveredSlider->nudge(amount);
             return true;
         }
@@ -289,7 +338,7 @@ namespace NewUi {
     }
 
     float wheel() {
-        return wheelTaken && !drawingOverlay && !drawingDialog ? 0.0f : ImGui::GetIO().MouseWheel;
+        return wheelTaken && !drawingOverlay && !drawingDialog ? 0.0f : ImGui::GetIO().MouseWheel + touchWheel;
     }
 
     bool takeEscape() {

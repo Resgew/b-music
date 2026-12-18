@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace Account {
 
@@ -22,6 +23,9 @@ namespace Account {
     bool signedIn();
     bool restoring();
     const Profile& profile();
+    const std::vector<Profile>& savedProfiles();
+    void saveCurrentSession();
+    bool select(std::int64_t userId);
     void refreshMembership();
     void refreshQualityRights();
     bool canUseQuality(b_music_base_ncm::AudioLevel level);

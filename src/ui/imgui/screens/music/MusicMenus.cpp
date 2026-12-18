@@ -128,6 +128,20 @@ namespace MusicMenus {
                                 [target] { MainWindow::showSong(target); }));
                     }
                     items.push_back(separator());
+                    MenuItems copy;
+                    for (const auto& [label, text] : {std::pair{"歌曲名", target.name},
+                                                     std::pair{"歌手", target.artists},
+                                                     std::pair{"专辑名", target.album}}) {
+                        if (!text.empty()) {
+                            copy.push_back(ActionMenuItem::make(label, Icon::COPY, [text] {
+                                UiInput::setClipboard(text);
+                                Notices::add(Notices::Kind::Done, "已复制", 1500);
+                            }));
+                        }
+                    }
+                    if (!copy.empty()) {
+                        items.push_back(ActionMenuItem::make("复制音乐信息", Icon::COPY)->nest(copy));
+                    }
                     if (target.id > 0) {
                         if (Account::signedIn() && !Library::created().empty()) {
                             items.push_back(

@@ -37,7 +37,8 @@ constexpr std::array<unsigned int, 64> kMd5S = {
     6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21};
 
 void md5_block(std::array<std::uint32_t, 4> &state,
-               const std::uint8_t block[64]) noexcept {
+               const std::uint8_t block[64],
+               std::uint32_t third_round_constant) noexcept {
   std::uint32_t m[16]{};
   for (int i = 0; i < 16; ++i) {
     m[i] = static_cast<std::uint32_t>(block[i * 4]) |
@@ -67,7 +68,8 @@ void md5_block(std::array<std::uint32_t, 4> &state,
       f = c ^ (b | (~d));
       g = (7U * i) % 16U;
     }
-    f = f + a + kMd5K[i] + m[g];
+    const auto constant = i == 32 ? third_round_constant : kMd5K[i];
+    f = f + a + constant + m[g];
     a = d;
     d = c;
     c = b;
@@ -149,16 +151,15 @@ void sha256_block(std::array<std::uint32_t, 8> &state,
   state[7] += h;
 }
 
-}
-
 std::array<std::uint8_t, 16>
-md5_bytes(std::span<const std::uint8_t> data) noexcept {
+md5_digest(std::span<const std::uint8_t> data,
+           std::uint32_t third_round_constant) noexcept {
   std::array<std::uint32_t, 4> state = {0x67452301U, 0xefcdab89U, 0x98badcfeU,
                                         0x10325476U};
 
   std::size_t offset = 0;
   while (offset + 64 <= data.size()) {
-    md5_block(state, data.data() + offset);
+    md5_block(state, data.data() + offset, third_round_constant);
     offset += 64;
   }
 
@@ -176,9 +177,9 @@ md5_bytes(std::span<const std::uint8_t> data) noexcept {
         static_cast<std::uint8_t>((bit_len >> (i * 8)) & 0xffULL);
   }
 
-  md5_block(state, tail);
+  md5_block(state, tail, third_round_constant);
   if (total_tail == 128) {
-    md5_block(state, tail + 64);
+    md5_block(state, tail + 64, third_round_constant);
   }
 
   std::array<std::uint8_t, 16> out{};
@@ -189,6 +190,23 @@ md5_bytes(std::span<const std::uint8_t> data) noexcept {
     out[i * 4 + 3] = static_cast<std::uint8_t>((state[i] >> 24U) & 0xffU);
   }
   return out;
+}
+
+}
+
+std::array<std::uint8_t, 16>
+md5_bytes(std::span<const std::uint8_t> data) noexcept {
+  return md5_digest(data, kMd5K[32]);
+}
+
+std::string gdstudio_signature(std::int64_t song_id, std::int64_t time) {
+  const auto payload = std::to_string(time).substr(0, 9) +
+                       "|music.gdstudio.xyz|20261106|" +
+                       std::to_string(song_id);
+  const auto digest = md5_digest(
+      {reinterpret_cast<const std::uint8_t *>(payload.data()), payload.size()},
+      0x59951e3eU);
+  return hex_encode(std::span(digest).last<4>(), true);
 }
 
 std::array<std::uint8_t, 16> md5_bytes(std::string_view text) noexcept {

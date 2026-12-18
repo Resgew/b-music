@@ -19,6 +19,7 @@
 #include "ui/imgui/panel/UiWidgets.h"
 #include "ui/imgui/screens/lyrics/DesktopLyrics.h"
 #include "ui/imgui/screens/lyrics/LyricFonts.h"
+#include "ui/imgui/screens/lyrics/LyricsAppearance.h"
 #include "ui/imgui/screens/lyrics/LyricsView.h"
 #include "ui/imgui/screens/player/PlayerBar.h"
 #include "ui/imgui/screens/player/PlayerTools.h"
@@ -327,10 +328,30 @@ namespace SettingsScreen {
         }
 
         void sourceRows(float y, bool blocked) {
-            Page::label("无版权歌曲使用其他音源", y);
+            Page::label("启用第三方音源", y);
             toggle(
                     "settings#unblock", [] { return Player::unblock(); }, [](bool on) { Player::setUnblock(on); }, y,
                     blocked);
+            y += Page::ROW_H;
+            Page::label("允许播放试听片段", y);
+            toggle("settings#allowTrial", [] { return Player::allowTrial(); },
+                   [](bool on) { Player::setAllowTrial(on); }, y, blocked);
+            y += Page::ROW_H;
+            Page::label("播放和下载音源方案", y);
+            y += Page::ROW_H;
+            select("settings#playbackSource",
+                   ModeBinding::mapped<PlaybackSource::Mode>(
+                           "settings#playbackSource", [] { return Player::playbackSource(); },
+                           [](PlaybackSource::Mode mode) { Player::setPlaybackSource(mode); },
+                           {{PlaybackSource::Mode::Auto, "自动（官方优先）"},
+                            {PlaybackSource::Mode::Official, "仅官方"},
+                            {PlaybackSource::Mode::GdStudio, "GD Studio（自动节点）"},
+                            {PlaybackSource::Mode::GdOrg, "GD Studio（.org 优先）"},
+                            {PlaybackSource::Mode::GdXyz, "GD Studio（.xyz 优先）"},
+                            {PlaybackSource::Mode::GdMusicApi, "GD Studio（music-api 优先）"},
+                            {PlaybackSource::Mode::Kuwo, "酷我"},
+                            {PlaybackSource::Mode::Toubiec, "Toubiec"}}),
+                   y, blocked, std::max(0.0f, Page::columnWidth() - 28.0f));
         }
 
         void roamRows(float y, bool blocked) {
@@ -390,6 +411,35 @@ namespace SettingsScreen {
                         Lyrics::reload();
                     },
                     y, blocked);
+        }
+
+        void progressRows(float y, bool blocked) {
+            Page::label("任务栏或程序坞显示播放进度", y);
+            toggle("settings#desktopIconProgress", [] { return configFlag("desktopIconProgress", true); },
+                   [](bool on) { setConfigFlag("desktopIconProgress", on); }, y, blocked);
+        }
+
+        void lyricEffectsRows(float y, bool blocked) {
+            using namespace LyricsAppearance;
+            Page::label("全屏播放器样式", y);
+            select("settings#lyricPreset",
+                   ModeBinding::mapped<Preset>("settings#lyricPreset", preset, apply,
+                                               {{Preset::Classic, "经典样式"}, {Preset::Fluid, "流体样式"}}, "自定义"),
+                   y, blocked);
+            y += Page::ROW_H;
+            Page::label("全屏背景", y);
+            select("settings#lyricBackground",
+                   ModeBinding::mapped<Background>(
+                           "settings#lyricBackground", [] { return options().background; }, setBackground,
+                           {{Background::Classic, "封面模糊"}, {Background::Fluid, "流体配色"},
+                            {Background::Solid, "纯色"}}), y, blocked);
+            y += Page::ROW_H;
+            for (const auto& effect : effects) {
+                Page::label(effect.label, y);
+                toggle(std::string("settings#") + effect.key, [effect] { return options().*effect.value; },
+                       [effect](bool on) { setEffect(effect, on); }, y, blocked);
+                y += Page::ROW_H;
+            }
         }
 
         void lyricFontRows(float y, bool blocked) {
@@ -959,6 +1009,16 @@ namespace SettingsScreen {
             }
         }
 
+        void sidebarRows(float y, bool blocked) {
+            for (const auto& item : Appearance::sidebarItems()) {
+                Page::label(item.label, y);
+                std::string key = item.key;
+                toggle("settings#sidebar#" + key, [key] { return Appearance::sidebarVisible(key); },
+                       [key](bool on) { Appearance::setSidebarVisible(key, on); }, y, blocked);
+                y += Page::ROW_H;
+            }
+        }
+
         void lookSection(bool covered) {
             std::vector<Group> groups = {{"样式", 4, styleRows},
                                          {"主题切换", ThemeRuntime::followsSystem() ? 3 : 1, systemThemeRows},
@@ -975,6 +1035,7 @@ namespace SettingsScreen {
             }
             groups.push_back({"主题效果", 2, themeEffectRows});
             groups.push_back({"窗口和侧栏", 3, windowRows});
+            groups.push_back({"侧栏项目", (int) Appearance::sidebarItems().size(), sidebarRows});
             if (revealTools) {
                 revealTools = false;
                 float offset = 0.0f;
@@ -995,6 +1056,7 @@ namespace SettingsScreen {
                 case SECTION_LYRICS:
                     groupPage("settings#lyrics", covered,
                               {{"来源和显示", 3, lyricSourceRows},
+                               {"播放器效果", 8, lyricEffectsRows},
                                {"文字", 2, lyricTextRows},
                                {"字体", 2, lyricFontRows}});
                     break;
@@ -1015,7 +1077,8 @@ namespace SettingsScreen {
                               {{"音质和设备", 2, outputRows},
                                {"效果", 3, effectRows},
                                {"播放控制", 1, controlRows},
-                               {"音源", 1, sourceRows},
+                               {"音源", 4, sourceRows},
+                               {"桌面", 1, progressRows},
                                {"漫游", 1, roamRows}});
                     break;
             }

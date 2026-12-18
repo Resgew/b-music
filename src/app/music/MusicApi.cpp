@@ -86,12 +86,31 @@ namespace MusicApi {
     }
 
     void saveSession() {
+        saveSessionAs(SESSION);
+    }
+
+    bool saveSessionAs(const std::string& name) {
         if (!hasSession()) {
-            return;
+            return false;
         }
         if (std::optional<std::string> sealed = Store::protect(instance->cookies().export_session_json())) {
-            Store::save(SESSION, *sealed, false);
+            return Store::save(name, *sealed, false);
         }
+        return false;
+    }
+
+    std::shared_ptr<Client> loadSession(const std::string& name) {
+        auto sealed = Store::load(name);
+        auto json = sealed ? Store::unprotect(*sealed) : std::nullopt;
+        auto next = std::make_shared<Client>();
+        if (!json || !next->cookies().import_session_json(*json)) {
+            return nullptr;
+        }
+        auto value = next->cookies().cookie_value("MUSIC_U");
+        if (!value || value->empty()) {
+            return nullptr;
+        }
+        return next;
     }
 
     void endSession(bool logout) {

@@ -334,6 +334,7 @@ namespace NewUi {
     void fieldMenuLayer();
     void fieldAction(const std::string& id, int index);
     bool onMouseClick(int button, int action);
+    bool touchScrolling();
     bool onMouseScroll(double amount);
     float wheel();
     bool takeEscape();

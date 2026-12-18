@@ -4,6 +4,8 @@
 #include "app/system/AsyncTasks.h"
 #include "app/player/MediaControlsBackend.h"
 #include "app/player/Player.h"
+#include "app/system/Config.h"
+#include "app/system/Json.h"
 
 #include <algorithm>
 #include <chrono>
@@ -34,6 +36,7 @@ namespace MediaControls {
         std::uint64_t seekMark = 0;
         Clock::time_point sentAt;
         Clock::time_point keyAt;
+        Clock::time_point progressAt;
 
         double since(Clock::time_point at) {
             return std::chrono::duration<double>(Clock::now() - at).count();
@@ -220,6 +223,10 @@ namespace MediaControls {
         now.position = Player::position();
         now.duration = Player::duration();
         now.rate = Player::speed();
+        if (since(progressAt) >= 1.0 || !timelineSent || now.status != sent.status) {
+            Backend::progress(Json::boolean(Config::data(), "desktopIconProgress", true) ? now : Timeline{});
+            progressAt = Clock::now();
+        }
         bool seeked = Player::seeks() != seekMark;
         seekMark = Player::seeks();
         bool changed = !timelineSent || now.status != sent.status || std::fabs(now.duration - sent.duration) > 0.5 ||

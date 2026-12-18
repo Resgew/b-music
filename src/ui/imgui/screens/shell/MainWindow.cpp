@@ -346,21 +346,27 @@ namespace MainWindow {
             bool hideCommunity = Appearance::hideCommunity();
             std::vector<Item> discover;
             for (const Item& item : DISCOVER) {
-                if ((!signedIn && !publicPage(item.page)) || (hideCommunity && communityPage(item.page))) {
+                if (!Appearance::sidebarVisible(item.id) || (!signedIn && !publicPage(item.page)) ||
+                    (hideCommunity && communityPage(item.page))) {
                     continue;
                 }
                 discover.push_back(item);
             }
-            all.push_back({"", "", false, nullptr, std::move(discover)});
+            if (!discover.empty()) all.push_back({"", "", false, nullptr, std::move(discover)});
             if (!signedIn) {
                 return all;
             }
-            all.push_back({"", "", false, nullptr, MINE});
+            std::vector<Item> mine;
+            for (const auto& item : MINE) {
+                if (Appearance::sidebarVisible(item.id)) mine.push_back(item);
+            }
+            if (!mine.empty()) all.push_back({"", "", false, nullptr, std::move(mine)});
             std::vector<Item> created = playlistItems(Library::created());
             created.push_back({"nav#create", Icon::PLUS, "新建歌单", ACTION_CREATE, ""});
-            all.push_back({CREATED_GROUP, "我创建的歌单", true, &createdFolded, std::move(created)});
-            all.push_back(
-                    {"sidebar#subscribed", "我收藏的歌单", true, &subscribedFolded, playlistItems(Library::subscribed())});
+            if (Appearance::sidebarVisible(CREATED_GROUP))
+                all.push_back({CREATED_GROUP, "我创建的歌单", true, &createdFolded, std::move(created)});
+            if (Appearance::sidebarVisible("sidebar#subscribed"))
+                all.push_back({"sidebar#subscribed", "我收藏的歌单", true, &subscribedFolded, playlistItems(Library::subscribed())});
             return all;
         }
 
@@ -825,7 +831,7 @@ namespace MainWindow {
                 if (!NewUi::mouseDown && !NewUi::pendingClick) {
                     sideDrag.press = -1;
                 }
-                if (sideDrag.press >= 0 && NewUi::mouseDown &&
+                if (sideDrag.press >= 0 && NewUi::mouseDown && !NewUi::touchScrolling() &&
                     std::fabs(NewUi::mouseY - sideDrag.pressY) > DRAG_START) {
                     sideDrag.active = true;
                     sideDrag.from = std::min(sideDrag.press, count - 1);

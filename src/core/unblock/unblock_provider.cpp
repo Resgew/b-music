@@ -279,33 +279,6 @@ Result<PlayUrlInfo> kuwo_match(HttpClient &http, const MusicDetail &song) {
   return info;
 }
 
-Result<PlayUrlInfo> gdstudio_play_url(HttpClient &http, std::int64_t song_id,
-                                      int br) {
-  const std::string url =
-      "https://music-api.gdstudio.xyz/api.php?types=url&source=netease&id=" +
-      std::to_string(song_id) + "&br=" + std::to_string(br);
-  const std::vector<std::pair<std::string, std::string>> headers = {
-      {"User-Agent", "okhttp/3.10.0"}};
-  BMN_TRY_ASSIGN(const auto resp,
-                 http.raw_request(HttpMethod::Get, url, {}, headers, false));
-  const auto doc = nlohmann::json::parse(resp.body, nullptr, false);
-  if (doc.is_discarded() || !doc.is_object()) {
-    return make_error(Errc::JsonParseError, "Invalid GDStudio JSON response");
-  }
-  std::string play_url = json_get_str(doc, "url");
-  if (play_url.empty()) {
-    return make_error(Errc::NotFound, "Empty URL from GDStudio");
-  }
-  PlayUrlInfo info{};
-  info.id = song_id;
-  info.url = std::move(play_url);
-  info.br = json_get_i64(doc, "br", br * 1000LL);
-  info.size = json_get_i64(doc, "size", 0);
-  info.code = 200;
-  info.source = "gdstudio";
-  return info;
-}
-
 Result<PlayUrlInfo> toubiec_play_url(HttpClient &http, std::int64_t song_id,
                                      std::string_view level) {
   nlohmann::json body;

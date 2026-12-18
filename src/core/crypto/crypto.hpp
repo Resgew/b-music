@@ -18,6 +18,7 @@ md5_bytes(std::span<const std::uint8_t> data) noexcept;
 std::array<std::uint8_t, 16> md5_bytes(std::string_view text) noexcept;
 std::string md5_hex(std::span<const std::uint8_t> data, bool upper = false);
 std::string md5_hex(std::string_view text, bool upper = false);
+std::string gdstudio_signature(std::int64_t song_id, std::int64_t time);
 
 std::array<std::uint8_t, 32>
 sha256_bytes(std::span<const std::uint8_t> data) noexcept;

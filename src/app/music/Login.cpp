@@ -65,6 +65,7 @@ namespace Login {
             stopQr();
             smsClient.reset();
             failure.clear();
+            Account::saveCurrentSession();
             MusicApi::setClient(std::move(client));
             Account::signIn(profile, imported);
             Notices::add(Notices::Kind::Done, "已登录：" + profile.nickname(), 3000);

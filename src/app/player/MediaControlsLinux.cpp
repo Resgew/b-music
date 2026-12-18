@@ -4,6 +4,8 @@
 #include <unistd.h>
 
 #include <cstdint>
+#include <algorithm>
+#include <cmath>
 #include <iterator>
 #include <string>
 #include <vector>
@@ -558,10 +560,29 @@ namespace MediaControls::Backend {
         }
     }
 
+    void progress(const Timeline& timeline) {
+        if (!connection) return;
+        Message* message = api.signal("/com/canonical/Unity/LauncherEntry", "com.canonical.Unity.LauncherEntry", "Update");
+        if (!message) return;
+        Iter iter;
+        api.initAppend(message, &iter);
+        putString(&iter, "application://b-music.desktop");
+        Iter dict;
+        api.openContainer(&iter, 'a', "{sv}", &dict);
+        bool visible = timeline.status != Status::Stopped && std::isfinite(timeline.duration) && timeline.duration > 0.0;
+        double fraction = visible && std::isfinite(timeline.position)
+                ? std::clamp(timeline.position / timeline.duration, 0.0, 1.0) : 0.0;
+        entry(&dict, "progress-visible", "b", [visible](Iter* value) { putBool(value, visible); });
+        entry(&dict, "progress", "d", [fraction](Iter* value) { putDouble(value, fraction); });
+        api.closeContainer(&iter, &dict);
+        deliver(message);
+    }
+
     void close() {
         if (connection == nullptr) {
             return;
         }
+        progress({});
         api.readWrite(connection, 0);
         api.closeConnection(connection);
         api.unrefConnection(connection);

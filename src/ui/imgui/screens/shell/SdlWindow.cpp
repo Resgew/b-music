@@ -84,6 +84,7 @@ SdlWindow::~SdlWindow() {
 }
 
 bool SdlWindow::create(const std::string& title, int clientWidth, int clientHeight, SdlWindow* share) {
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
     if (!SDL_WasInit(SDL_INIT_VIDEO) && !SDL_InitSubSystem(SDL_INIT_VIDEO)) {
         return false;
     }

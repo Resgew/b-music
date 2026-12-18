@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/music/MusicSearch.h"
+#include "app/music/PlaybackSource.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -68,6 +69,11 @@ namespace Player {
     double speed();
     bool unblock();
     void setUnblock(bool value);
+    bool allowTrial();
+    void setAllowTrial(bool value);
+    PlaybackSource::Mode playbackSource();
+    void setPlaybackSource(PlaybackSource::Mode value);
+    PlaybackSource::Options sourceOptions();
     void setSpeed(double value);
     bool volumeBalance();
     void setVolumeBalance(bool value);
