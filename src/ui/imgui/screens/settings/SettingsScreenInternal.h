@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ui/imgui/screens/settings/SettingsSpec.h"
 #include "ui/imgui/screens/shell/Page.h"
 #include "ui/imgui/value/Values.h"
 
@@ -7,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace SettingsScreen::detail {
@@ -25,13 +27,6 @@ namespace SettingsScreen::detail {
     constexpr float HOTKEY_STATUS_W = 76.0f;
     constexpr float HOTKEY_STATUS_FROM = 540.0f;
     constexpr const char* HOTKEY_TAKEN = "热键被占用";
-
-    struct Group {
-        const char* id;
-        const char* caption;
-        int rows;
-        void (*paint)(float y, bool blocked);
-    };
 
     float sideWidth();
     inline float mainX() {
@@ -52,15 +47,15 @@ namespace SettingsScreen::detail {
     void qualitySelect(bool download, float y, bool blocked, float width);
     float afterLabel(const std::string& label);
     void note(const std::string& label, const std::string& text, float rowY, uint32_t color);
-    void groupPage(const std::string& id, bool covered, const std::vector<Group>& groups);
     void emptyState(const std::string& text, float top, float bottom);
     void requestRevealTools();
 
-    void drawPlayback(bool covered);
-    void drawLyrics(bool covered);
-    void drawDesktopLyrics(bool covered);
-    void drawDownloads(bool covered);
-    void drawLook(bool covered);
-    void drawHotkeys(bool covered);
-    void drawGeneral(bool covered);
+    std::vector<spec::Group> playbackGroups();
+    std::vector<spec::Group> lyricsGroups();
+    std::vector<spec::Group> desktopLyricsGroups();
+    std::vector<spec::Group> downloadsGroups();
+    std::vector<spec::Group> lookGroups();
+    void lookBeforeRender(const std::vector<std::pair<std::string, float>>& offsets);
+    std::vector<spec::Group> hotkeysGroups();
+    std::vector<spec::Group> generalGroups();
 }

@@ -1,10 +1,11 @@
 #pragma once
 
-#include <string>
+#include "ui/imgui/screens/theme/ThemeResolver.h"
 
 namespace ThemeManager {
 
     void draw(float left, float width, bool covered);
-    int settingCount(const std::string& type);
-    void settingRows(const std::string& type, float left, float width, float y, bool blocked);
+    int settingsCount();
+    void settingRows(float left, float width, float y, bool blocked);
+    void settingRow(const ThemeSetting& setting, float left, float width, float y, bool blocked);
 }
