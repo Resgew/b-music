@@ -412,6 +412,12 @@ namespace SettingsScreen {
                     y, blocked);
         }
 
+        void progressRows(float y, bool blocked) {
+            Page::label("任务栏或程序坞显示播放进度", y);
+            toggle("settings#desktopIconProgress", [] { return configFlag("desktopIconProgress", true); },
+                   [](bool on) { setConfigFlag("desktopIconProgress", on); }, y, blocked);
+        }
+
         void lyricEffectsRows(float y, bool blocked) {
             using namespace LyricsAppearance;
             Page::label("全屏播放器样式", y);
@@ -973,6 +979,16 @@ namespace SettingsScreen {
             }
         }
 
+        void sidebarRows(float y, bool blocked) {
+            for (const auto& item : Appearance::sidebarItems()) {
+                Page::label(item.label, y);
+                std::string key = item.key;
+                toggle("settings#sidebar#" + key, [key] { return Appearance::sidebarVisible(key); },
+                       [key](bool on) { Appearance::setSidebarVisible(key, on); }, y, blocked);
+                y += Page::ROW_H;
+            }
+        }
+
         void lookSection(bool covered) {
             std::vector<Group> groups = {{"样式", 4, styleRows},
                                          {"颜色", 2, colorRows},
@@ -988,6 +1004,7 @@ namespace SettingsScreen {
             }
             groups.push_back({"主题效果", 2, themeEffectRows});
             groups.push_back({"窗口和侧栏", 3, windowRows});
+            groups.push_back({"侧栏项目", (int) Appearance::sidebarItems().size(), sidebarRows});
             if (revealTools) {
                 revealTools = false;
                 float offset = 0.0f;
@@ -1030,6 +1047,7 @@ namespace SettingsScreen {
                                {"效果", 3, effectRows},
                                {"播放控制", 1, controlRows},
                                {"音源", 4, sourceRows},
+                               {"桌面", 1, progressRows},
                                {"漫游", 1, roamRows}});
                     break;
             }

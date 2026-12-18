@@ -169,6 +169,30 @@ namespace Appearance {
         Config::save();
     }
 
+    const std::vector<SidebarItem>& sidebarItems() {
+        static const std::vector<SidebarItem> items = {
+                {"nav#recommend", "推荐"}, {"nav#featured", "精选"}, {"nav#podcast", "播客"},
+                {"nav#follow", "关注"}, {"nav#roam", "漫游"}, {"nav#liked", "我喜欢的音乐"},
+                {"nav#downloads", "下载管理"}, {"nav#recent", "最近播放"}, {"nav#collection", "我的收藏"},
+                {"nav#myPodcast", "我的播客"}, {"nav#local", "本地音乐"}, {"nav#cloud", "音乐网盘"},
+                {"sidebar#created", "我创建的歌单"}, {"sidebar#subscribed", "我收藏的歌单"}};
+        return items;
+    }
+
+    bool sidebarVisible(const std::string& key) {
+        const auto& config = Config::data();
+        auto settings = config.find("sidebarVisibility");
+        if (settings == config.end() || !settings->is_object()) return true;
+        return Json::boolean(*settings, key.c_str(), true);
+    }
+
+    void setSidebarVisible(const std::string& key, bool visible) {
+        auto& config = Config::data();
+        if (!config["sidebarVisibility"].is_object()) config["sidebarVisibility"] = nlohmann::json::object();
+        config["sidebarVisibility"][key] = visible;
+        Config::save();
+    }
+
     bool systemFrame() {
         return Json::boolean(Config::data(), "systemFrame", false);
     }

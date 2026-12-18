@@ -2,6 +2,8 @@
 
 #include "app/player/MediaControlsBackend.h"
 #include "app/player/Player.h"
+#include "app/system/Config.h"
+#include "app/system/Json.h"
 
 #include <algorithm>
 #include <chrono>
@@ -178,7 +180,7 @@ namespace MediaControls {
         now.duration = Player::duration();
         now.rate = Player::speed();
         if (since(progressAt) >= 1.0 || !timelineSent || now.status != sent.status) {
-            Backend::progress(now);
+            Backend::progress(Json::boolean(Config::data(), "desktopIconProgress", true) ? now : Timeline{});
             progressAt = Clock::now();
         }
         bool seeked = Player::seeks() != seekMark;
