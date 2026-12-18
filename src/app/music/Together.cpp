@@ -110,6 +110,7 @@ namespace Together {
         std::int64_t listVersion = 0;
         std::vector<ncm::ListenTogetherVersion> versions;
         long long quietUntil = 0;
+        std::int64_t lockedNotice = 0;
         long long listQuietUntil = 0;
         Snapshot seen;
         Pending pending;
@@ -210,6 +211,7 @@ namespace Together {
             listVersion = 0;
             versions.clear();
             quietUntil = 0;
+            lockedNotice = 0;
             listQuietUntil = 0;
             seen = Snapshot{};
             pending = Pending{};
@@ -408,7 +410,8 @@ namespace Together {
                 return;
             }
             if (Player::copyrightLocked(queue[index])) {
-                if (Player::state() != Player::State::Paused || Player::index() != index) {
+                if (lockedNotice != queue[index].id) {
+                    lockedNotice = queue[index].id;
                     Notices::add(Notices::Kind::Failed, "无版权", 3000);
                 }
                 Player::pause();
@@ -416,6 +419,7 @@ namespace Together {
                 quietUntil = now() + QUIET_MS;
                 return;
             }
+            lockedNotice = 0;
             bool playing = command.play_status != "PAUSE";
             double late = playing ? std::clamp((double) (now() - issuedAt) / 1000.0, 0.0, MAX_LATE) : 0.0;
             double seconds = (double) command.progress_ms / 1000.0 + late;

@@ -188,34 +188,48 @@ namespace CoverCache {
         }
     }
 
-    std::string canonical(const std::string& source) {
-        size_t name = source.find("://");
-        if (name == std::string::npos || source[name + 3] != 'p') {
-            return source;
-        }
-        size_t host = source.find_first_not_of("0123456789", name + 4);
-        if (host == std::string::npos || source.compare(host, 15, ".music.126.net/") != 0) {
-            return source;
-        }
-        size_t query = source.find('?', host);
-        std::string url = "https://p1" + source.substr(host, query - host) + "?param=800y800";
-        while (query != std::string::npos) {
-            size_t next = source.find('&', query + 1);
-            auto part = source.substr(query + 1, next - query - 1);
-            if (!part.empty() && !part.starts_with("param=") && part != "imageView" &&
-                !part.starts_with("thumbnail=") && part != "type=jpg") {
-                url += "&" + part;
+    namespace {
+        std::string address(const std::string& source, const std::string& size) {
+            size_t name = source.find("://");
+            if (name == std::string::npos || source[name + 3] != 'p') {
+                return source;
             }
-            query = next;
+            size_t host = source.find_first_not_of("0123456789", name + 4);
+            if (host == std::string::npos || source.compare(host, 15, ".music.126.net/") != 0) {
+                return source;
+            }
+            size_t query = source.find('?', host);
+            std::string url = "https://p1" + source.substr(host, query - host) + "?" + size;
+            while (query != std::string::npos) {
+                size_t next = source.find('&', query + 1);
+                auto part = source.substr(query + 1, next - query - 1);
+                if (!part.empty() && !part.starts_with("param=") && part != "imageView" &&
+                    !part.starts_with("thumbnail=") && part != "type=jpg") {
+                    url += "&" + part;
+                }
+                query = next;
+            }
+            return url;
         }
-        return url;
+
+        std::string sized(const std::string& source, int pixels, int tall) {
+            int fetch = std::max(64, pixels * 3);
+            int fetchTall = tall > 0 ? std::max(1, fetch * tall / std::max(1, pixels)) : fetch;
+            return address(source,
+                           "imageView&thumbnail=" + std::to_string(fetch) + "y" + std::to_string(fetchTall) +
+                                   "&type=jpg");
+        }
     }
 
-    std::shared_ptr<const Image> load(const std::string& source, std::stop_token stop) {
+    std::string canonical(const std::string& source) {
+        return address(source, "param=800y800");
+    }
+
+    std::shared_ptr<const Image> load(const std::string& source, std::stop_token stop, int pixels, int tall) {
         if (stop.stop_requested() || (!source.starts_with("https://") && !source.starts_with("http://"))) {
             return {};
         }
-        auto url = canonical(source);
+        auto url = pixels > 0 ? sized(source, pixels, tall) : canonical(source);
         std::promise<Result> promise;
         std::shared_future<Result> pending;
         {

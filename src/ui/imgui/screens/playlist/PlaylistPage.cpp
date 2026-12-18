@@ -437,7 +437,7 @@ namespace PlaylistPage {
                 if (!NewUi::mouseDown && !NewUi::pendingClick) {
                     trackDrag.press = -1;
                 }
-                if (trackDrag.press >= 0 && NewUi::mouseDown &&
+                if (trackDrag.press >= 0 && NewUi::mouseDown && !NewUi::touchDown() &&
                     std::fabs(NewUi::mouseY - trackDrag.pressY) > DRAG_START) {
                     trackDrag.active = true;
                     trackDrag.from = std::min(trackDrag.press, count - 1);
@@ -501,9 +501,6 @@ namespace PlaylistPage {
                                    y + (float) i * MusicRows::ROW_H, width, MusicRows::ROW_H, i, count, query, blocked)) {
                     Player::play(detail.tracks, at(i));
                 }
-            }
-            if (NewUi::pendingClick && NewUi::clickConsumed) {
-                trackDrag.press = -1;
             }
             for (int i = std::max(0, first - PREFETCH); i <= std::min(count - 1, last + PREFETCH); i++) {
                 if (i < first || i > last) {

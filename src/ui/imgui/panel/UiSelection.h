@@ -10,6 +10,7 @@ namespace UiSelection {
     bool beginFrame();
     void endFrame();
     bool keyPressed(int key);
+    void exclude(float x, float y, float w, float h);
     void span(const std::string& value, float x, float y, float h, int family, float size);
     void paragraph(std::span<const std::string> lines, float x, float y, float h, int family, float size,
                    std::string_view source = {});

@@ -4,7 +4,6 @@
 #include "app/music/LocalTags.h"
 #include "app/music/MusicApi.h"
 #include "app/music/NcmFile.h"
-#include "app/music/PlaybackSource.h"
 #include "app/music/SongJson.h"
 #include "app/music/SongRights.h"
 #include "app/player/Player.h"
@@ -487,13 +486,26 @@ namespace Downloads {
             task.done = 0;
             task.total = 0;
             std::uint64_t id = task.id;
-            auto song = PlaybackSource::detail(task.song);
-            auto options = Player::sourceOptions();
+            std::int64_t song = task.song.id;
             int quality = task.quality;
             int serial = generation;
             MusicApi::request<b_music_base_ncm::PlayUrlInfo>(
-                    [song, quality, options](MusicApi::Client& client) -> MusicApi::Result<b_music_base_ncm::PlayUrlInfo> {
-                        return PlaybackSource::resolve(client, song, (b_music_base_ncm::AudioLevel) quality, options, true);
+                    [song, quality](MusicApi::Client& client) -> MusicApi::Result<b_music_base_ncm::PlayUrlInfo> {
+                        auto level = (b_music_base_ncm::AudioLevel) quality;
+                        std::string_view encode = quality >= (int) Player::Quality::Lossless ? "flac" : "mp3";
+                        auto direct = client.get_song_download_url(song, level, encode);
+                        if (direct && !direct->url.empty() && !direct->free_trial) {
+                            return direct;
+                        }
+                        std::int64_t ids[1] = {song};
+                        auto played = client.get_songs_play_url(std::span<const std::int64_t>(ids, 1), level, encode);
+                        if (played && !played->empty() && !played->front().url.empty()) {
+                            return played->front();
+                        }
+                        if (direct) {
+                            return direct;
+                        }
+                        return direct.error();
                     },
                     [id, serial](MusicApi::Result<b_music_base_ncm::PlayUrlInfo> result) {
                         if (serial != generation) {

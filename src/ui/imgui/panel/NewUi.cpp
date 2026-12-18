@@ -325,6 +325,10 @@ namespace NewUi {
         return touchSwipe;
     }
 
+    bool touchDown() {
+        return touchActive;
+    }
+
     bool onMouseScroll(double amount) {
         if (UiOverlays::scroll(amount)) {
             wheelTaken = true;

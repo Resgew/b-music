@@ -49,7 +49,6 @@
 #include <functional>
 #include <memory>
 #include <string>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -328,7 +327,7 @@ namespace SettingsScreen {
         }
 
         void sourceRows(float y, bool blocked) {
-            Page::label("启用第三方音源", y);
+            Page::label("无版权和试听歌曲使用其他音源", y);
             toggle(
                     "settings#unblock", [] { return Player::unblock(); }, [](bool on) { Player::setUnblock(on); }, y,
                     blocked);
@@ -336,22 +335,6 @@ namespace SettingsScreen {
             Page::label("允许播放试听片段", y);
             toggle("settings#allowTrial", [] { return Player::allowTrial(); },
                    [](bool on) { Player::setAllowTrial(on); }, y, blocked);
-            y += Page::ROW_H;
-            Page::label("播放和下载音源方案", y);
-            y += Page::ROW_H;
-            select("settings#playbackSource",
-                   ModeBinding::mapped<PlaybackSource::Mode>(
-                           "settings#playbackSource", [] { return Player::playbackSource(); },
-                           [](PlaybackSource::Mode mode) { Player::setPlaybackSource(mode); },
-                           {{PlaybackSource::Mode::Auto, "自动（官方优先）"},
-                            {PlaybackSource::Mode::Official, "仅官方"},
-                            {PlaybackSource::Mode::GdStudio, "GD Studio（自动节点）"},
-                            {PlaybackSource::Mode::GdOrg, "GD Studio（.org 优先）"},
-                            {PlaybackSource::Mode::GdXyz, "GD Studio（.xyz 优先）"},
-                            {PlaybackSource::Mode::GdMusicApi, "GD Studio（music-api 优先）"},
-                            {PlaybackSource::Mode::Kuwo, "酷我"},
-                            {PlaybackSource::Mode::Toubiec, "Toubiec"}}),
-                   y, blocked, std::max(0.0f, Page::columnWidth() - 28.0f));
         }
 
         void roamRows(float y, bool blocked) {
@@ -419,7 +402,7 @@ namespace SettingsScreen {
                    [](bool on) { setConfigFlag("desktopIconProgress", on); }, y, blocked);
         }
 
-        void lyricEffectsRows(float y, bool blocked) {
+        void lyricStyleRows(float y, bool blocked) {
             using namespace LyricsAppearance;
             Page::label("全屏播放器样式", y);
             select("settings#lyricPreset",
@@ -433,7 +416,10 @@ namespace SettingsScreen {
                            "settings#lyricBackground", [] { return options().background; }, setBackground,
                            {{Background::Classic, "封面模糊"}, {Background::Fluid, "流体配色"},
                             {Background::Solid, "纯色"}}), y, blocked);
-            y += Page::ROW_H;
+        }
+
+        void lyricEffectsRows(float y, bool blocked) {
+            using namespace LyricsAppearance;
             for (const auto& effect : effects) {
                 Page::label(effect.label, y);
                 toggle(std::string("settings#") + effect.key, [effect] { return options().*effect.value; },
@@ -707,15 +693,9 @@ namespace SettingsScreen {
             if (!enabled) {
                 return;
             }
-            const auto& themes = Appearance::themes();
-            std::unordered_map<std::string, int> counts;
-            for (const auto& theme : themes) {
-                ++counts[theme.label];
-            }
             std::vector<std::pair<std::string, std::string>> options;
-            for (const auto& theme : themes) {
-                bool duplicate = counts[theme.label] > 1;
-                options.emplace_back(theme.key, duplicate ? theme.label + " (" + theme.key + ")" : theme.label);
+            for (const auto& theme : Appearance::themes()) {
+                options.emplace_back(theme.key, theme.label);
             }
             for (bool dark : {false, true}) {
                 y += Page::ROW_H;
@@ -958,7 +938,7 @@ namespace SettingsScreen {
                 if (!NewUi::mouseDown && !NewUi::pendingClick) {
                     toolDrag.press = -1;
                 }
-                if (toolDrag.press >= 0 && toolDrag.press < count && NewUi::mouseDown &&
+                if (toolDrag.press >= 0 && toolDrag.press < count && NewUi::mouseDown && !NewUi::touchDown() &&
                     std::fabs(NewUi::mouseY - toolDrag.pressY) > TOOL_DRAG_START) {
                     toolDrag.active = true;
                     toolDrag.from = toolDrag.press;
@@ -1056,7 +1036,8 @@ namespace SettingsScreen {
                 case SECTION_LYRICS:
                     groupPage("settings#lyrics", covered,
                               {{"来源和显示", 3, lyricSourceRows},
-                               {"播放器效果", 8, lyricEffectsRows},
+                               {"全屏播放器", 2, lyricStyleRows},
+                               {"播放器效果", (int) LyricsAppearance::effects.size(), lyricEffectsRows},
                                {"文字", 2, lyricTextRows},
                                {"字体", 2, lyricFontRows}});
                     break;
@@ -1077,7 +1058,7 @@ namespace SettingsScreen {
                               {{"音质和设备", 2, outputRows},
                                {"效果", 3, effectRows},
                                {"播放控制", 1, controlRows},
-                               {"音源", 4, sourceRows},
+                               {"音源", 2, sourceRows},
                                {"桌面", 1, progressRows},
                                {"漫游", 1, roamRows}});
                     break;

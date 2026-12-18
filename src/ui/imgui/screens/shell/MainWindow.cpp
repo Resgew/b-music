@@ -59,6 +59,7 @@
 #include "ui/imgui/panel/UiInput.h"
 #include "ui/imgui/panel/UiPageTransition.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSelection.h"
 #include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/panel/UiTheme.h"
@@ -831,7 +832,7 @@ namespace MainWindow {
                 if (!NewUi::mouseDown && !NewUi::pendingClick) {
                     sideDrag.press = -1;
                 }
-                if (sideDrag.press >= 0 && NewUi::mouseDown && !NewUi::touchScrolling() &&
+                if (sideDrag.press >= 0 && NewUi::mouseDown && !NewUi::touchDown() &&
                     std::fabs(NewUi::mouseY - sideDrag.pressY) > DRAG_START) {
                     sideDrag.active = true;
                     sideDrag.from = std::min(sideDrag.press, count - 1);
@@ -1649,6 +1650,7 @@ namespace MainWindow {
             sidebar();
             PlayerBar::shield(pages.page != PAGE_MV);
             content();
+            UiSelection::exclude(0.0f, 0.0f, 0.0f, 0.0f);
             if (pages.page != PAGE_MV) {
                 PlayerBar::draw();
             }

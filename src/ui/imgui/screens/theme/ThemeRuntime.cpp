@@ -279,7 +279,7 @@ namespace ThemeRuntime {
     int frameCap() {
         const nlohmann::json& doc = Config::data();
         auto it = doc.find("themeFrameCap");
-        int fps = it != doc.end() && it->is_number_integer() ? it->get<int>() : 0;
+        int fps = it != doc.end() && it->is_number_integer() ? it->get<int>() : 30;
         return fps == 0 ? 0 : std::clamp(fps, 15, 60);
     }
 

@@ -64,6 +64,7 @@ namespace LoginDialog {
         std::string focusNext;
         bool submitRequested = false;
         std::uint64_t openedSession = 0;
+        bool openedSignedIn = false;
 
         std::string live(const char* owner, const std::string& stored) {
             return NewUi::textEditing == owner ? UiInput::get(NewUi::INPUT_TEXT) : stored;
@@ -395,23 +396,31 @@ namespace LoginDialog {
             } else {
                 cy = formBody(left, width, cy, working);
             }
-            if (!Account::savedProfiles().empty()) {
+            bool others = false;
+            for (const auto& account : Account::savedProfiles()) {
+                others = others || account.userId != Account::profile().userId;
+            }
+            if (others) {
                 cy += Dialog::SPACE;
-                if (Dialog::button("login#saved", "切换已保存账号", left, cy, width, false, working)) {
-                    NewUi::openMenu("menu#savedAccounts", [] {
-                        MenuItems items;
-                        for (const auto& account : Account::savedProfiles()) {
-                            if (account.userId == Account::profile().userId) continue;
-                            items.push_back(ActionMenuItem::make(
-                                    account.nickname.empty() ? std::to_string(account.userId) : account.nickname,
-                                    Icon::USER, [id = account.userId] {
-                                        if (Account::select(id)) Dialog::close();
-                                    }));
-                        }
-                        return items;
-                    }, left, cy + Dialog::BUTTON_H, width);
+                if (textLink("切换已保存账号", left, cy, working)) {
+                    NewUi::openMenu(
+                            "menu#savedAccounts",
+                            [] {
+                                MenuItems items;
+                                for (const auto& account : Account::savedProfiles()) {
+                                    if (account.userId == Account::profile().userId) continue;
+                                    items.push_back(ActionMenuItem::make(account.nickname.empty()
+                                                                                 ? std::to_string(account.userId)
+                                                                                 : account.nickname,
+                                                                         Icon::USER, [id = account.userId] {
+                                                                             if (Account::select(id)) Dialog::close();
+                                                                         }));
+                                }
+                                return items;
+                            },
+                            left, cy + Dialog::NOTE_H, width);
                 }
-                cy += Dialog::BUTTON_H;
+                cy += Dialog::NOTE_H;
             }
             if (!focusNext.empty() && NewUi::textEditing.empty()) {
                 std::string next = focusNext;
@@ -446,7 +455,7 @@ namespace LoginDialog {
         }
 
         void body(float x, float y, float w, float h) {
-            if (Account::signedIn() && MusicApi::sessionId() != openedSession) {
+            if (Account::signedIn() && (!openedSignedIn || MusicApi::sessionId() != openedSession)) {
                 Dialog::close();
                 return;
             }
@@ -473,6 +482,7 @@ namespace LoginDialog {
     void open() {
         submitRequested = false;
         openedSession = MusicApi::sessionId();
+        openedSignedIn = Account::signedIn();
         Dialog::open(DIALOG, WIDTH, heightOf(), body, [] {
             Login::stopQr();
             Login::clearProblem();

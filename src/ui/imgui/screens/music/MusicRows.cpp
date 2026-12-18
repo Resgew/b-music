@@ -494,11 +494,11 @@ namespace MusicRows {
         }
         bool locked = item.track && !item.local && Player::copyrightLocked(*item.track);
         bool slots = item.track || (item.song > 0 && item.remove);
-        auto rowText = item.track ? UiSelection::textLine : UiRender::textLine;
         if (!item.stat.empty()) {
             float statW = UiFont::width(item.stat, UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
             float statX = limit - statW;
-            rowText(item.stat, statX, y, h, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_SMALL, 0.0f);
+            UiRender::textLine(item.stat, statX, y, h, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_SMALL,
+                               0.0f);
             if (item.statGlyph != 0) {
                 UiWidgets::icon(Ui::glyph(item.statGlyph), statX - 10.0f, cy, UiTheme::textFaint(), 8.0f);
                 statX -= 18.0f;
@@ -571,19 +571,21 @@ namespace MusicRows {
         int lines = 1 + (item.detail.empty() && item.extra.empty() ? 0 : 1) + (item.lyric.empty() ? 0 : 1);
         float blockH = 20.0f + (float) (lines - 1) * 20.0f;
         float titleY = y + (h - blockH) * 0.5f;
-        float titleW;
-        if (locked) {
-            auto title = songTitle(item.title, true, UiFont::MEDIUM, UiWidgets::TEXT_BODY, limit - textX);
-            rowText(title, textX, titleY, 20.0f, UiTheme::textFaint(), UiFont::MEDIUM, UiWidgets::TEXT_BODY, 0.0f);
-            titleW = UiFont::width(title, UiFont::MEDIUM, UiWidgets::TEXT_BODY);
-        } else {
-            titleW = marked(item.title, highlight, textX, titleY, 20.0f, limit - textX, UiWidgets::TEXT_BODY,
-                            active ? UiTheme::accentText() : UiTheme::textPrimary(), UiFont::MEDIUM, item.track != nullptr);
-        }
+        const std::string lockLabel = "无版权";
+        float lockW = locked ? UiFont::width(lockLabel, UiFont::MEDIUM, UiWidgets::TEXT_SMALL) + 20.0f : 0.0f;
+        uint32_t titleInk = locked ? UiTheme::textFaint() : active ? UiTheme::accentText() : UiTheme::textPrimary();
+        float titleW = marked(item.title, highlight, textX, titleY, 20.0f, limit - textX - lockW, UiWidgets::TEXT_BODY,
+                              titleInk, UiFont::MEDIUM);
         float tagX = textX + titleW + 8.0f;
+        if (locked && tagX + lockW - 8.0f <= limit) {
+            tagX += Page::tag(lockLabel, tagX, titleY + 10.0f - Page::ROW_H * 0.5f, UiTheme::surfaceRaised(),
+                              UiTheme::textFaint()) +
+                    8.0f;
+        }
         if (!item.note.empty() && tagX + 12.0f < limit) {
             std::string note = UiFont::fitEnd(item.note, UiFont::MEDIUM, UiWidgets::TEXT_BODY, limit - tagX);
-            rowText(note, tagX, titleY, 20.0f, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_BODY, 0.0f);
+            UiRender::textLine(note, tagX, titleY, 20.0f, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_BODY,
+                               0.0f);
             tagX += UiFont::width(note, UiFont::MEDIUM, UiWidgets::TEXT_BODY) + 8.0f;
         }
         if (!item.badge.empty() && tagX + 30.0f < limit) {
@@ -620,8 +622,7 @@ namespace MusicRows {
                                            std::max(0.0f, limit - cursor));
                     bool over = artist > 0 && !blocked && NewUi::hit(cursor, lineY, nameW, 18.0f);
                     cursor += marked(item.artistNames[i], highlight, cursor, lineY, 18.0f, limit - cursor,
-                                     UiWidgets::TEXT_SMALL, over ? UiTheme::textPrimary() : lead(), UiFont::MEDIUM,
-                                     item.track && artist <= 0);
+                                     UiWidgets::TEXT_SMALL, over ? UiTheme::textPrimary() : lead(), UiFont::MEDIUM);
                     if (over) {
                         overLink = true;
                         UiCursor::hand();
@@ -633,7 +634,7 @@ namespace MusicRows {
                 }
             } else if (!item.detail.empty()) {
                 cursor += marked(item.detail, highlight, cursor, lineY, 18.0f, limit - cursor, UiWidgets::TEXT_SMALL,
-                                 lead(), UiFont::MEDIUM, item.track != nullptr);
+                                 lead(), UiFont::MEDIUM);
             }
             if (!item.extra.empty() && cursor < limit) {
                 if (cursor > textX) {
@@ -643,8 +644,7 @@ namespace MusicRows {
                                         std::max(0.0f, limit - cursor));
                 bool over = item.albumLink > 0 && !blocked && NewUi::hit(cursor, lineY, extraW, 18.0f);
                 marked(item.extra, highlight, cursor, lineY, 18.0f, limit - cursor, UiWidgets::TEXT_SMALL,
-                       over ? UiTheme::textPrimary() : UiTheme::textMuted(), UiFont::MEDIUM,
-                       item.track && item.albumLink <= 0);
+                       over ? UiTheme::textPrimary() : UiTheme::textMuted(), UiFont::MEDIUM);
                 if (over) {
                     overLink = true;
                     UiCursor::hand();
@@ -669,6 +669,16 @@ namespace MusicRows {
             }
         }
         if (item.track) {
+            if (!play && !blocked && !overLink && NewUi::click(x, y, w, h)) {
+                static std::string lastTrack;
+                static double lastTrackClick = -10.0;
+                double now = ImGui::GetTime();
+                bool twice = item.key == lastTrack && now - lastTrackClick < 0.35;
+                lastTrack = twice ? std::string() : item.key;
+                lastTrackClick = now;
+                UiSound::request(UiSound::TICK);
+                return twice;
+            }
             return play;
         }
         if (!blocked && !overLink && NewUi::click(x, y, w, h)) {

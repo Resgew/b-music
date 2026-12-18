@@ -146,7 +146,7 @@ namespace Account {
         saveCurrentSession();
         auto candidate = MusicApi::loadSession(sessionKey(userId));
         if (!candidate) {
-            Notices::add(Notices::Kind::Failed, "账号会话无法读取，请重新登录", 3000);
+            Notices::add(Notices::Kind::Failed, "无法切换到这个账号，请重新登录", 3000);
             return false;
         }
         checking = true;
@@ -165,9 +165,15 @@ namespace Account {
                         Config::save();
                         loadProfile(*result);
                         remember(Json::boolean(Config::data(), IMPORTED));
+                    } else if (result) {
+                        saved.erase(std::remove_if(saved.begin(), saved.end(),
+                                                   [userId](const Profile& item) { return item.userId == userId; }),
+                                    saved.end());
+                        Store::remove(sessionKey(userId));
+                        persistAccounts();
+                        Notices::add(Notices::Kind::Failed, "账号登录状态失效，请重新登录", 3000);
                     } else {
-                        Notices::add(Notices::Kind::Failed,
-                                     result ? "账号登录状态失效，请重新登录" : "账号验证失败，请检查网络后重试", 3000);
+                        Notices::add(Notices::Kind::Failed, "账号验证失败，请检查网络后重试", 3000);
                     }
                 });
         return true;
@@ -328,6 +334,9 @@ namespace Account {
 
     void signIn(const b_music_base_ncm::LoginProfile& login, bool imported) {
         checking = false;
+        if (signedIn() && current.userId != login.user_id()) {
+            Library::clear();
+        }
         Config::data()[IMPORTED] = imported;
         Config::save();
         MusicApi::saveSession();

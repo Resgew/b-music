@@ -40,6 +40,7 @@ namespace UiSelection {
 
         Selection selection;
         bool seen = false;
+        float excluded[4] = {};
 
         float width(const Row& row, size_t bytes) {
             return UiFont::width(row.text.substr(0, bytes), row.family, row.size);
@@ -204,6 +205,19 @@ namespace UiSelection {
         return false;
     }
 
+    void exclude(float x, float y, float w, float h) {
+        excluded[0] = x;
+        excluded[1] = y;
+        excluded[2] = w;
+        excluded[3] = h;
+    }
+
+    static bool shielded() {
+        return excluded[2] > 0.0f && excluded[3] > 0.0f && NewUi::mouseX >= excluded[0] &&
+                NewUi::mouseX <= excluded[0] + excluded[2] && NewUi::mouseY >= excluded[1] &&
+                NewUi::mouseY <= excluded[1] + excluded[3];
+    }
+
     static void block(std::span<const Row> rows, std::string_view source = {}) {
         if (rows.empty() || UiRender::alphaMul < 0.5f || UiRender::scale() <= 0.0f) {
             return;
@@ -211,6 +225,9 @@ namespace UiSelection {
         float mx = (NewUi::mouseX * UiRender::uiScale - UiRender::transformX(0)) / UiRender::scale();
         float my = (NewUi::mouseY * UiRender::uiScale - UiRender::transformY(0)) / UiRender::scale();
         if (!tracking() || NewUi::pendingClick) {
+            if (shielded()) {
+                return;
+            }
             for (size_t i = 0; i < rows.size(); ++i) {
                 const Row& row = rows[i];
                 if (my < row.y || my >= row.y + row.h || mx < row.x || row.text.empty()) {

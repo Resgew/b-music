@@ -7,9 +7,9 @@ namespace LyricsAppearance {
     enum class Preset { Classic, Fluid, Custom };
 
     struct Options {
-        Background background = Background::Fluid;
+        Background background = Background::Classic;
         bool motion = true;
-        bool pulse = true;
+        bool pulse = false;
         bool words = true;
         bool spring = true;
         bool blur = true;

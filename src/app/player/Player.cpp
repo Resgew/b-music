@@ -59,7 +59,6 @@ namespace Player {
         bool copyrightNotified = false;
         bool checkingCopyright = false;
         bool trialEnabled = true;
-        PlaybackSource::Mode sourceMode = PlaybackSource::Mode::Auto;
         bool balanceEnabled = false;
         std::string outputName;
         Mode playMode = Mode::Loop;
@@ -418,11 +417,12 @@ namespace Player {
                     if (automatic) {
                         waitForCopyright();
                     }
-                    SongRights::whenReady(list[target], [serial = ++selection, step, automatic] {
-                        if (serial == selection) {
-                            advance(step, automatic);
-                        }
-                    });
+                    SongRights::whenReady(list[target],
+                                          [serial = automatic ? selection : ++selection, step, automatic] {
+                                              if (serial == selection) {
+                                                  advance(step, automatic);
+                                              }
+                                          });
                     return;
                 }
                 if (!copyrightLocked(list[target])) {
@@ -517,7 +517,6 @@ namespace Player {
         }
 
         void load(size_t index, double startAt, bool play) {
-            ++selection;
             chasing = false;
             listen();
             report("ui");
@@ -606,7 +605,6 @@ namespace Player {
             data["playbackSpeed"] = playbackSpeed;
             data["unblock"] = unblock();
             data["allowTrial"] = trialEnabled;
-            data["playbackSource"] = (int) sourceMode;
             data["automix"] = automixEnabled;
             data["previousAction"] = (int) prevAction;
             data["volumeBalance"] = balanceEnabled;
@@ -799,7 +797,7 @@ namespace Player {
         void rewindCurrent(bool repeat) {
             if (!heardLocal && SongRights::pending(list[at])) {
                 waitForCopyright();
-                SongRights::whenReady(list[at], [serial = ++selection, repeat] {
+                SongRights::whenReady(list[at], [serial = selection, repeat] {
                     if (serial == selection && session) {
                         rewindCurrent(repeat);
                     }
@@ -967,8 +965,7 @@ namespace Player {
             if (!session || suspended || at >= list.size()) {
                 return;
             }
-            if (!automixEnabled || (unblock() && sourceMode != PlaybackSource::Mode::Auto &&
-                                    sourceMode != PlaybackSource::Mode::Official)) {
+            if (!automixEnabled) {
                 if (blend.stage == Blend::Stage::Armed) {
                     dropBlend(true);
                 }
@@ -1047,8 +1044,6 @@ namespace Player {
         playbackSpeed = std::clamp(data.value("playbackSpeed", 1.0), 0.5, 2.0);
         SongRights::setUnblock(data.value("unblock", true));
         trialEnabled = data.value("allowTrial", true);
-        sourceMode = (PlaybackSource::Mode) std::clamp(data.value("playbackSource", 0), 0,
-                                                       (int) PlaybackSource::Mode::Toubiec);
         automixEnabled = data.value("automix", false);
         prevAction = (PreviousAction) std::clamp(data.value("previousAction", (int) PreviousAction::Restart), 0,
                                                  PREVIOUS_ACTION_COUNT - 1);
@@ -1616,17 +1611,8 @@ namespace Player {
         persist();
     }
 
-    PlaybackSource::Mode playbackSource() {
-        return sourceMode;
-    }
-
-    void setPlaybackSource(PlaybackSource::Mode value) {
-        sourceMode = value;
-        persist();
-    }
-
     PlaybackSource::Options sourceOptions() {
-        return {sourceMode, unblock(), trialEnabled};
+        return {unblock(), trialEnabled};
     }
 
     bool volumeBalance() {

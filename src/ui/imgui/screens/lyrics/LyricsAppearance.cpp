@@ -5,16 +5,14 @@
 namespace LyricsAppearance {
     namespace {
         constexpr auto BACKGROUND = "lyricBackgroundStyle";
-        constexpr Options fluid{};
-        constexpr Options classic{.background = Background::Classic, .pulse = false};
+        constexpr Options fluid{.background = Background::Fluid, .pulse = true};
+        constexpr Options classic{};
     }
 
     Options options() {
         const auto& config = Config::data();
         Options out;
-        int fallback = Json::boolean(config, "lyricFluidBackground", true) ? (int) Background::Fluid
-                                                                          : (int) Background::Classic;
-        int background = Json::integer(config, BACKGROUND, fallback);
+        int background = Json::integer(config, BACKGROUND, (int) Background::Classic);
         if (background >= (int) Background::Classic && background <= (int) Background::Solid) {
             out.background = (Background) background;
         }

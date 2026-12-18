@@ -1489,7 +1489,7 @@ namespace UiFont {
             }
         }
         bool lyric = lyricFamily(family);
-        if (family == ICON || (family >= FALLBACK && family != SERIF && !lyric) ||
+        if ((c < 128 && !lyric) || family == ICON || (family >= FALLBACK && family != SERIF && !lyric) ||
             c > IM_UNICODE_CODEPOINT_MAX || (c >= 0xD800 && c <= 0xDFFF)) {
             return family;
         }

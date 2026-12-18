@@ -218,7 +218,7 @@ namespace Covers {
                         std::vector<std::shared_ptr<Pixels>> images;
                         uint32_t tint = 0;
                         std::array<uint32_t, 4> colors{};
-                        if (auto source = CoverCache::load(url, stop)) {
+                        if (auto source = CoverCache::load(url, stop, pixels, tall)) {
                             if (ambient) {
                                 images = ambientImages(source->pixels, colors);
                             } else if (std::shared_ptr<Pixels> image = shrink(source->pixels, pixels, tall)) {

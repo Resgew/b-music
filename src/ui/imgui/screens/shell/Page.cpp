@@ -10,6 +10,7 @@
 #include "ui/imgui/screens/theme/ThemePaint.h"
 #include "ui/imgui/panel/UiCommon.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSelection.h"
 #include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/panel/UiTheme.h"
@@ -371,6 +372,7 @@ namespace Page {
         occluder[1] = y;
         occluder[2] = w;
         occluder[3] = h;
+        UiSelection::exclude(x, y, w, h);
     }
 
     bool occluded() {

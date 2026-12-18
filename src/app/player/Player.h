@@ -71,8 +71,6 @@ namespace Player {
     void setUnblock(bool value);
     bool allowTrial();
     void setAllowTrial(bool value);
-    PlaybackSource::Mode playbackSource();
-    void setPlaybackSource(PlaybackSource::Mode value);
     PlaybackSource::Options sourceOptions();
     void setSpeed(double value);
     bool volumeBalance();
