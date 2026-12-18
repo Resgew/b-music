@@ -29,7 +29,12 @@ namespace Page {
 
     namespace {
         constexpr float TOOLTIP_H = 28.0f;
+        constexpr float BADGE_PAD = 5.0f;
         float occluder[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+
+        float badgeSize(bool compact) {
+            return compact ? UiWidgets::TEXT_CAPTION : UiWidgets::TEXT_SMALL;
+        }
     }
 
     namespace {
@@ -182,6 +187,26 @@ namespace Page {
         }
         UiRender::textY(text, columnLeft() + 16.0f, y, ROW_H, UiTheme::textPrimary(), UiFont::MEDIUM,
                         UiWidgets::TEXT_CONTROL);
+    }
+
+    float MemberBadge::width(bool compact) const {
+        if (text.empty()) {
+            return 0.0f;
+        }
+        return UiFont::width(text, UiFont::BOLD, badgeSize(compact)) + BADGE_PAD * 2.0f;
+    }
+
+    void MemberBadge::draw(float x, float centerY, bool compact) const {
+        if (text.empty()) {
+            return;
+        }
+        float w = width(compact);
+        float h = compact ? 15.0f : 18.0f;
+        float y = centerY - h * 0.5f;
+        uint32_t fill = active ? UiRender::color(240, 206, 150) : UiTheme::surfaceRaised();
+        uint32_t ink = active ? UiRender::color(96, 62, 22) : UiTheme::textMuted();
+        UiRender::roundRect(x, y, w, h, compact ? 5.0f : 6.0f, fill);
+        UiRender::textY(text, x + BADGE_PAD, y, h, ink, UiFont::BOLD, badgeSize(compact));
     }
 
     float tag(const std::string& text, float x, float rowY, uint32_t fill, uint32_t ink, float padding) {

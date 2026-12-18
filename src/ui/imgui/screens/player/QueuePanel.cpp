@@ -148,9 +148,8 @@ namespace QueuePanel {
             float textX = x + 52.0f;
             float rightX = x + w - 18.0f;
             float room = std::max(0.0f, rightX - textX - 52.0f);
-            auto title = MusicRows::songTitle(song.name, locked, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room);
             auto ink = locked ? UiTheme::textFaint() : current ? UiTheme::accentText() : UiTheme::textPrimary();
-            UiRender::textLine(title, textX, y + 7.0f, 20.0f, ink, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
+            MusicRows::queueTitle(song, locked, textX, y + 7.0f, 20.0f, room, UiFont::MEDIUM, ink);
             UiRender::textLine(UiFont::fitEnd(song.artists, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room), textX,
                                y + 27.0f, 18.0f, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
             if (hovered) {

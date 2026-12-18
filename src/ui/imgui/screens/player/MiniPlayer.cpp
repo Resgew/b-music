@@ -219,10 +219,8 @@ namespace MiniPlayer {
             float lengthW = UiFont::width(length, UiFont::MEDIUM, UiWidgets::TEXT_CAPTION);
             float room = std::max(0.0f, w - 16.0f - lengthW - 12.0f - textX);
             int font = current ? UiFont::BOLD : UiFont::MEDIUM;
-            auto name = MusicRows::songTitle(song.name, locked, font, UiWidgets::TEXT_CONTROL, room);
-            float nameW = UiFont::width(name, font, UiWidgets::TEXT_CONTROL);
-            UiRender::textLine(name, textX, y, ROW_H, locked ? UiTheme::textFaint() : UiTheme::textPrimary(), font,
-                               UiWidgets::TEXT_CONTROL);
+            auto ink = locked ? UiTheme::textFaint() : UiTheme::textPrimary();
+            float nameW = MusicRows::queueTitle(song, locked, textX, y, ROW_H, room, font, ink);
             float artistRoom = room - nameW - 8.0f;
             if (artistRoom > 24.0f && !song.artists.empty()) {
                 UiRender::textLine(UiFont::fitEnd(song.artists, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, artistRoom),

@@ -37,6 +37,14 @@ namespace Page {
     float columnLeft();
     float columnWidth();
 
+    struct MemberBadge {
+        std::string text;
+        bool active = false;
+
+        float width(bool compact) const;
+        void draw(float x, float centerY, bool compact) const;
+    };
+
     void centredText(const std::string& text, float cx, float y, float h, uint32_t color, float size);
     void title(const std::string& text, float x, float y);
     void caption(const std::string& text, float y);

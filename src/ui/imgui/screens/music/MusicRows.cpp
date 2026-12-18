@@ -44,6 +44,18 @@ namespace MusicRows {
         constexpr float BADGE_CUT_R = 5.02f;
 
         constexpr float BADGE_FONT_MIN = 8.0f;
+        const Page::MemberBadge VIP{"VIP", true};
+        constexpr float TAG_GAP = 8.0f;
+        constexpr float MIN_TITLE = 3.0f * UiWidgets::TEXT_BODY;
+
+        float vipSpace(const MusicSearch::Song& song, bool locked, float room) {
+            if (!song.vip || locked || song.id <= 0 || song.name.empty() || !song.file.empty() ||
+                song.copyright == MusicSearch::Copyright::Exempt) {
+                return 0.0f;
+            }
+            float space = TAG_GAP + VIP.width(true);
+            return room >= space + MIN_TITLE ? space : 0.0f;
+        }
 
         int badgeFamily(const std::string& count) {
             return count.find_first_not_of("0123456789wk+") == std::string::npos ? UiFont::DIGITS : UiFont::MEDIUM;
@@ -195,6 +207,18 @@ namespace MusicRows {
             return UiFont::fitEnd("(无版权)", font, size, width);
         }
         return UiFont::fitEnd(name, font, size, room) + suffix;
+    }
+
+    float queueTitle(const MusicSearch::Song& song, bool locked, float x, float y, float h, float room, int font,
+                     uint32_t ink) {
+        float vipW = vipSpace(song, locked, room);
+        auto title = songTitle(song.name, locked, font, UiWidgets::TEXT_CONTROL, room - vipW);
+        UiRender::textLine(title, x, y, h, ink, font, UiWidgets::TEXT_CONTROL);
+        float titleW = UiFont::width(title, font, UiWidgets::TEXT_CONTROL);
+        if (vipW > 0.0f) {
+            VIP.draw(x + titleW + TAG_GAP, y + h * 0.5f, true);
+        }
+        return titleW + vipW;
     }
 
     Row songRow(const MusicSearch::Song& song) {
@@ -573,24 +597,34 @@ namespace MusicRows {
         float titleY = y + (h - blockH) * 0.5f;
         const std::string lockLabel = "无版权";
         float lockW = locked ? UiFont::width(lockLabel, UiFont::MEDIUM, UiWidgets::TEXT_SMALL) + 20.0f : 0.0f;
+        float vipW = item.track && !item.local ? vipSpace(*item.track, locked, limit - textX) : 0.0f;
+        float tagW =
+                item.badge.empty() ? 0.0f : UiFont::width(item.badge, UiFont::MEDIUM, UiWidgets::TEXT_SMALL) + 12.0f;
+        float titleLimit = limit;
+        if (vipW > 0.0f && tagW > 0.0f && limit - textX >= MIN_TITLE + vipW + TAG_GAP + tagW) {
+            titleLimit -= TAG_GAP + tagW;
+        }
         uint32_t titleInk = locked ? UiTheme::textFaint() : active ? UiTheme::accentText() : UiTheme::textPrimary();
-        float titleW = marked(item.title, highlight, textX, titleY, 20.0f, limit - textX - lockW, UiWidgets::TEXT_BODY,
-                              titleInk, UiFont::MEDIUM);
-        float tagX = textX + titleW + 8.0f;
+        float titleW = marked(item.title, highlight, textX, titleY, 20.0f, titleLimit - textX - lockW - vipW,
+                              UiWidgets::TEXT_BODY, titleInk, UiFont::MEDIUM);
+        float tagX = textX + titleW + TAG_GAP;
+        if (vipW > 0.0f) {
+            VIP.draw(tagX, titleY + 10.0f, true);
+            tagX += vipW;
+        }
         if (locked && tagX + lockW - 8.0f <= limit) {
             tagX += Page::tag(lockLabel, tagX, titleY + 10.0f - Page::ROW_H * 0.5f, UiTheme::surfaceRaised(),
                               UiTheme::textFaint()) +
                     8.0f;
         }
-        if (!item.note.empty() && tagX + 12.0f < limit) {
-            std::string note = UiFont::fitEnd(item.note, UiFont::MEDIUM, UiWidgets::TEXT_BODY, limit - tagX);
+        if (!item.note.empty() && tagX + 12.0f < titleLimit) {
+            std::string note = UiFont::fitEnd(item.note, UiFont::MEDIUM, UiWidgets::TEXT_BODY, titleLimit - tagX);
             UiRender::textLine(note, tagX, titleY, 20.0f, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_BODY,
                                0.0f);
             tagX += UiFont::width(note, UiFont::MEDIUM, UiWidgets::TEXT_BODY) + 8.0f;
         }
-        if (!item.badge.empty() && tagX + 30.0f < limit) {
+        if (tagW > 0.0f && tagX + tagW <= limit) {
             float tagY = titleY + 10.0f - Page::ROW_H * 0.5f;
-            float tagW = UiFont::width(item.badge, UiFont::MEDIUM, UiWidgets::TEXT_SMALL) + 12.0f;
             bool overTag = item.mvLink > 0 && !blocked && NewUi::hit(tagX, titleY + 1.0f, tagW, 18.0f);
             float tagLit = UiState::motion("rows#" + item.key + "#tag", overTag ? 1.0f : 0.0f, 20.0f);
             uint32_t fill = item.accent ? UiTheme::accentSoft(40 + Ui::round(30 * tagLit)) : UiTheme::surfaceRaised();
