@@ -133,6 +133,23 @@ else ()
     target_compile_options(duktape PRIVATE -w)
 endif ()
 
+add_library(sqlite3 STATIC third_party/sqlite3/sqlite3.c)
+target_include_directories(sqlite3 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sqlite3)
+target_compile_definitions(sqlite3 PRIVATE
+        SQLITE_OMIT_LOAD_EXTENSION
+        SQLITE_DQS=0
+        SQLITE_THREADSAFE=1
+        SQLITE_DEFAULT_MEMSTATUS=0)
+if (MSVC)
+    target_compile_options(sqlite3 PRIVATE /w)
+else ()
+    target_compile_options(sqlite3 PRIVATE -w)
+endif ()
+if (UNIX AND NOT APPLE)
+    find_package(Threads REQUIRED)
+    target_link_libraries(sqlite3 PRIVATE Threads::Threads)
+endif ()
+
 file(GLOB_RECURSE UI_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/ui/imgui/*.cpp)
 list(FILTER UI_SOURCES EXCLUDE REGEX "/src/ui/imgui/screens/")
 find_program(PYTHON_ON_PATH NAMES python python3)
@@ -212,7 +229,7 @@ add_custom_target(git_commit
 add_dependencies(app git_commit)
 target_include_directories(app PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_link_libraries(app PUBLIC core nlohmann_json::nlohmann_json ZLIB::ZLIB)
-target_link_libraries(app PUBLIC ffmpeg miniaudio PRIVATE ${BMS_CURL_TARGET})
+target_link_libraries(app PUBLIC ffmpeg miniaudio PRIVATE ${BMS_CURL_TARGET} sqlite3)
 if (WIN32)
     target_compile_definitions(app PRIVATE NOMINMAX)
 endif ()
