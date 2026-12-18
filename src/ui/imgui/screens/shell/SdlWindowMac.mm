@@ -1,5 +1,7 @@
 #import <AppKit/AppKit.h>
 
+#include "ui/imgui/screens/shell/SdlWindowMac.h"
+
 #include <string>
 #include <vector>
 
@@ -19,14 +21,6 @@
 @end
 
 namespace SdlWindowMac {
-
-    struct NativeMenuEntry {
-        std::string text;
-        bool enabled = true;
-        bool separator = false;
-        int actionId = 0;
-        std::vector<NativeMenuEntry> children;
-    };
 
     namespace {
         NSMenu* buildMenu(const std::vector<NativeMenuEntry>& entries, BMusicNativeMenuTarget* target) {
@@ -56,28 +50,32 @@ namespace SdlWindowMac {
         }
     }
 
-    void setDockHidden(bool hide, void* nsWindow) {
+    bool setDockHidden(bool hide, void* nsWindow) {
         @autoreleasepool {
             if (NSApp == nil) {
-                return;
+                return false;
+            }
+            BOOL ok = [NSApp setActivationPolicy:hide ? NSApplicationActivationPolicyAccessory
+                                                      : NSApplicationActivationPolicyRegular];
+            if (!ok) {
+                return false;
             }
             NSWindow* win = (__bridge NSWindow*) nsWindow;
             if (hide) {
-                [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
                 if (win != nil) {
                     [win orderFrontRegardless];
                 }
             } else {
-                [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
                 [NSApp activateIgnoringOtherApps:YES];
                 if (win != nil) {
                     [win makeKeyAndOrderFront:nil];
                 }
             }
+            return true;
         }
     }
 
-    int popupMenu(const std::vector<NativeMenuEntry>& entries) {
+    int popupMenu(const std::vector<NativeMenuEntry>& entries, bool hasAnchor, double* anchorX, double* anchorY) {
         @autoreleasepool {
             if (entries.empty()) {
                 return 0;
@@ -85,7 +83,16 @@ namespace SdlWindowMac {
             BMusicNativeMenuTarget* target = [[[BMusicNativeMenuTarget alloc] init] autorelease];
             target->chosen = 0;
             NSMenu* menu = buildMenu(entries, target);
-            NSPoint loc = [NSEvent mouseLocation];
+            NSPoint loc;
+            if (hasAnchor && anchorX != nullptr && anchorY != nullptr) {
+                loc = NSMakePoint(*anchorX, *anchorY);
+            } else {
+                loc = [NSEvent mouseLocation];
+                if (anchorX != nullptr && anchorY != nullptr) {
+                    *anchorX = loc.x;
+                    *anchorY = loc.y;
+                }
+            }
             [menu popUpMenuPositioningItem:nil atLocation:loc inView:nil];
             return (int) target->chosen;
         }

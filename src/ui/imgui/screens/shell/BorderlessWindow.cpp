@@ -201,6 +201,7 @@ void BorderlessWindow::setSkipTaskbar(bool hide) {
         return;
     }
     bool wasVisible = IsWindowVisible(hwnd) != FALSE;
+    bool wasForeground = wasVisible && GetForegroundWindow() == hwnd;
     if (wasVisible) {
         ShowWindow(hwnd, SW_HIDE);
     }
@@ -215,7 +216,10 @@ void BorderlessWindow::setSkipTaskbar(bool hide) {
                  SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     taskbarHidden = hide;
     if (wasVisible) {
-        ShowWindow(hwnd, hide ? SW_SHOWNOACTIVATE : SW_SHOW);
+        ShowWindow(hwnd, wasForeground || !hide ? SW_SHOW : SW_SHOWNOACTIVATE);
+        if (wasForeground) {
+            SetForegroundWindow(hwnd);
+        }
         syncShadow(nullptr, false);
     }
 }

@@ -965,6 +965,42 @@ namespace NewUi {
     float tooltipWaited = 0.0f;
     constexpr float TOOLTIP_DELAY = 0.5f;
 
+    namespace {
+        struct TooltipMetrics {
+            std::string shown;
+            float fontSize = 0.0f;
+            float padX = 0.0f;
+            float w = 0.0f;
+            float h = 0.0f;
+            float radius = 0.0f;
+            float margin = 0.0f;
+            bool compact = false;
+        };
+
+        TooltipMetrics measureTooltip(const std::string& text) {
+            float lx = limitX();
+            float ly = limitY();
+            TooltipMetrics m;
+            m.compact = ly > 0.0f && ly < 120.0f;
+            m.fontSize = m.compact ? UiWidgets::TEXT_CAPTION : UiWidgets::TEXT_CONTROL;
+            m.padX = m.compact ? 7.0f : 11.0f;
+            m.h = m.compact ? 20.0f : 28.0f;
+            m.radius = m.compact ? 6.0f : 9.0f;
+            m.margin = m.compact ? 4.0f : 6.0f;
+            m.shown = lx > 0.0f
+                    ? UiFont::fitEnd(text, UiFont::MEDIUM, m.fontSize, std::max(1.0f, lx - m.margin * 2.0f - m.padX * 2.0f))
+                    : text;
+            m.w = UiFont::width(m.shown, UiFont::MEDIUM, m.fontSize) + m.padX * 2.0f;
+            return m;
+        }
+    }
+
+    void tooltipSize(const std::string& text, float& w, float& h) {
+        TooltipMetrics m = measureTooltip(text);
+        w = m.w;
+        h = m.h;
+    }
+
     void tooltipNow(const std::string& text, float x, float y) {
         if (tooltipWaiting != text) {
             tooltipWaiting = text;
@@ -991,6 +1027,9 @@ namespace NewUi {
             return;
         }
         float fadeIn = UiRender::saturate((tooltipWaited - TOOLTIP_DELAY) / 0.12f);
+        if (fadeIn < 1.0f) {
+            UiState::keepAnimating();
+        }
         float savedTipAlpha = UiRender::alphaMul;
         UiRender::alphaMul = savedTipAlpha * fadeIn;
         drawTooltip();
@@ -998,13 +1037,17 @@ namespace NewUi {
     }
 
     void drawTooltip() {
-        float w = UiFont::width(tooltipText, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) + 22;
-        UiRender::shadow(tooltipX, tooltipY, w, 28, 9.0f, 8.0f, 3.0f, UiTheme::shadow());
-        UiWidgets::overlayPanel(tooltipX, tooltipY, w, 28, 9.0f, UiTheme::surfaceRaised(), 0xF);
-        std::u32string chars = Ui::decode(tooltipText);
-        float lift = !chars.empty() && chars.front() >= 0x2E80 ? UiWidgets::TEXT_CONTROL * 0.06f : 0.0f;
-        UiRender::textY(tooltipText, tooltipX + 11, tooltipY - lift, 28, UiTheme::textPrimary(), UiFont::MEDIUM,
-                        UiWidgets::TEXT_CONTROL);
+        TooltipMetrics m = measureTooltip(tooltipText);
+        float lx = limitX();
+        float ly = limitY();
+        float tx = lx > 0.0f ? UiRender::clamp(tooltipX, m.margin, std::max(m.margin, lx - m.w - m.margin)) : tooltipX;
+        float ty = ly > 0.0f ? UiRender::clamp(tooltipY, m.margin, std::max(m.margin, ly - m.h - m.margin)) : tooltipY;
+        UiRender::shadow(tx, ty, m.w, m.h, m.radius, m.compact ? 5.0f : 8.0f, m.compact ? 2.0f : 3.0f,
+                         UiTheme::shadow());
+        UiWidgets::overlayPanel(tx, ty, m.w, m.h, m.radius, UiTheme::surfaceRaised(), 0xF);
+        std::u32string chars = Ui::decode(m.shown);
+        float lift = !chars.empty() && chars.front() >= 0x2E80 ? m.fontSize * 0.06f : 0.0f;
+        UiRender::textY(m.shown, tx + m.padX, ty - lift, m.h, UiTheme::textPrimary(), UiFont::MEDIUM, m.fontSize);
         tooltipText.clear();
     }
 

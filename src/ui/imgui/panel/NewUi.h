@@ -269,6 +269,7 @@ namespace NewUi {
     float listScrollbar(const std::string& owner, float trackX, float trackY, float trackH, float viewH,
                         float maxScroll, float shown, float scroll);
     void tooltipLayer();
+    void tooltipSize(const std::string& text, float& w, float& h);
     void drawTooltip();
     void popupLayer();
     void popupRow(const std::string& option, float rx, float ry, float rowW, float textIndent, float checkColumn,

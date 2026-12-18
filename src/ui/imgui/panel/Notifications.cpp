@@ -9,6 +9,7 @@
 #include "../gl/ShaderUtil.h"
 #include "../overlay/UiOverlays.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <limits>
@@ -182,9 +183,26 @@ namespace Notifications {
             float yLerp = 1.0f - (float) std::exp(-elapsed * 0.018);
             float wLerp = 1.0f - (float) std::exp(-elapsed * 0.014);
             float maxW = std::max(80.0f, screenW - MARGIN * 2.0f);
+            float baseCompactY = std::max(4.0f, (std::min(screenH, 64.0f) - HEIGHT) * 0.5f);
+            size_t maxCompactVisible = 1;
+            if (compact) {
+                float availH = screenH - 4.0f - baseCompactY - HEIGHT;
+                size_t fit = availH >= 0.0f ? (size_t) std::floor(availH / STEP) + 1 : 1;
+                maxCompactVisible = std::clamp<size_t>(fit, 1, 3);
+            }
+            size_t visibleIndex = 0;
 
             for (size_t i = 0; i < items.size(); i++) {
                 Item& item = items[i];
+                if (compact && visibleIndex >= maxCompactVisible) {
+                    if (std::isnan(item.shownY)) {
+                        item.born = now;
+                    } else if (!item.live && now - item.born >= ENTER_MS + item.duration + EXIT_MS) {
+                        items.erase(items.begin() + (long long) i);
+                        i--;
+                    }
+                    continue;
+                }
                 long long age = now - item.born;
                 long long hold = item.duration;
                 if (!item.live && age >= ENTER_MS + hold + EXIT_MS) {
@@ -192,6 +210,8 @@ namespace Notifications {
                     i--;
                     continue;
                 }
+                size_t slot = compact ? visibleIndex : i;
+                visibleIndex++;
 
                 float rawW = std::isnan(item.shownW) ? item.width : item.shownW + (item.width - item.shownW) * wLerp;
                 item.shownW = rawW;
@@ -215,12 +235,14 @@ namespace Notifications {
                     opacity = 1.0f - easeOutCubic(t);
                 }
 
-                float baseCompactY = std::max(4.0f, (std::min(screenH, 64.0f) - HEIGHT) * 0.5f);
                 float targetY = compact
-                        ? baseCompactY + (float) i * STEP
-                        : (top ? topInset + (float) i * STEP : screenH - BOTTOM - inset - (float) (i + 1) * STEP);
+                        ? baseCompactY + (float) slot * STEP
+                        : (top ? topInset + (float) slot * STEP : screenH - BOTTOM - inset - (float) (slot + 1) * STEP);
                 float cy = std::isnan(item.shownY) ? targetY : item.shownY + (targetY - item.shownY) * yLerp;
                 item.shownY = cy;
+                if (opacity > 0.05f) {
+                    UiOverlays::mark(drawX * scale, cy * scale, w * scale, HEIGHT * scale);
+                }
 
                 int blurAlpha = Ui::round(opacity * 255.0f);
                 if (blurAlpha > 0) {
@@ -280,7 +302,6 @@ namespace Notifications {
                     float pillY = cy + LABEL_INSET;
                     float pillH = HEIGHT - LABEL_INSET * 2.0f;
                     bool usable = opacity > 0.6f && age <= ENTER_MS + hold;
-                    UiOverlays::mark(pillX * scale, pillY * scale, pillW * scale, pillH * scale);
                     bool hovered = usable && NewUi::hit(pillX * scale, pillY * scale, pillW * scale, pillH * scale);
                     item.hover += ((hovered ? 1.0f : 0.0f) - item.hover) * wLerp;
                     UiRender::roundRect(pillX, pillY, pillW, pillH, 4.0f,

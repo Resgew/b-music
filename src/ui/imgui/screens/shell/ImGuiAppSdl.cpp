@@ -29,6 +29,7 @@
 
 #include "ui/imgui/gl/UiGL.h"
 #include "ui/imgui/menu/MenuItem.h"
+#include "ui/imgui/menu/MenuItems.h"
 #include "ui/imgui/panel/NewUi.h"
 #include "ui/imgui/panel/Notifications.h"
 #include "ui/imgui/panel/UiFont.h"
@@ -157,17 +158,7 @@ namespace {
 }
 
 #if defined(__APPLE__)
-namespace SdlWindowMac {
-    struct NativeMenuEntry {
-        std::string text;
-        bool enabled = true;
-        bool separator = false;
-        int actionId = 0;
-        std::vector<NativeMenuEntry> children;
-    };
-
-    int popupMenu(const std::vector<NativeMenuEntry>& entries);
-}
+#include "ui/imgui/screens/shell/SdlWindowMac.h"
 
 namespace {
     void buildMacEntries(const MenuItems& items, std::vector<SdlWindowMac::NativeMenuEntry>& out,
@@ -195,13 +186,41 @@ namespace {
         }
     }
 
-    void runNativeMenu(const MenuItems& items) {
-        std::vector<SdlWindowMac::NativeMenuEntry> entries;
-        std::vector<std::shared_ptr<MenuItem>> actions;
-        buildMacEntries(items, entries, actions);
-        int chosen = SdlWindowMac::popupMenu(entries);
-        if (chosen > 0 && (size_t) chosen <= actions.size()) {
-            actions[(size_t) (chosen - 1)]->itemRun();
+    void runNativeMenu(const std::function<MenuItems()>& builder) {
+        if (!builder) {
+            return;
+        }
+        bool hasAnchor = false;
+        double anchorX = 0.0;
+        double anchorY = 0.0;
+        while (true) {
+            MenuItems items = builder();
+            if (items.empty()) {
+                ActionMenuItem::resetConfirmation();
+                break;
+            }
+            std::vector<SdlWindowMac::NativeMenuEntry> entries;
+            std::vector<std::shared_ptr<MenuItem>> actions;
+            buildMacEntries(items, entries, actions);
+            if (actions.empty()) {
+                ActionMenuItem::resetConfirmation();
+                break;
+            }
+            int chosen = SdlWindowMac::popupMenu(entries, hasAnchor, &anchorX, &anchorY);
+            hasAnchor = true;
+            if (chosen <= 0 || (size_t) chosen > actions.size()) {
+                ActionMenuItem::resetConfirmation();
+                break;
+            }
+            std::shared_ptr<MenuItem> picked = actions[(size_t) (chosen - 1)];
+            auto* actionItem = dynamic_cast<ActionMenuItem*>(picked.get());
+            bool needsConfirm = actionItem != nullptr && actionItem->confirm && !actionItem->armed();
+            picked->itemRun();
+            if (needsConfirm && actionItem->armed()) {
+                continue;
+            }
+            ActionMenuItem::resetConfirmation();
+            break;
         }
     }
 }
@@ -411,13 +430,22 @@ namespace ImGuiApp {
                 window.close();
             }
 #if defined(__APPLE__)
-            if (pendingNativeMenu) {
+            if (!MiniPlayer::active()) {
+                pendingNativeMenu = nullptr;
+            }
+            if (pendingNativeMenu && !ImGui::GetIO().MouseDown[ImGuiMouseButton_Right]) {
                 auto builder = std::move(pendingNativeMenu);
                 pendingNativeMenu = nullptr;
-                MenuItems items = builder();
-                if (!items.empty()) {
-                    runNativeMenu(items);
-                }
+                runNativeMenu(builder);
+                ImGuiIO& io = ImGui::GetIO();
+                io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+                io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+                io.AddMouseButtonEvent(ImGuiMouseButton_Middle, false);
+                NewUi::mouseDown = false;
+                NewUi::pendingClick = false;
+                NewUi::pendingRelease = false;
+                NewUi::rightClick = false;
+                NewUi::middleClick = false;
             }
 #endif
             if (MiniPlayer::takeChange()) {

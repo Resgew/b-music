@@ -34,6 +34,7 @@
 
 #include "ui/imgui/gl/UiGL.h"
 #include "ui/imgui/menu/MenuItem.h"
+#include "ui/imgui/menu/MenuItems.h"
 #include "ui/imgui/panel/NewUi.h"
 #include "ui/imgui/panel/Notifications.h"
 #include "ui/imgui/panel/UiFont.h"
@@ -292,29 +293,51 @@ namespace {
         }
     }
 
-    void runNativeMenu(HWND hwnd, const MenuItems& items, bool dark) {
-        HMENU menu = CreatePopupMenu();
-        if (menu == nullptr) {
-            return;
-        }
-        syncNativeMenuTheme(dark);
-        std::vector<std::shared_ptr<MenuItem>> actions;
-        populateMenu(menu, items, actions);
-        if (actions.empty()) {
-            DestroyMenu(menu);
+    void runNativeMenu(HWND hwnd, const std::function<MenuItems()>& builder, bool dark) {
+        if (!builder) {
             return;
         }
         POINT at = {};
         GetCursorPos(&at);
-        SetForegroundWindow(hwnd);
-        SetTimer(hwnd, TRAY_TIMER, TRAY_POLL_MS, nullptr);
-        UINT chosen = (UINT) TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, at.x, at.y, 0, hwnd,
-                                            nullptr);
-        KillTimer(hwnd, TRAY_TIMER);
-        PostMessageW(hwnd, WM_NULL, 0, 0);
-        DestroyMenu(menu);
-        if (chosen > 0 && chosen <= actions.size()) {
-            actions[chosen - 1]->itemRun();
+        while (true) {
+            MenuItems items = builder();
+            if (items.empty()) {
+                ActionMenuItem::resetConfirmation();
+                break;
+            }
+            HMENU menu = CreatePopupMenu();
+            if (menu == nullptr) {
+                ActionMenuItem::resetConfirmation();
+                break;
+            }
+            syncNativeMenuTheme(dark);
+            std::vector<std::shared_ptr<MenuItem>> actions;
+            populateMenu(menu, items, actions);
+            if (actions.empty()) {
+                DestroyMenu(menu);
+                ActionMenuItem::resetConfirmation();
+                break;
+            }
+            SetForegroundWindow(hwnd);
+            SetTimer(hwnd, TRAY_TIMER, TRAY_POLL_MS, nullptr);
+            UINT chosen = (UINT) TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTBUTTON, at.x, at.y, 0, hwnd,
+                                                nullptr);
+            KillTimer(hwnd, TRAY_TIMER);
+            PostMessageW(hwnd, WM_NULL, 0, 0);
+            DestroyMenu(menu);
+            if (chosen == 0 || chosen > actions.size()) {
+                ActionMenuItem::resetConfirmation();
+                break;
+            }
+            std::shared_ptr<MenuItem> picked = actions[chosen - 1];
+            auto* actionItem = dynamic_cast<ActionMenuItem*>(picked.get());
+            bool needsConfirm = actionItem != nullptr && actionItem->confirm && !actionItem->armed();
+            picked->itemRun();
+            if (needsConfirm && actionItem->armed()) {
+                continue;
+            }
+            ActionMenuItem::resetConfirmation();
+            break;
         }
     }
 
@@ -773,13 +796,22 @@ namespace ImGuiApp {
                     window.close();
                 }
             }
-            if (pendingNativeMenu) {
+            if (!MiniPlayer::active()) {
+                pendingNativeMenu = nullptr;
+            }
+            if (pendingNativeMenu && !ImGui::GetIO().MouseDown[ImGuiMouseButton_Right]) {
                 auto builder = std::move(pendingNativeMenu);
                 pendingNativeMenu = nullptr;
-                MenuItems items = builder();
-                if (!items.empty()) {
-                    runNativeMenu(window.hwnd, items, !UiTheme::isLight());
-                }
+                runNativeMenu(window.hwnd, builder, !UiTheme::isLight());
+                ImGuiIO& io = ImGui::GetIO();
+                io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+                io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+                io.AddMouseButtonEvent(ImGuiMouseButton_Middle, false);
+                NewUi::mouseDown = false;
+                NewUi::pendingClick = false;
+                NewUi::pendingRelease = false;
+                NewUi::rightClick = false;
+                NewUi::middleClick = false;
             }
             if (MiniPlayer::takeChange()) {
                 applyMini();

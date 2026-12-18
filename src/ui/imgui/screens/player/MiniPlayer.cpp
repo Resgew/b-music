@@ -64,6 +64,10 @@ namespace MiniPlayer {
             std::string translation;
             float primaryShift = 0.0f;
             float translationShift = 0.0f;
+            bool primaryOverflowLeft = false;
+            bool primaryOverflowRight = false;
+            bool transOverflowLeft = false;
+            bool transOverflowRight = false;
         };
 
         bool on = false;
@@ -72,6 +76,7 @@ namespace MiniPlayer {
         bool center = false;
         bool progressDragging = false;
         float progressValue = 0.0f;
+        float progressHoverFrac = 0.0f;
         int lyricsState = -1;
         int hideTaskbarState = -1;
         float offset = 0.0f;
@@ -114,6 +119,8 @@ namespace MiniPlayer {
                                 bool& scrolling, bool& overflowLeft, bool& overflowRight) {
             float textW = UiFont::width(text, UiFont::MEDIUM, fontSize);
             if (textW <= room || room <= 1.0f) {
+                overflowLeft = false;
+                overflowRight = false;
                 return 0.0f;
             }
             float overflow = textW - room;
@@ -152,7 +159,8 @@ namespace MiniPlayer {
             if (room <= 0.0f) {
                 return;
             }
-            if (!showLyrics() || song == nullptr || Lyrics::state() != Lyrics::State::Ready || !Lyrics::synced()) {
+            if (!showLyrics() || song == nullptr || Lyrics::state() != Lyrics::State::Ready ||
+                Lyrics::song() != song->id || !Lyrics::synced()) {
                 currentLyric.lineIndex = -1;
                 prevLyric.lineIndex = -1;
                 textBlock(song, x, room, alpha);
@@ -164,6 +172,9 @@ namespace MiniPlayer {
                 prevLyric.lineIndex = -1;
                 textBlock(song, x, room, alpha);
                 return;
+            }
+            if (Player::state() == Player::State::Playing) {
+                UiState::keepLive();
             }
             int nowMs = (int) std::floor(Player::position() * 1000.0);
             int activeIdx = -1;
@@ -196,14 +207,16 @@ namespace MiniPlayer {
                 }
             }
             bool scrolling = false;
-            bool overflowLeft = false;
-            bool overflowRight = false;
+            bool primaryLeft = false;
+            bool primaryRight = false;
+            bool transLeft = false;
+            bool transRight = false;
             float primaryShift = lyricScrollOffset(line.text, UiWidgets::TEXT_BODY, room, nowMs, line.start, spanMs,
-                                                   scrolling, overflowLeft, overflowRight);
+                                                   scrolling, primaryLeft, primaryRight);
             float transShift = trans.empty()
                     ? 0.0f
                     : lyricScrollOffset(trans, UiWidgets::TEXT_SMALL, room, nowMs, line.start, spanMs, scrolling,
-                                        overflowLeft, overflowRight);
+                                        transLeft, transRight);
             std::int64_t songId = Lyrics::song();
             unsigned rev = Lyrics::revision();
             double nowTime = ImGui::GetTime();
@@ -222,6 +235,10 @@ namespace MiniPlayer {
             currentLyric.translation = trans;
             currentLyric.primaryShift = primaryShift;
             currentLyric.translationShift = transShift;
+            currentLyric.primaryOverflowLeft = primaryLeft;
+            currentLyric.primaryOverflowRight = primaryRight;
+            currentLyric.transOverflowLeft = transLeft;
+            currentLyric.transOverflowRight = transRight;
 
             float transT = prevLyric.lineIndex >= 0
                     ? std::clamp((float) ((nowTime - lyricSwitchAt) / LYRIC_TRANS_SEC), 0.0f, 1.0f)
@@ -239,24 +256,43 @@ namespace MiniPlayer {
             float saved = UiRender::alphaMul;
             UiRender::alphaMul = saved * alpha;
             UiRender::scissor(x, 0.0f, room, BAR - LINE);
+            float fadeW = std::min(FADE_W, room * 0.2f);
+            uint32_t opaque = UiTheme::shell();
+            uint32_t clear = opaque & 0x00FFFFFFu;
+            auto drawBandFade = [&](float fy, float fh, bool left, bool right) {
+                if (fadeW <= 1.0f || fh <= 0.0f) {
+                    return;
+                }
+                if (left) {
+                    UiRender::gradientH(x, fy, fadeW, fh, opaque, clear);
+                }
+                if (right) {
+                    UiRender::gradientH(x + room - fadeW, fy, fadeW, fh, clear, opaque);
+                }
+            };
+            auto drawEntryFade = [&](const LyricSnapshot& entry, float dy, float entryAlpha) {
+                if (entryAlpha <= 0.001f) {
+                    return;
+                }
+                if (!entry.translation.empty()) {
+                    drawBandFade(11.0f + dy, 21.0f, entry.primaryOverflowLeft, entry.primaryOverflowRight);
+                    drawBandFade(32.5f + dy, 19.5f, entry.transOverflowLeft, entry.transOverflowRight);
+                } else {
+                    float fy = prevLyric.lineIndex >= 0 ? 19.0f + dy : 0.0f;
+                    float fh = prevLyric.lineIndex >= 0 ? 24.0f : BAR - LINE;
+                    drawBandFade(fy, fh, entry.primaryOverflowLeft, entry.primaryOverflowRight);
+                }
+            };
             if (prevLyric.lineIndex >= 0) {
                 drawLyricEntry(prevLyric.primary, prevLyric.translation, prevLyric.primaryShift,
                                prevLyric.translationShift, x, -14.0f * ease, 1.0f - ease);
+                drawEntryFade(prevLyric, -14.0f * ease, 1.0f - ease);
             }
+            float curDy = prevLyric.lineIndex >= 0 ? 14.0f * (1.0f - ease) : 0.0f;
+            float curAlpha = prevLyric.lineIndex >= 0 ? ease : 1.0f;
             drawLyricEntry(currentLyric.primary, currentLyric.translation, currentLyric.primaryShift,
-                           currentLyric.translationShift, x, prevLyric.lineIndex >= 0 ? 14.0f * (1.0f - ease) : 0.0f,
-                           prevLyric.lineIndex >= 0 ? ease : 1.0f);
-            float fadeW = std::min(FADE_W, room * 0.2f);
-            if (fadeW > 1.0f && (overflowLeft || overflowRight)) {
-                uint32_t opaque = UiTheme::shell();
-                uint32_t clear = opaque & 0x00FFFFFFu;
-                if (overflowLeft) {
-                    UiRender::gradientH(x, 0.0f, fadeW, BAR - LINE, opaque, clear);
-                }
-                if (overflowRight) {
-                    UiRender::gradientH(x + room - fadeW, 0.0f, fadeW, BAR - LINE, clear, opaque);
-                }
-            }
+                           currentLyric.translationShift, x, curDy, curAlpha);
+            drawEntryFade(currentLyric, curDy, curAlpha);
             UiRender::unscissor();
             UiRender::alphaMul = saved;
         }
@@ -313,18 +349,18 @@ namespace MiniPlayer {
             UiRender::alphaMul = saved;
         }
 
-        void side(float w) {
+        void side(float w, bool blocked) {
             float cx = w - SIDE * 0.5f - 2.0f;
-            float closeY = BAR * 0.5f - 13.0f;
-            float backY = BAR * 0.5f + 13.0f;
-            claim(cx, closeY, 26.0f);
-            claim(cx, backY, 26.0f);
+            float closeY = 17.0f;
+            float backY = 41.0f;
+            claim(cx, closeY, 24.0f);
+            claim(cx, backY, 24.0f);
             if (MusicRows::glyphButton("mini#close", Icon::CLOSE, "关闭", cx, closeY, SMALL, UiTheme::textMuted(),
-                                       UiTheme::textPrimary(), true, false)) {
+                                       UiTheme::textPrimary(), true, blocked)) {
                 MainWindow::closeRequested = true;
             }
             if (MusicRows::glyphButton("mini#restore", Icon::MAXIMIZE_2, "返回完整模式", cx, backY, SMALL,
-                                       UiTheme::textMuted(), UiTheme::textPrimary(), true, false)) {
+                                       UiTheme::textMuted(), UiTheme::textPrimary(), true, blocked)) {
                 leave();
             }
         }
@@ -333,7 +369,8 @@ namespace MiniPlayer {
             float y = (BAR - COVER) * 0.5f;
             MusicRows::cover(song != nullptr ? song->cover : std::string(), PAD, y, COVER, COVER_RADIUS, Icon::MUSIC);
             controls.push_back({PAD, y, COVER, COVER});
-            if (song != nullptr && !blocked && NewUi::hit(PAD, y, COVER, COVER) && NewUi::rightClick) {
+            if (song != nullptr && !blocked && NewUi::hooks.openMenu && NewUi::hit(PAD, y, COVER, COVER) &&
+                NewUi::rightClick) {
                 NewUi::rightClick = false;
                 NewUi::closeMenu();
                 MusicMenus::song(*song, 0, NewUi::mouseX, NewUi::mouseY);
@@ -387,11 +424,16 @@ namespace MiniPlayer {
             if (hovered || progressDragging) {
                 UiCursor::hand();
             }
+            if (progressDragging) {
+                progressHoverFrac = progressValue;
+            } else if (hovered) {
+                progressHoverFrac = std::clamp(NewUi::mouseX / std::max(w, 1.0f), 0.0f, 1.0f);
+            }
             if (released && total > 0.0) {
                 Player::seek((double) progressValue * total);
             }
             if (total > 0.0 && lit > 0.01f) {
-                float pointerFrac = progressDragging ? progressValue : std::clamp(NewUi::mouseX / std::max(w, 1.0f), 0.0f, 1.0f);
+                float pointerFrac = progressHoverFrac;
                 std::string label = PlayerBar::clock((double) pointerFrac * total) + " / " + PlayerBar::clock(total);
                 float labelW = UiFont::width(label, UiFont::MEDIUM, UiWidgets::TEXT_CAPTION);
                 float bubbleW = labelW + 14.0f;
@@ -452,7 +494,7 @@ namespace MiniPlayer {
             }
             UiRender::textLine(length, w - 16.0f - lengthW, y, ROW_H, UiTheme::textFaint(), UiFont::MEDIUM,
                                UiWidgets::TEXT_CAPTION);
-            if (hovered && NewUi::rightClick) {
+            if (hovered && NewUi::hooks.openMenu && NewUi::rightClick) {
                 NewUi::rightClick = false;
                 NewUi::closeMenu();
                 MusicMenus::song(song, 0, NewUi::mouseX, NewUi::mouseY);
@@ -525,6 +567,7 @@ namespace MiniPlayer {
         listed = false;
         changed = true;
         progressDragging = false;
+        progressHoverFrac = 0.0f;
         currentLyric = {};
         prevLyric = {};
         Notifications::clearNonFailed();
@@ -541,6 +584,7 @@ namespace MiniPlayer {
         on = false;
         changed = true;
         progressDragging = false;
+        progressHoverFrac = 0.0f;
         NewUi::closeMenu();
     }
 
@@ -559,7 +603,8 @@ namespace MiniPlayer {
     }
 
     bool isDragArea(float x, float y) {
-        if (!on || progressDragging || NewUi::popupOpen || !UiOverlays::isEmpty() || y < 0.0f || y >= BAR) {
+        if (!on || progressDragging || NewUi::popupOpen || !UiOverlays::isEmpty() || UiOverlays::blocks(x, y) ||
+            y < 0.0f || y >= BAR) {
             return false;
         }
         for (const MainWindow::Rect& rect : controls) {
@@ -582,7 +627,7 @@ namespace MiniPlayer {
         float right = w - SIDE - 4.0f;
         infoBlock(song, textX, std::max(0.0f, right - textX), 1.0f - reveal);
         buttons(song, textX, right, reveal, blocked || reveal < 0.5f);
-        side(w);
+        side(w, blocked);
         progress(w, radius, blocked);
         if (listed) {
             list(w, h);
