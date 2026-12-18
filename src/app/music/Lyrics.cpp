@@ -635,6 +635,10 @@ namespace Lyrics {
                 fillGaps(entry.lines);
                 separateCredits(entry.lines);
             } else {
+                for (Line& line : entry.lines) {
+                    line.start = 0;
+                    line.duration = 0;
+                }
                 std::stable_partition(entry.lines.begin(), entry.lines.end(),
                                       [](const Line& line) { return !line.credit; });
             }

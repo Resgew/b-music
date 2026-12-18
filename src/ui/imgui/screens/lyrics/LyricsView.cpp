@@ -1241,7 +1241,7 @@ namespace LyricsView {
                 bool over = visible && !blocked && !onToggle && !item.credit && span > 1.0f && hitBottom > hitTop &&
                         NewUi::hit(x, hitTop, w, hitBottom - hitTop);
                 bool picked = menuOpen && (int) i == menuLine;
-                item.hover = approach(item.hover, (over || picked) ? 1.0f : 0.0f, 14.0f, dt);
+                item.hover = approach(item.hover, ((synced && over) || picked) ? 1.0f : 0.0f, 14.0f, dt);
                 bool sung = synced && !item.interlude && !item.credit && ms >= (double) item.start &&
                         ms < (double) item.start + (double) item.duration;
                 bool sameStart = synced && !item.interlude && !item.credit && highlight >= 0 &&
@@ -1299,9 +1299,11 @@ namespace LyricsView {
             rowSpan = 0.0f;
             UiFont::setShift(0.0f);
             if (hovered >= 0) {
-                UiCursor::hand();
-                if (!blocked && !onToggle && NewUi::click(x, y, w, h)) {
-                    clicked = hovered;
+                if (synced) {
+                    UiCursor::hand();
+                    if (!blocked && !onToggle && NewUi::click(x, y, w, h)) {
+                        clicked = hovered;
+                    }
                 }
                 if (!blocked && !onToggle && NewUi::rightClick && !items[(size_t) hovered].interlude &&
                     !items[(size_t) hovered].original.empty()) {
