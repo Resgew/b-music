@@ -418,14 +418,28 @@ namespace SettingsScreen {
                             {Background::Solid, "纯色"}}), y, blocked);
         }
 
-        void lyricEffectsRows(float y, bool blocked) {
-            using namespace LyricsAppearance;
-            for (const auto& effect : effects) {
+        float effectRows(LyricsAppearance::Part part, float y, bool blocked) {
+            for (const auto& effect : LyricsAppearance::effects) {
+                if (effect.part != part) {
+                    continue;
+                }
                 Page::label(effect.label, y);
-                toggle(std::string("settings#") + effect.key, [effect] { return options().*effect.value; },
-                       [effect](bool on) { setEffect(effect, on); }, y, blocked);
+                toggle(
+                        std::string("settings#") + effect.key,
+                        [effect] { return LyricsAppearance::options().*effect.value; },
+                        [effect](bool on) { LyricsAppearance::setEffect(effect, on); }, y, blocked);
                 y += Page::ROW_H;
             }
+            return y;
+        }
+
+        void lyricLookRows(float y, bool blocked) {
+            y = effectRows(LyricsAppearance::Part::Background, y, blocked);
+            effectRows(LyricsAppearance::Part::Cover, y, blocked);
+        }
+
+        void lyricScrollRows(float y, bool blocked) {
+            effectRows(LyricsAppearance::Part::Lyrics, y, blocked);
         }
 
         void lyricFontRows(float y, bool blocked) {
@@ -1037,7 +1051,12 @@ namespace SettingsScreen {
                     groupPage("settings#lyrics", covered,
                               {{"来源和显示", 3, lyricSourceRows},
                                {"全屏播放器", 2, lyricStyleRows},
-                               {"播放器效果", (int) LyricsAppearance::effects.size(), lyricEffectsRows},
+                               {"背景和封面",
+                                LyricsAppearance::effectCount(LyricsAppearance::Part::Background) +
+                                        LyricsAppearance::effectCount(LyricsAppearance::Part::Cover),
+                                lyricLookRows},
+                               {"滚动歌词", LyricsAppearance::effectCount(LyricsAppearance::Part::Lyrics),
+                                lyricScrollRows},
                                {"文字", 2, lyricTextRows},
                                {"字体", 2, lyricFontRows}});
                     break;

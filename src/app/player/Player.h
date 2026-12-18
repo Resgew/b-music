@@ -95,5 +95,6 @@ namespace Player {
     const char* qualityName(Quality value);
     const std::string& level();
     bool trial();
+    bool neteaseAudio();
     const std::string& likes();
 }

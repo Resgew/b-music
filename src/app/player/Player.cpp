@@ -1776,6 +1776,13 @@ namespace Player {
         return trialClip;
     }
 
+    bool neteaseAudio() {
+        if (at >= list.size() || list[at].id <= 0 || trialClip) {
+            return false;
+        }
+        return official || heardLocal;
+    }
+
     const std::string& likes() {
         return likeLabel;
     }

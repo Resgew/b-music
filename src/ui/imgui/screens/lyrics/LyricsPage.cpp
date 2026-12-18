@@ -2,6 +2,7 @@
 #include "app/music/Account.h"
 #include "app/music/Library.h"
 #include "app/music/Lyrics.h"
+#include "app/music/SongBeats.h"
 #include "app/player/AudioPulse.h"
 #include "app/player/Player.h"
 #include "app/system/Config.h"
@@ -34,6 +35,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -45,6 +47,11 @@ namespace LyricsPage {
         constexpr float COVER_STIFFNESS = 260.0f;
         constexpr float COVER_DAMPING = 19.0f;
         constexpr float PAUSED_SCALE = 0.84f;
+        constexpr float BEAT_FALL = 6.0f;
+        constexpr unsigned BEATS_PER_BAR = 4;
+        constexpr float BEAT_ZOOM = 0.08f;
+        constexpr float BEAT_GLOW = 0.12f;
+        constexpr double BEAT_WINDOW_MS = 150.0;
         constexpr float STEP = 1.0f / 240.0f;
         constexpr float MARGIN = 48.0f;
         constexpr float COVER_RADIUS = 12.0f;
@@ -118,7 +125,11 @@ namespace LyricsPage {
         std::array<uint32_t, 4> targetColors = DEFAULT_COLORS;
         float colorMix = 1.0f;
         float pulse = 0.0f;
-        float baseline = 0.0f;
+        float kick = 0.0f;
+        uint32_t beatSeen = 0;
+        unsigned heardBeats = 0;
+        std::int64_t gridSong = 0;
+        std::ptrdiff_t gridBeat = -1;
         float fluidAt = 0.0f;
         uint32_t fluidTexture = 0;
         Drag seekDrag;
@@ -179,12 +190,13 @@ namespace LyricsPage {
                                    (iy0 - y0) / size, (ix1 - x0) / size, (iy1 - y0) / size, tint, corners);
         }
 
-        void artwork(const std::string& url, float w, float h, float radius, float alpha, float clock) {
+        void artwork(const std::string& url, float w, float h, float radius, float alpha, float clock, float beat) {
             Covers::Ambient art = Covers::ambient(url);
             if (art.base == 0 || alpha <= 0.003f) {
                 return;
             }
-            float zoom = 1.12f + 0.07f * pulse + 0.04f * std::sin(clock * 0.07f);
+            float grow = 1.0f + BEAT_ZOOM * beat;
+            float zoom = (1.12f + 0.04f * std::sin(clock * 0.07f)) * grow;
             float aspect = w / std::max(1.0f, h);
             float spanU = (aspect >= 1.0f ? 1.0f : aspect) / zoom;
             float spanV = (aspect >= 1.0f ? 1.0f / aspect : 1.0f) / zoom;
@@ -196,20 +208,65 @@ namespace LyricsPage {
             for (int i = 0; i < Covers::BLOB_COUNT; i++) {
                 const float* motion = BLOBS[i];
                 float t = clock * motion[3] + motion[4];
-                float cx = w * (motion[0] + 0.09f * std::sin(t));
-                float cy = h * (motion[1] + 0.08f * std::cos(t * 0.8f));
-                float size = big * motion[2] * (1.0f + 0.08f * std::sin(t * 1.3f));
+                float cx = w * (0.5f + (motion[0] - 0.5f + 0.09f * std::sin(t)) * grow);
+                float cy = h * (0.5f + (motion[1] - 0.5f + 0.08f * std::cos(t * 0.8f)) * grow);
+                float size = big * motion[2] * (1.0f + 0.08f * std::sin(t * 1.3f)) * grow;
                 blob(art.blobs[i], cx, cy, size, w, h, radius, white(alpha * 0.92f));
             }
+        }
+
+        void beatGlow(const std::array<uint32_t, 4>& colors, float w, float h, float radius) {
+            if (pulse <= 0.002f) {
+                return;
+            }
+            uint32_t glow = colors[0];
+            unsigned best = 0;
+            for (uint32_t color : colors) {
+                unsigned sum = ((color >> 16) & 255) + ((color >> 8) & 255) + (color & 255);
+                if (sum >= best) {
+                    best = sum;
+                    glow = color;
+                }
+            }
+            glow = UiRender::mix(glow, 0xFFFFFFFFu, 0.5f);
+            UiRender::roundRect(0.0f, 0.0f, w, h, radius,
+                                UiRender::color((int) ((glow >> 16) & 255), (int) ((glow >> 8) & 255),
+                                                (int) (glow & 255), (int) (255.0f * BEAT_GLOW * pulse)),
+                                TOP_CORNERS);
         }
 
         void background(const std::string& url, float w, float h, float radius, float dt) {
             auto options = LyricsAppearance::options();
             if (options.motion) backgroundClock += dt;
-            float audio = options.pulse && Player::state() == Player::State::Playing ? AudioPulse::read().level : 0.0f;
-            baseline = options.pulse ? approach(baseline, audio, 2.0f, dt) : 0.0f;
-            float onset = options.pulse ? std::clamp((audio - baseline) * 4.5f + audio * 0.45f, 0.0f, 1.0f) : 0.0f;
-            pulse = options.pulse ? approach(pulse, onset, onset > pulse ? 24.0f : 6.0f, dt) : 0.0f;
+            bool playing = options.pulse && Player::state() == Player::State::Playing;
+            AudioPulse::Frame heard = AudioPulse::read();
+            bool onset = heard.beats != beatSeen;
+            beatSeen = heard.beats;
+            const MusicSearch::Song* song = Player::current();
+            const std::vector<SongBeats::Beat>* grid =
+                    options.pulse && song != nullptr && Player::neteaseAudio() ? SongBeats::grid(song->id) : nullptr;
+            if (grid != nullptr) {
+                double ms = Player::position() * 1000.0;
+                auto after =
+                        std::upper_bound(grid->begin(), grid->end(), ms,
+                                         [](double value, const SongBeats::Beat& beat) { return value < beat.ms; });
+                std::ptrdiff_t now = (after - grid->begin()) - 1;
+                bool fresh = song->id == gridSong && now > gridBeat && now - gridBeat <= 2 && now >= 0 &&
+                        ms - (*grid)[(size_t) now].ms < BEAT_WINDOW_MS;
+                if (fresh && playing && (*grid)[(size_t) now].downbeat) {
+                    kick = 1.0f;
+                }
+                gridSong = song->id;
+                gridBeat = now;
+            } else {
+                gridSong = 0;
+                gridBeat = -1;
+                if (onset && playing && ++heardBeats % BEATS_PER_BAR == 0) {
+                    kick = std::max(kick, heard.strength);
+                }
+            }
+            kick = options.pulse ? approach(kick, 0.0f, BEAT_FALL, dt) : 0.0f;
+            pulse = options.pulse ? approach(pulse, kick, kick > pulse ? 30.0f : 10.0f, dt) : 0.0f;
             if (options.background == LyricsAppearance::Background::Solid) {
                 UiRender::roundRect(0.0f, 0.0f, w, h, radius, UiRender::mix(0xFF141418u, 0xFF323237u, pulse),
                                     TOP_CORNERS);
@@ -238,13 +295,13 @@ namespace LyricsPage {
                         for (int x = 0; x < FIELD_W; ++x) {
                             float u = (float) x / (FIELD_W - 1);
                             float v = (float) y / (FIELD_H - 1);
-                            float bend = 0.19f + 0.11f * pulse;
+                            float bend = 0.19f;
                             float s = smoothstep(u + bend * std::sin(4.7f * v + t) +
                                                  0.09f * std::sin(5.7f * (u + v) - 0.8f * t));
                             float q = smoothstep(v + bend * std::cos(5.1f * u - 0.9f * t));
                             uint32_t color = UiRender::mix(UiRender::mix(blended[0], blended[1], s),
                                                            UiRender::mix(blended[2], blended[3], s), q);
-                            float exposure = 0.7f + 1.5f * pulse;
+                            float exposure = 0.7f;
                             auto tone = [exposure](unsigned channel) {
                                 float linear = std::pow(channel / 255.0f, 2.2f) * exposure;
                                 return (unsigned char) std::lround(std::pow(1.0f - std::exp(-linear), 1.0f / 2.2f) * 255.0f);
@@ -269,8 +326,15 @@ namespace LyricsPage {
                 }
                 UiRender::roundRect(0.0f, 0.0f, w, h, radius, 0xFF141418u, TOP_CORNERS);
                 if (fluidTexture) {
-                    UiRender::textureRound(fluidTexture, 0.0f, 0.0f, w, h, radius, 0, 0, 1, 1, white(1), TOP_CORNERS);
+                    float inset = 0.5f - 0.5f / (1.0f + BEAT_ZOOM * pulse);
+                    UiRender::textureRound(fluidTexture, 0.0f, 0.0f, w, h, radius, inset, inset, 1.0f - inset,
+                                           1.0f - inset, white(1), TOP_CORNERS);
                 }
+                std::array<uint32_t, 4> shown{};
+                for (size_t i = 0; i < shown.size(); ++i) {
+                    shown[i] = UiRender::mix(previousColors[i], targetColors[i], smoothstep(colorMix));
+                }
+                beatGlow(shown, w, h, radius);
                 UiRender::roundRectGradientV(0.0f, 0.0f, w, h, radius, 0x08000000u, 0x4C000000u);
                 return;
             }
@@ -284,11 +348,13 @@ namespace LyricsPage {
             }
             UiRender::roundRect(0.0f, 0.0f, w, h, radius, 0xFF141418u, TOP_CORNERS);
             if (artMix < 1.0f) {
-                artwork(previousArt, w, h, radius, 1.0f, backgroundClock);
+                artwork(previousArt, w, h, radius, 1.0f, backgroundClock, pulse);
             }
-            artwork(currentArt, w, h, radius, smoothstep(artMix), backgroundClock);
+            artwork(currentArt, w, h, radius, smoothstep(artMix), backgroundClock, pulse);
             UiRender::blur(0.0f, 0.0f, w, h, radius, 32.0f, true, TOP_CORNERS);
-            UiRender::roundRect(0.0f, 0.0f, w, h, radius, UiRender::color(0, 0, 0, 64 - (int) (24 * pulse)), TOP_CORNERS);
+            UiRender::roundRect(0.0f, 0.0f, w, h, radius, UiRender::color(0, 0, 0, 64), TOP_CORNERS);
+            auto colors = Covers::ambient(currentArt).colors;
+            beatGlow(colors[0] != 0 ? colors : DEFAULT_COLORS, w, h, radius);
             UiRender::roundRectGradientV(0.0f, 0.0f, w, h, radius, 0x08000000u, 0x4C000000u);
         }
 
@@ -512,7 +578,7 @@ namespace LyricsPage {
 
     void backdrop(const std::string& url, float w, float h, float time) {
         UiRender::rect(0.0f, 0.0f, w, h, 0xFF141418u);
-        artwork(url, w, h, 0.0f, 1.0f, time);
+        artwork(url, w, h, 0.0f, 1.0f, time, 0.0f);
         UiRender::blur(0.0f, 0.0f, w, h, 0.0f, 32.0f, true);
         UiRender::rect(0.0f, 0.0f, w, h, 0x40000000u);
         UiRender::roundRectGradientV(0.0f, 0.0f, w, h, 0.0f, 0x08000000u, 0x4C000000u);
@@ -555,21 +621,46 @@ namespace LyricsPage {
                 items.push_back(ActionMenuItem::make(label, 0, [style] { apply(style); })
                                         ->checkedIf([style] { return preset() == style; }));
             }
+            auto effectItem = [](const Effect& effect) {
+                return ActionMenuItem::make(effect.label, 0,
+                                            [effect] { setEffect(effect, !(options().*effect.value)); })
+                        ->checkedIf([effect] { return options().*effect.value; })
+                        ->keepOpen();
+            };
             MenuItems backgrounds;
             for (const auto& [mode, label] : {std::pair{Background::Classic, "封面模糊"},
                                               std::pair{Background::Fluid, "流体配色"},
                                               std::pair{Background::Solid, "纯色"}}) {
-                backgrounds.push_back(ActionMenuItem::make(label, 0, [mode] { setBackground(mode); })
-                                              ->checkedIf([mode] { return options().background == mode; }));
+                backgrounds.push_back(ActionMenuItem::make(label, 0, [mode] {
+                                          setBackground(mode);
+                                      })->checkedIf([mode] {
+                                            return options().background == mode;
+                                        })->keepOpen());
+            }
+            backgrounds.push_back(std::make_shared<SeparatorMenuItem>());
+            MenuItems lyrics;
+            for (const auto& [motion, label] : {std::pair{false, "滚动歌词"}, std::pair{true, "动态歌词"}}) {
+                lyrics.push_back(ActionMenuItem::make(label, 0, [motion] {
+                                     LyricsView::setMotion(motion);
+                                 })->checkedIf([motion] {
+                                       return LyricsView::motion() == motion;
+                                   })->keepOpen());
+            }
+            lyrics.push_back(std::make_shared<SeparatorMenuItem>());
+            for (const auto& effect : effects) {
+                if (effect.part == Part::Background) {
+                    backgrounds.push_back(effectItem(effect));
+                } else if (effect.part == Part::Lyrics) {
+                    lyrics.push_back(effectItem(effect)->enabledIf([] { return !LyricsView::motion(); }));
+                }
             }
             items.push_back(std::make_shared<SeparatorMenuItem>());
-            items.push_back(ActionMenuItem::make("全屏背景", Icon::PALETTE)->nest(backgrounds));
-            items.push_back(ActionMenuItem::make("动态歌词", 0, [] { LyricsView::setMotion(!LyricsView::motion()); })
-                                    ->checkedIf(LyricsView::motion));
+            items.push_back(ActionMenuItem::make("背景", Icon::PALETTE)->nest(backgrounds));
+            items.push_back(ActionMenuItem::make("歌词", Icon::LYRICS)->nest(lyrics));
             for (const auto& effect : effects) {
-                items.push_back(ActionMenuItem::make(effect.label, 0, [effect] {
-                                    setEffect(effect, !(options().*effect.value));
-                                })->checkedIf([effect] { return options().*effect.value; })->keepOpen());
+                if (effect.part == Part::Cover) {
+                    items.push_back(effectItem(effect));
+                }
             }
             return items;
         }

@@ -42,6 +42,8 @@ namespace AccountPage {
         constexpr float SIGN_H = 46.0f;
         constexpr float ROW_H = 32.0f;
         constexpr float SEPARATOR_H = 9.0f;
+        constexpr float ACCOUNT_H = 40.0f;
+        constexpr float ACCOUNT_AVATAR = 22.0f;
         constexpr float BADGE_PAD = 5.0f;
         constexpr float SIGN_BUTTON_W = 56.0f;
         constexpr float SIGN_BUTTON_H = 24.0f;
@@ -430,7 +432,7 @@ namespace AccountPage {
 
         float heightOf() {
             if (switching) {
-                return 8.0f + ROW_H * (2.0f + (float) Account::savedProfiles().size());
+                return 8.0f + ROW_H * 2.0f + SEPARATOR_H * 2.0f + ACCOUNT_H * (float) Account::savedProfiles().size();
             }
             return 4.0f + HEADER_H + STATS_H + SEPARATOR_H + SIGN_H * 2.0f + ROW_H + SEPARATOR_H + ROW_H + SEPARATOR_H +
                     ROW_H * 4.0f + SEPARATOR_H + ROW_H + 4.0f;
@@ -443,25 +445,37 @@ namespace AccountPage {
                 return;
             }
             y += ROW_H;
+            separator(x, y);
+            y += SEPARATOR_H;
+            const std::string mark = "当前";
+            float markW = UiFont::width(mark, UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
+            float avatarX = x + 22.0f - ACCOUNT_AVATAR * 0.5f;
+            float nameX = ThemeStyle::icons() ? textStart(x) : avatarX + ACCOUNT_AVATAR + 10.0f;
             for (const auto& saved : Account::savedProfiles()) {
                 std::string id = "account#saved#" + std::to_string(saved.userId);
                 bool current = saved.userId == Account::profile().userId;
-                hoverRow(id, x, y, ROW_H, blocked || current);
-                MusicRows::cover(saved.avatar, x + 12.0f, y + 5.0f, 30.0f, 15.0f, Icon::USER);
+                hoverRow(id, x, y, ACCOUNT_H, blocked || current);
+                MusicRows::cover(saved.avatar, avatarX, y + (ACCOUNT_H - ACCOUNT_AVATAR) * 0.5f, ACCOUNT_AVATAR,
+                                 ACCOUNT_AVATAR * 0.5f, Icon::USER);
                 std::string name = saved.nickname.empty() ? std::to_string(saved.userId) : saved.nickname;
-                name = UiFont::fitEnd(name, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, WIDTH - 106.0f);
-                UiRender::textY(name, x + 50.0f, y, ROW_H, UiTheme::textPrimary(), UiFont::MEDIUM,
+                float room = x + WIDTH - 16.0f - (current ? markW + 12.0f : 0.0f) - nameX;
+                name = UiFont::fitEnd(name, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room);
+                UiRender::textY(name, nameX, y, ACCOUNT_H, UiTheme::textPrimary(), UiFont::MEDIUM,
                                 UiWidgets::TEXT_CONTROL);
                 if (current) {
-                    UiRender::textY("当前", x + WIDTH - 46.0f, y, ROW_H, UiTheme::textMuted(), UiFont::MEDIUM,
+                    UiRender::textY(mark, x + WIDTH - 16.0f - markW, y, ACCOUNT_H, UiTheme::textMuted(), UiFont::MEDIUM,
                                     UiWidgets::TEXT_SMALL);
-                } else if (!blocked && NewUi::click(x, y, WIDTH, ROW_H)) {
+                } else if (!blocked && NewUi::click(x, y, WIDTH, ACCOUNT_H)) {
                     UiSound::request(UiSound::TICK);
-                    if (Account::select(saved.userId)) close();
+                    if (Account::select(saved.userId)) {
+                        close();
+                    }
                     return;
                 }
-                y += ROW_H;
+                y += ACCOUNT_H;
             }
+            separator(x, y);
+            y += SEPARATOR_H;
             if (action("account#add", "登录其他账号", Icon::LOG_IN, false, x, y, blocked)) {
                 close();
                 LoginDialog::open();
