@@ -242,11 +242,15 @@ namespace LyricsPage {
                             float q = smoothstep(v + bend * std::cos(5.1f * u - 0.9f * t));
                             uint32_t color = UiRender::mix(UiRender::mix(blended[0], blended[1], s),
                                                            UiRender::mix(blended[2], blended[3], s), q);
-                            uint32_t shade = UiRender::mix(0xFF141418u, color, 0.57f + 0.24f * pulse);
+                            float exposure = 0.7f + 1.5f * pulse;
+                            auto tone = [exposure](unsigned channel) {
+                                float linear = std::pow(channel / 255.0f, 2.2f) * exposure;
+                                return (unsigned char) std::lround(std::pow(1.0f - std::exp(-linear), 1.0f / 2.2f) * 255.0f);
+                            };
                             auto* pixel = pixels.data() + (y * FIELD_W + x) * 4;
-                            pixel[0] = (unsigned char) (shade >> 16);
-                            pixel[1] = (unsigned char) (shade >> 8);
-                            pixel[2] = (unsigned char) shade;
+                            pixel[0] = tone((color >> 16) & 255);
+                            pixel[1] = tone((color >> 8) & 255);
+                            pixel[2] = tone(color & 255);
                             pixel[3] = 255;
                         }
                     }
@@ -281,6 +285,7 @@ namespace LyricsPage {
                 artwork(previousArt, w, h, radius, 1.0f, backgroundClock);
             }
             artwork(currentArt, w, h, radius, smoothstep(artMix), backgroundClock);
+            UiRender::blur(0.0f, 0.0f, w, h, radius, 32.0f, true, TOP_CORNERS);
             UiRender::roundRect(0.0f, 0.0f, w, h, radius, UiRender::color(0, 0, 0, 64 - (int) (24 * pulse)), TOP_CORNERS);
             UiRender::roundRectGradientV(0.0f, 0.0f, w, h, radius, 0x08000000u, 0x4C000000u);
         }
@@ -502,6 +507,7 @@ namespace LyricsPage {
     void backdrop(const std::string& url, float w, float h, float time) {
         UiRender::rect(0.0f, 0.0f, w, h, 0xFF141418u);
         artwork(url, w, h, 0.0f, 1.0f, time);
+        UiRender::blur(0.0f, 0.0f, w, h, 0.0f, 32.0f, true);
         UiRender::rect(0.0f, 0.0f, w, h, 0x40000000u);
         UiRender::roundRectGradientV(0.0f, 0.0f, w, h, 0.0f, 0x08000000u, 0x4C000000u);
     }
