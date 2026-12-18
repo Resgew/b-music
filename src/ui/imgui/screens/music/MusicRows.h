@@ -94,7 +94,7 @@ namespace MusicRows {
     bool badgeButton(const std::string& id, int shape, const std::string& hint, const std::string& count, float cx,
                      float cy, float size, uint32_t rest, uint32_t hover, bool blocked);
     bool morphButton(const std::string& id, bool playing, float cx, float cy, float size, uint32_t rest, uint32_t hover,
-                     bool blocked);
+                     bool blocked, bool locked = false);
     bool shapeButton(const std::string& id, int shape, const std::string& hint, float cx, float cy, float size,
                      uint32_t rest, uint32_t hover, bool blocked, bool filled = false);
     bool glyphButton(const std::string& id, int glyph, const std::string& hint, float cx, float cy, float size,

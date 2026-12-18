@@ -34,6 +34,7 @@ namespace Player {
     void playNow(const MusicSearch::Song& song);
     void remove(size_t index);
     void clear();
+    bool toggleLocked(bool knownLocked = false);
     void toggle();
     void pause();
     void resume();

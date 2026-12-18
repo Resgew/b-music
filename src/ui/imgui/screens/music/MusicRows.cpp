@@ -50,7 +50,7 @@ namespace MusicRows {
 
         float vipSpace(const MusicSearch::Song& song, bool locked, float room) {
             if (!song.vip || locked || song.id <= 0 || song.name.empty() || !song.file.empty() ||
-                song.copyright == MusicSearch::Copyright::Exempt) {
+                (song.copyright == MusicSearch::Copyright::Exempt && !song.copyrightSession)) {
                 return 0.0f;
             }
             float space = TAG_GAP + VIP.width(true);
@@ -411,12 +411,22 @@ namespace MusicRows {
     }
 
     bool morphButton(const std::string& id, bool playing, float cx, float cy, float size, uint32_t rest, uint32_t hover,
-                     bool blocked) {
+                     bool blocked, bool locked) {
         float x = cx - GLYPH_HIT * 0.5f;
         float y = cy - GLYPH_HIT * 0.5f;
         bool hovered = !blocked && NewUi::hit(x, y, GLYPH_HIT, GLYPH_HIT);
-        float lit = UiState::motion(id + "#hover", hovered ? 1.0f : 0.0f, 20.0f);
+        float lit = UiState::motion(id + "#hover", hovered && !locked ? 1.0f : 0.0f, 20.0f);
         float t = UiState::motion(id + "#morph", playing ? 0.0f : 1.0f, 14.0f);
+        if (locked) {
+            float savedAlpha = UiRender::alphaMul;
+            UiRender::alphaMul = savedAlpha * 0.45f;
+            SvgIcon::morph(t, cx, cy, size * 1.15f, rest);
+            UiRender::alphaMul = savedAlpha;
+            if (hovered) {
+                Page::tooltip("无版权", x, y, GLYPH_HIT, GLYPH_HIT);
+            }
+            return false;
+        }
         SvgIcon::morph(t, cx, cy, size * 1.15f, UiRender::mix(rest, hover, lit));
         if (hovered) {
             UiCursor::hand();
@@ -619,11 +629,14 @@ namespace MusicRows {
         }
         if (!item.note.empty() && tagX + 12.0f < titleLimit) {
             std::string note = UiFont::fitEnd(item.note, UiFont::MEDIUM, UiWidgets::TEXT_BODY, titleLimit - tagX);
-            UiRender::textLine(note, tagX, titleY, 20.0f, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_BODY,
-                               0.0f);
-            tagX += UiFont::width(note, UiFont::MEDIUM, UiWidgets::TEXT_BODY) + 8.0f;
+            if (!note.empty() && note != "…") {
+                UiRender::textLine(note, tagX, titleY, 20.0f, UiTheme::textMuted(), UiFont::MEDIUM,
+                                   UiWidgets::TEXT_BODY, 0.0f);
+                tagX += UiFont::width(note, UiFont::MEDIUM, UiWidgets::TEXT_BODY) + TAG_GAP;
+            }
         }
-        if (tagW > 0.0f && tagX + tagW <= limit) {
+        if (tagW > 0.0f && tagX + tagW <= limit + 0.5f) {
+            tagX = std::min(tagX, limit - tagW);
             float tagY = titleY + 10.0f - Page::ROW_H * 0.5f;
             bool overTag = item.mvLink > 0 && !blocked && NewUi::hit(tagX, titleY + 1.0f, tagW, 18.0f);
             float tagLit = UiState::motion("rows#" + item.key + "#tag", overTag ? 1.0f : 0.0f, 20.0f);

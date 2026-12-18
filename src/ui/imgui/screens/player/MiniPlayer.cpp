@@ -120,7 +120,7 @@ namespace MiniPlayer {
             if (Player::waiting()) {
                 Page::spinner(cx, cy, 7.0f, rest);
             } else if (MusicRows::morphButton("mini#play", Player::state() == Player::State::Playing, cx, cy, PLAY,
-                                              hover, hover, blocked)) {
+                                              hover, hover, blocked, Player::toggleLocked())) {
                 MainWindow::togglePlayback();
             }
             claim(cx + STEP, cy, HIT);

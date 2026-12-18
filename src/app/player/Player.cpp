@@ -134,6 +134,14 @@ namespace Player {
             return value == Mode::Heart || value == Mode::Roam;
         }
 
+        bool willPause() {
+            return status == State::Playing || (status == State::Loading && autoplay);
+        }
+
+        bool needsReload() {
+            return !session || session->ended();
+        }
+
         double currentPosition() {
             if (session) {
                 return std::max(0.0, session->position() - AudioOutput::lag());
@@ -1367,8 +1375,13 @@ namespace Player {
         saveQueue();
     }
 
+    bool toggleLocked(bool knownLocked) {
+        const auto* song = current();
+        return song && !willPause() && needsReload() && song->file.empty() && (knownLocked || copyrightLocked(*song));
+    }
+
     void toggle() {
-        if (status == State::Playing || (status == State::Loading && autoplay)) {
+        if (willPause()) {
             pause();
         } else {
             resume();
@@ -1393,7 +1406,7 @@ namespace Player {
         if (suspended || list.empty()) {
             return;
         }
-        bool reload = !session || session->ended();
+        bool reload = needsReload();
         if (reload && SongRights::pending(list[at])) {
             SongRights::whenReady(list[at], [serial = ++selection] {
                 if (serial == selection) {

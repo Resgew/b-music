@@ -1,4 +1,5 @@
 #include "app/music/PlaybackSource.h"
+#include "app/music/SongRights.h"
 
 #include <core/unblock/unblock.hpp>
 
@@ -38,7 +39,7 @@ namespace PlaybackSource {
         if (usable(official, false)) {
             return official;
         }
-        if (options.alternate) {
+        if (options.alternate && SongRights::unblock()) {
             auto found = b_music_base_ncm::unblock::unblock_play_url(client.http(), song,
                                                                      b_music_base_ncm::audio_level_to_string(level));
             if (usable(found, false)) {
