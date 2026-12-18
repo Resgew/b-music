@@ -6,8 +6,8 @@ namespace About {
 
     inline constexpr const char* AUTHOR = "cubk";
     inline constexpr const char* AUTHOR_URL = "https://cubk.cn/";
-    inline constexpr const char* REPOSITORY = "cubk1/b-music";
-    inline constexpr const char* REPOSITORY_URL = "https://github.com/cubk1/b-music";
+    inline constexpr const char* REPOSITORY = "bi-software/b-music";
+    inline constexpr const char* REPOSITORY_URL = "https://github.com/bi-software/b-music";
 
     struct Link {
         const char* name;
