@@ -721,6 +721,114 @@ WHERE track_bindings.locked = 0 OR excluded.bind_source = 4;
         return tx.commit();
     }
 
+    bool Db::bindFileManual(std::int64_t fileId, const CloudTrackRecord& cloud, std::int64_t boundAt) {
+        if (fileId <= 0 || cloud.songId <= 0) {
+            return false;
+        }
+        Transaction tx(*this);
+        if (!tx.active()) {
+            return false;
+        }
+        bool keepPreferred = false;
+        {
+            Statement q = prepare("SELECT song_id, preferred FROM track_bindings WHERE file_id = ?1;");
+            if (!q.valid() || !q.bindInt64(1, fileId)) {
+                setErrorFromDb();
+                return false;
+            }
+            Statement::Step s = q.step();
+            if (s == Statement::Step::Row) {
+                keepPreferred = q.colInt64(0) == cloud.songId && q.colInt(1) != 0;
+            } else if (s == Statement::Step::Error) {
+                setErrorFromDb();
+                return false;
+            }
+        }
+        std::int64_t ts = boundAt > 0 ? boundAt : nowMs();
+        CloudTrackRecord cloudCopy = cloud;
+        if (cloudCopy.syncedAt <= 0) {
+            cloudCopy.syncedAt = ts;
+        }
+        if (!upsertCloudTrack(cloudCopy)) {
+            return false;
+        }
+        BindingRecord binding;
+        binding.fileId = fileId;
+        binding.songId = cloud.songId;
+        binding.bindSource = BindSource::Manual;
+        binding.confidence = 100;
+        binding.locked = true;
+        binding.preferred = keepPreferred;
+        binding.boundAt = ts;
+        if (!upsertBinding(binding)) {
+            return false;
+        }
+        return tx.commit();
+    }
+
+    bool Db::unbindFile(std::int64_t fileId, std::int64_t boundAt) {
+        if (fileId <= 0) {
+            return false;
+        }
+        BindingRecord binding;
+        binding.fileId = fileId;
+        binding.songId = 0;
+        binding.bindSource = BindSource::Manual;
+        binding.confidence = 0;
+        binding.locked = true;
+        binding.preferred = false;
+        binding.boundAt = boundAt > 0 ? boundAt : nowMs();
+        return upsertBinding(binding);
+    }
+
+    bool Db::setPreferredBinding(std::int64_t fileId) {
+        if (fileId <= 0) {
+            return false;
+        }
+        Transaction tx(*this);
+        if (!tx.active()) {
+            return false;
+        }
+        std::int64_t songId = 0;
+        {
+            Statement q = prepare("SELECT song_id FROM track_bindings WHERE file_id = ?1;");
+            if (!q.valid() || !q.bindInt64(1, fileId)) {
+                setErrorFromDb();
+                return false;
+            }
+            if (q.step() != Statement::Step::Row) {
+                return false;
+            }
+            songId = q.colInt64(0);
+            if (songId <= 0) {
+                return false;
+            }
+        }
+        {
+            Statement clearStmt = prepare("UPDATE track_bindings SET preferred = 0 WHERE song_id = ?1 AND file_id != ?2;");
+            if (!clearStmt.valid() || !clearStmt.bindInt64(1, songId) || !clearStmt.bindInt64(2, fileId)) {
+                setErrorFromDb();
+                return false;
+            }
+            if (clearStmt.step() != Statement::Step::Done) {
+                setErrorFromDb();
+                return false;
+            }
+        }
+        {
+            Statement setStmt = prepare("UPDATE track_bindings SET preferred = 1 WHERE file_id = ?1;");
+            if (!setStmt.valid() || !setStmt.bindInt64(1, fileId)) {
+                setErrorFromDb();
+                return false;
+            }
+            if (setStmt.step() != Statement::Step::Done) {
+                setErrorFromDb();
+                return false;
+            }
+        }
+        return tx.commit();
+    }
+
     bool Db::markMissingExcept(const std::unordered_set<std::string>& presentPathKeys,
                                std::optional<SourceKind> scopeSource) {
         Transaction tx(*this);

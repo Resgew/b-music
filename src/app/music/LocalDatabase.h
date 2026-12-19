@@ -186,6 +186,9 @@ namespace LocalDatabase {
 
         bool upsertBinding(const BindingRecord& binding);
         bool upsertBindingsBatch(const std::vector<BindingRecord>& bindings);
+        bool bindFileManual(std::int64_t fileId, const CloudTrackRecord& cloud, std::int64_t boundAt = 0);
+        bool unbindFile(std::int64_t fileId, std::int64_t boundAt = 0);
+        bool setPreferredBinding(std::int64_t fileId);
 
         bool markMissingExcept(const std::unordered_set<std::string>& presentPathKeys,
                                std::optional<SourceKind> scopeSource = std::nullopt);
