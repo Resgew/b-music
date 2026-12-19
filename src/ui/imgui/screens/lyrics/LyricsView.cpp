@@ -1170,8 +1170,10 @@ namespace LyricsView {
         }
 
         void volumePanel(float x, float y, float buttonX, float buttonY, bool blocked) {
-            if (volumeOpen && !volumeDrag && NewUi::pendingClick && !NewUi::rawHit(x, y, VOLUME_W, TOGGLE) &&
-                !NewUi::rawHit(buttonX, buttonY, TOGGLE, TOGGLE)) {
+            if (volumeOpen && !volumeDrag &&
+                (!UiOverlays::isEmpty() ||
+                 ((NewUi::pendingClick || NewUi::rightClick) && !NewUi::rawHit(x, y, VOLUME_W, TOGGLE) &&
+                  !NewUi::rawHit(buttonX, buttonY, TOGGLE, TOGGLE)))) {
                 volumeOpen = false;
             }
             float open = UiState::motion("lyrics#volumeOpen", volumeOpen ? 1.0f : 0.0f, 16.0f);
@@ -1338,6 +1340,12 @@ namespace LyricsView {
         if (LyricsExport::available() || LyricsExport::running()) {
             x -= TOGGLE + TOGGLE_GAP;
             exportButton(x, y, blocked);
+        }
+        if (!blocked && NewUi::rightClick &&
+            (NewUi::hit(x, y, right - x, TOGGLE) ||
+             ((volumeOpen || volumeDrag) &&
+              NewUi::hit(volumeX + TOGGLE - VOLUME_W, y - TOGGLE - VOLUME_GAP, VOLUME_W, TOGGLE)))) {
+            NewUi::rightClick = false;
         }
         return x;
     }
@@ -1770,6 +1778,8 @@ namespace LyricsView {
                     } else if (inside) {
                         clearSelection();
                     }
+                } else if (onToggle && NewUi::rightClick) {
+                    NewUi::rightClick = false;
                 }
             }
             float k = UiRender::uiScale * UiRender::pixelScale();

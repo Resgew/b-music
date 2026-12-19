@@ -300,6 +300,9 @@ namespace MainWindow {
             if (MiniPlayer::active()) {
                 MiniPlayer::leave();
             }
+            if (LyricsPage::isOpen()) {
+                LyricsPage::close();
+            }
             if (page == pages.page) {
                 return;
             }
