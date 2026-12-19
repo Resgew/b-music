@@ -59,6 +59,7 @@ namespace NewUi {
     extern float nextOverlayW;
     extern float nextOverlayH;
     extern std::string tooltipText;
+    extern bool tooltipGlass;
     extern float tooltipX;
     extern float tooltipY;
     extern std::string tooltipWaiting;
@@ -218,6 +219,7 @@ namespace NewUi {
         std::string draggingPicker;
         std::string scrollDragOwner;
         std::string tooltipText;
+        bool tooltipGlass = false;
         float tooltipX = 0, tooltipY = 0;
         std::string tooltipWaiting;
         float tooltipWaited = 0;

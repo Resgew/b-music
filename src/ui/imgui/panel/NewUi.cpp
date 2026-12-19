@@ -94,6 +94,7 @@ namespace NewUi {
     float nextOverlayW;
     float nextOverlayH;
     std::string tooltipText;
+    bool tooltipGlass = false;
     float tooltipX;
     float tooltipY;
 
@@ -459,6 +460,7 @@ namespace NewUi {
         s.draggingPicker = draggingPicker;
         s.scrollDragOwner = scrollDragOwner;
         s.tooltipText = tooltipText;
+        s.tooltipGlass = tooltipGlass;
         s.tooltipX = tooltipX;
         s.tooltipY = tooltipY;
         s.tooltipWaiting = tooltipWaiting;
@@ -502,6 +504,7 @@ namespace NewUi {
         draggingPicker = s.draggingPicker;
         scrollDragOwner = s.scrollDragOwner;
         tooltipText = s.tooltipText;
+        tooltipGlass = s.tooltipGlass;
         tooltipX = s.tooltipX;
         tooltipY = s.tooltipY;
         tooltipWaiting = s.tooltipWaiting;
@@ -512,10 +515,13 @@ namespace NewUi {
         drawingWindow = -1;
         drawingOverlay = true;
         if (overlaysEnabled) {
+            std::string below = tooltipText;
             UiOverlays::drawAll();
             docLayer();
+            tooltipGlass = tooltipGlass && tooltipText == below;
         }
         tooltipLayer();
+        tooltipGlass = false;
         UiSelection::endFrame();
         drawingOverlay = false;
         if (overlaysEnabled && pendingClick && (dismissClick || !clickConsumed) &&
@@ -1043,12 +1049,19 @@ namespace NewUi {
         float ly = limitY();
         float tx = lx > 0.0f ? UiRender::clamp(tooltipX, m.margin, std::max(m.margin, lx - m.w - m.margin)) : tooltipX;
         float ty = ly > 0.0f ? UiRender::clamp(tooltipY, m.margin, std::max(m.margin, ly - m.h - m.margin)) : tooltipY;
-        UiRender::shadow(tx, ty, m.w, m.h, m.radius, m.compact ? 5.0f : 8.0f, m.compact ? 2.0f : 3.0f,
-                         UiTheme::shadow());
-        UiWidgets::overlayPanel(tx, ty, m.w, m.h, m.radius, UiTheme::surfaceRaised(), 0xF);
+        uint32_t ink = tooltipGlass ? UiRender::color(255, 255, 255, 242) : UiTheme::textPrimary();
+        if (tooltipGlass) {
+            UiRender::blur(tx, ty, m.w, m.h, m.radius, 8.0f, true);
+            UiRender::roundRect(tx, ty, m.w, m.h, m.radius, UiRender::color(0, 0, 0, 77));
+            UiRender::outline(tx, ty, m.w, m.h, m.radius, UiRender::color(255, 255, 255, 20), 0xF, 0.5f);
+        } else {
+            UiRender::shadow(tx, ty, m.w, m.h, m.radius, m.compact ? 5.0f : 8.0f, m.compact ? 2.0f : 3.0f,
+                             UiTheme::shadow());
+            UiWidgets::overlayPanel(tx, ty, m.w, m.h, m.radius, UiTheme::surfaceRaised(), 0xF);
+        }
         std::u32string chars = Ui::decode(m.shown);
         float lift = !chars.empty() && chars.front() >= 0x2E80 ? m.fontSize * 0.06f : 0.0f;
-        UiRender::textY(m.shown, tx + m.padX, ty - lift, m.h, UiTheme::textPrimary(), UiFont::MEDIUM, m.fontSize);
+        UiRender::textY(m.shown, tx + m.padX, ty - lift, m.h, ink, UiFont::MEDIUM, m.fontSize);
         tooltipText.clear();
     }
 
