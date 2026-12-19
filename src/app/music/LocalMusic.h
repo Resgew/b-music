@@ -35,6 +35,8 @@ namespace LocalMusic {
     void refresh();
     void syncOfficial();
     bool syncingOfficial();
+    std::string officialDownloadDir();
+    void setOfficialDownloadDir(const std::string& path);
     bool autoSyncOfficial();
     void setAutoSyncOfficial(bool enabled);
     bool scanning();

@@ -338,6 +338,8 @@ namespace SettingsScreen {
                    [](bool on) { Player::setAllowTrial(on); }, y, blocked);
         }
 
+        float afterLabel(const std::string& label);
+
         void localPlaybackRows(float y, bool blocked) {
             Page::label("本地文件播放劫持", y);
             select("settings#localHijackMode",
@@ -365,6 +367,36 @@ namespace SettingsScreen {
             toggle(
                     "settings#localAutoSyncOfficial", [] { return LocalMusic::autoSyncOfficial(); },
                     [](bool on) { LocalMusic::setAutoSyncOfficial(on); }, y, blocked);
+            y += Page::ROW_H;
+
+            const std::string dirLabel = "官方下载目录";
+            Page::label(dirLabel, y);
+            auto officialDir = std::make_shared<TextBinding>(
+                    "settings#localOfficialDir", [] { return LocalMusic::officialDownloadDir(); },
+                    [](const std::string& text) { LocalMusic::setOfficialDownloadDir(text); },
+                    "未指定，手动选择官方下载目录");
+            officialDir->limit = 260;
+            const std::string choose = "选择";
+            float chooseW = Page::buttonWidth(choose, Icon::FOLDER_OPEN);
+            float chooseX = Page::controlRight() - chooseW;
+            if (Page::button("settings#chooseLocalOfficialDir", choose, chooseX, y + Page::FIELD_Y, chooseW, false,
+                             blocked, Icon::FOLDER_OPEN, FIELD_H)) {
+                FileDialog::openFolder("选择网易云官方下载目录", [](const std::vector<std::filesystem::path>& folders) {
+                    if (!folders.empty()) {
+                        std::u8string text = folders.front().u8string();
+                        LocalMusic::setOfficialDownloadDir(std::string(text.begin(), text.end()));
+                    }
+                });
+            }
+            TextFieldWidget field(officialDir);
+            float fieldRight = chooseX - 8.0f;
+            float fieldW = std::clamp(fieldRight - afterLabel(dirLabel), 0.0f, WIDE_FIELD);
+            float fieldX = fieldRight - fieldW;
+            field.box(fieldX, y + Page::FIELD_Y, fieldW, FIELD_H)
+                    .radius(7.0f)
+                    .bounds(fieldX, y + Page::FIELD_Y, fieldW, FIELD_H)
+                    .block(blocked);
+            field.paint();
         }
 
         void roamRows(float y, bool blocked) {
@@ -1108,7 +1140,7 @@ namespace SettingsScreen {
                                {"效果", 3, effectRows},
                                {"播放控制", 1, controlRows},
                                {"音源", 2, sourceRows},
-                               {"本地播放", 3, localPlaybackRows},
+                               {"本地播放", 4, localPlaybackRows},
                                {"桌面", 1, progressRows},
                                {"漫游", 1, roamRows}});
                     break;

@@ -34,8 +34,6 @@ namespace OfficialNeteaseImporter {
     namespace {
         std::mutex loadLock_;
         std::mutex cacheLock_;
-        std::vector<std::filesystem::path> cachedDirs_;
-        bool cachePopulated_ = false;
         std::string cachedSignature_;
         ImportResult cachedImportResult_;
         bool hasCachedImport_ = false;
@@ -370,12 +368,33 @@ namespace OfficialNeteaseImporter {
             LocalDatabase::CloudTrackRecord cloudTrack;
         };
 
-        void readLibraryDb(const std::filesystem::path& dbPath, std::int64_t ts,
-                           std::unordered_map<std::string, OfficialTrack>& byPathKey,
-                           std::unordered_map<std::int64_t, std::vector<std::string>>& libFilesByTid,
-                           std::unordered_map<std::string, int>& parentDirCounts,
-                           std::unordered_map<std::string, std::string>& parentDirOriginals,
-                           int& trackCount) {
+        std::string normalizeDirKey(const std::filesystem::path& dir) {
+            std::string key = LocalDatabase::normalizePathKey(dir);
+            while (key.size() > 1 && (key.back() == '\\' || key.back() == '/')) {
+                if (key.size() == 3 && key[1] == ':') {
+                    break;
+                }
+                key.pop_back();
+            }
+            return key;
+        }
+
+        bool isUnderDirectory(const std::string& fileKey, const std::string& dirKey) {
+            if (fileKey.empty() || dirKey.empty() || fileKey.size() <= dirKey.size()) {
+                return false;
+            }
+            if (fileKey.compare(0, dirKey.size(), dirKey) != 0) {
+                return false;
+            }
+            if (dirKey.back() == '\\' || dirKey.back() == '/') {
+                return true;
+            }
+            char sep = fileKey[dirKey.size()];
+            return sep == '\\' || sep == '/';
+        }
+
+        void readLibraryDb(const std::filesystem::path& dbPath, const std::string& rootDirKey, std::int64_t ts,
+                           std::unordered_map<std::string, OfficialTrack>& byPathKey, int& trackCount) {
             sqlite3* db = openSnapshotDb(dbPath);
             if (db == nullptr) {
                 return;
@@ -398,14 +417,15 @@ namespace OfficialNeteaseImporter {
                 if (filePath.empty()) {
                     continue;
                 }
+                std::filesystem::path fsPath = Text::toPath(filePath);
+                std::string pathKey = LocalDatabase::normalizePathKey(fsPath);
+                if (pathKey.empty() || !isUnderDirectory(pathKey, rootDirKey)) {
+                    continue;
+                }
+
                 std::string parentDir = stmtText(stmt, 8);
                 if (parentDir.empty()) {
-                    parentDir = Text::fromPath(Text::toPath(filePath).parent_path());
-                }
-                if (!parentDir.empty()) {
-                    std::string pKey = LocalDatabase::normalizePathKey(parentDir);
-                    parentDirCounts[pKey]++;
-                    parentDirOriginals.try_emplace(pKey, parentDir);
+                    parentDir = Text::fromPath(fsPath.parent_path());
                 }
 
                 std::string tidText = stmtText(stmt, 1);
@@ -417,14 +437,7 @@ namespace OfficialNeteaseImporter {
                     continue;
                 }
 
-                libFilesByTid[songId].push_back(filePath);
                 trackCount++;
-
-                std::filesystem::path fsPath = Text::toPath(filePath);
-                std::string pathKey = LocalDatabase::normalizePathKey(fsPath);
-                if (pathKey.empty()) {
-                    continue;
-                }
 
                 OfficialTrack item;
                 item.path = std::move(filePath);
@@ -600,120 +613,6 @@ namespace OfficialNeteaseImporter {
             sqlite3_close_v2(db);
         }
 
-        std::vector<std::filesystem::path> deriveDownloadDirs(
-                const std::vector<OfflineEntry>& offlineEntries,
-                const std::unordered_map<std::int64_t, std::vector<std::string>>& libFilesByTid,
-                const std::unordered_map<std::string, int>& parentDirCounts,
-                const std::unordered_map<std::string, std::string>& parentDirOriginals) {
-            std::unordered_map<std::string, int> rootScores;
-            std::unordered_map<std::string, std::filesystem::path> rootPaths;
-
-            auto addCandidate = [&](const std::filesystem::path& dir, int weight) {
-                std::error_code ec;
-                if (dir.empty() || !std::filesystem::is_directory(dir, ec)) {
-                    return;
-                }
-                std::filesystem::path normalized = dir.lexically_normal().make_preferred();
-                std::string key = LocalDatabase::normalizePathKey(normalized);
-                if (key.empty()) {
-                    return;
-                }
-                rootScores[key] += weight;
-                rootPaths.try_emplace(key, std::move(normalized));
-            };
-
-            for (const OfflineEntry& entry : offlineEntries) {
-                if (entry.relPath.empty()) {
-                    continue;
-                }
-                auto found = libFilesByTid.find(entry.songId);
-                if (found == libFilesByTid.end()) {
-                    continue;
-                }
-                std::string relNorm = LocalDatabase::normalizePathKey(Text::toPath(entry.relPath));
-                if (relNorm.empty()) {
-                    continue;
-                }
-                std::string suffix = "\\" + relNorm;
-                for (const std::string& full : found->second) {
-                    std::string fullNorm = LocalDatabase::normalizePathKey(Text::toPath(full));
-                    if (fullNorm.size() <= suffix.size()) {
-                        continue;
-                    }
-                    if (fullNorm.compare(fullNorm.size() - suffix.size(), suffix.size(), suffix) == 0) {
-                        std::filesystem::path fullPath = Text::toPath(full).lexically_normal().make_preferred();
-                        std::string fullUtf8 = Text::fromPath(fullPath);
-                        size_t cut = fullUtf8.size() >= suffix.size() ? fullUtf8.size() - suffix.size() : 0;
-                        if (cut > 0) {
-                            addCandidate(Text::toPath(fullUtf8.substr(0, cut)), 10);
-                        }
-                    }
-                }
-            }
-
-            std::vector<std::filesystem::path> vipDirs;
-            for (const auto& [pKey, count] : parentDirCounts) {
-                auto origIt = parentDirOriginals.find(pKey);
-                if (origIt == parentDirOriginals.end()) {
-                    continue;
-                }
-                std::filesystem::path dir = Text::toPath(origIt->second);
-                std::string leaf = lowerAscii(Text::fromPath(dir.filename()));
-                if (leaf == "vipsongsdownload") {
-                    std::filesystem::path parent = dir.parent_path();
-                    if (!parent.empty()) {
-                        addCandidate(parent, count * 2);
-                    }
-                    vipDirs.push_back(dir);
-                }
-            }
-
-            if (rootPaths.empty()) {
-                for (const auto& [pKey, count] : parentDirCounts) {
-                    if (pKey.find("cloudmusic") == std::string::npos) {
-                        continue;
-                    }
-                    auto origIt = parentDirOriginals.find(pKey);
-                    if (origIt != parentDirOriginals.end()) {
-                        addCandidate(Text::toPath(origIt->second), count);
-                    }
-                }
-            }
-
-            std::vector<std::pair<std::string, int>> ranked(rootScores.begin(), rootScores.end());
-            std::sort(ranked.begin(), ranked.end(),
-                      [](const auto& a, const auto& b) { return a.second > b.second; });
-
-            int maxScore = ranked.empty() ? 0 : ranked.front().second;
-            std::vector<std::filesystem::path> dirs;
-            std::unordered_set<std::string> seen;
-            for (const auto& [key, score] : ranked) {
-                bool keep = (maxScore >= 10)
-                        ? (score >= 10 && score * 4 >= maxScore)
-                        : (score == maxScore);
-                if (!keep && key.find("cloudmusic") != std::string::npos && score * 10 >= maxScore) {
-                    keep = true;
-                }
-                if (keep && seen.insert(key).second) {
-                    dirs.push_back(rootPaths[key]);
-                }
-            }
-
-            for (const std::filesystem::path& vip : vipDirs) {
-                std::error_code ec;
-                if (!std::filesystem::is_directory(vip, ec)) {
-                    continue;
-                }
-                std::string vipKey = LocalDatabase::normalizePathKey(vip);
-                std::string parentKey = LocalDatabase::normalizePathKey(vip.parent_path());
-                if (seen.find(parentKey) == seen.end() && seen.insert(vipKey).second) {
-                    dirs.push_back(vip.lexically_normal().make_preferred());
-                }
-            }
-
-            return dirs;
-        }
-
         std::string computeLibrarySignature(const std::filesystem::path& libDir) {
             std::string sig;
             std::error_code ec;
@@ -764,29 +663,34 @@ namespace OfficialNeteaseImporter {
 #endif
     }
 
-    std::vector<std::filesystem::path> cachedDownloadDirectories() {
-        std::lock_guard<std::mutex> guard(cacheLock_);
-        return cachedDirs_;
-    }
-
-    std::vector<std::filesystem::path> detectDownloadDirectories() {
-        return load().downloadDirs;
-    }
-
-    ImportResult load() {
+    ImportResult load(const std::filesystem::path& downloadDir) {
         ImportResult result;
 #if !defined(_WIN32)
+        (void) downloadDir;
         return result;
 #else
-        std::filesystem::path libDir = officialLibraryDirectory();
         std::error_code ec;
+        if (downloadDir.empty() || !std::filesystem::is_directory(downloadDir, ec)) {
+            result.error = "Official NetEase download directory not configured or missing";
+            return result;
+        }
+
+        std::filesystem::path rootDir = downloadDir.lexically_normal().make_preferred();
+        std::string rootDirKey = normalizeDirKey(rootDir);
+        if (rootDirKey.empty()) {
+            result.error = "Official NetEase download directory is invalid";
+            return result;
+        }
+
+        std::filesystem::path libDir = officialLibraryDirectory();
         if (libDir.empty() || !std::filesystem::is_directory(libDir, ec)) {
             result.error = "Official NetEase Library directory not found";
             return result;
         }
 
         std::lock_guard<std::mutex> loadGuard(loadLock_);
-        std::string signature = computeLibrarySignature(libDir);
+        std::string baseSignature = computeLibrarySignature(libDir);
+        std::string signature = baseSignature.empty() ? std::string() : (baseSignature + "|dir=" + rootDirKey);
         if (!signature.empty()) {
             std::lock_guard<std::mutex> lock(cacheLock_);
             if (hasCachedImport_ && signature == cachedSignature_) {
@@ -817,13 +721,9 @@ namespace OfficialNeteaseImporter {
         std::int64_t ts = LocalDatabase::nowMs();
 
         std::unordered_map<std::string, OfficialTrack> byPathKey;
-        std::unordered_map<std::int64_t, std::vector<std::string>> libFilesByTid;
-        std::unordered_map<std::string, int> parentDirCounts;
-        std::unordered_map<std::string, std::string> parentDirOriginals;
 
         if (hasLib) {
-            readLibraryDb(libCopy, ts, byPathKey, libFilesByTid, parentDirCounts, parentDirOriginals,
-                          result.libraryTrackCount);
+            readLibraryDb(libCopy, rootDirKey, ts, byPathKey, result.libraryTrackCount);
         }
 
         std::vector<OfflineEntry> offlineEntries;
@@ -831,19 +731,39 @@ namespace OfficialNeteaseImporter {
             readWebDb(webCopy, ts, offlineEntries, result.offlineTrackCount);
         }
 
-        result.downloadDirs = deriveDownloadDirs(offlineEntries, libFilesByTid, parentDirCounts, parentDirOriginals);
+        std::filesystem::path leafPath = rootDir.has_filename() ? rootDir.filename() : rootDir.parent_path().filename();
+        std::string rootLeaf = lowerAscii(Text::fromPath(leafPath));
 
         for (OfflineEntry& entry : offlineEntries) {
-            if (entry.relPath.empty()) {
+            std::string relUtf8 = entry.relPath;
+            while (!relUtf8.empty() && (relUtf8.front() == '\\' || relUtf8.front() == '/')) {
+                relUtf8.erase(relUtf8.begin());
+            }
+            if (relUtf8.empty()) {
                 continue;
             }
             std::filesystem::path resolvedPath;
-            std::filesystem::path relFs = Text::toPath(entry.relPath);
-            for (const std::filesystem::path& root : result.downloadDirs) {
-                std::filesystem::path candidate = root / relFs;
-                if (std::filesystem::is_regular_file(candidate, ec)) {
-                    resolvedPath = candidate.lexically_normal().make_preferred();
-                    break;
+            std::filesystem::path relFs = Text::toPath(relUtf8);
+            std::filesystem::path candidate = (rootDir / relFs).lexically_normal().make_preferred();
+            if (isUnderDirectory(LocalDatabase::normalizePathKey(candidate), rootDirKey) &&
+                std::filesystem::is_regular_file(candidate, ec)) {
+                resolvedPath = std::move(candidate);
+            } else {
+                auto partIt = relFs.begin();
+                if (partIt != relFs.end()) {
+                    std::string firstSeg = lowerAscii(Text::fromPath(*partIt));
+                    ++partIt;
+                    if (partIt != relFs.end() && !rootLeaf.empty() && firstSeg == rootLeaf) {
+                        std::filesystem::path restRel;
+                        for (; partIt != relFs.end(); ++partIt) {
+                            restRel /= *partIt;
+                        }
+                        std::filesystem::path subCandidate = (rootDir / restRel).lexically_normal().make_preferred();
+                        if (isUnderDirectory(LocalDatabase::normalizePathKey(subCandidate), rootDirKey) &&
+                            std::filesystem::is_regular_file(subCandidate, ec)) {
+                            resolvedPath = std::move(subCandidate);
+                        }
+                    }
                 }
             }
             if (resolvedPath.empty()) {
@@ -899,8 +819,6 @@ namespace OfficialNeteaseImporter {
 
         {
             std::lock_guard<std::mutex> lock(cacheLock_);
-            cachedDirs_ = result.downloadDirs;
-            cachePopulated_ = true;
             if (!signature.empty()) {
                 cachedSignature_ = std::move(signature);
                 cachedImportResult_ = result;

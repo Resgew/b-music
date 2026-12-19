@@ -5,6 +5,7 @@
 #include "app/player/MediaControls.h"
 #include "app/player/MediaSession.h"
 #include "app/music/Account.h"
+#include "app/music/AudioProbe.h"
 #include "app/music/Downloads.h"
 #include "app/music/Library.h"
 #include "app/music/LocalIndex.h"
@@ -20,6 +21,7 @@
 #include <core/unblock/unblock.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -365,9 +367,37 @@ namespace Player {
 
         std::optional<Quality> qualityOf(std::string_view key) {
             for (int i = 0; i < QUALITY_COUNT; i++) {
-                if (key == LEVEL_KEYS[i]) {
+                std::string_view expected = LEVEL_KEYS[i];
+                if (key.size() != expected.size()) {
+                    continue;
+                }
+                bool same = true;
+                for (size_t j = 0; j < key.size(); j++) {
+                    if (std::tolower((unsigned char) key[j]) != (unsigned char) expected[j]) {
+                        same = false;
+                        break;
+                    }
+                }
+                if (same) {
                     return (Quality) i;
                 }
+            }
+            return std::nullopt;
+        }
+
+        std::optional<Quality> qualityOfPlayUrl(const PlayUrlInfo& info) {
+            if (auto byLevel = qualityOf(info.level)) {
+                return byLevel;
+            }
+            std::string_view fmt = !info.type.empty() ? std::string_view(info.type)
+                                                      : std::string_view(info.encode_type);
+            int brKbps = info.br > 0 ? (int) (info.br / 1000) : 0;
+            if (AudioProbe::isLosslessFormat(fmt)) {
+                return brKbps >= 1600 ? Quality::Hires : Quality::Lossless;
+            }
+            if (brKbps > 0) {
+                int level = AudioProbe::estimateQuality(fmt, brKbps, 0, 0, 0);
+                return (Quality) std::clamp(level, 0, QUALITY_COUNT - 1);
             }
             return std::nullopt;
         }
@@ -626,14 +656,14 @@ namespace Player {
             return true;
         }
 
-        bool tryHijack(std::int64_t songId, double startAt, bool cloudUnavailableOrTrial) {
+        bool tryHijack(std::int64_t songId, double startAt, Quality targetQuality, bool cloudUnavailableOrTrial) {
             if (songId <= 0 || hijackMode == LocalHijackMode::Off) {
                 return false;
             }
             LocalIndex::HijackPolicy policy = toHijackPolicy(hijackMode);
             for (;;) {
                 std::optional<LocalIndex::HijackMatch> match =
-                        LocalIndex::resolveForPlayback(songId, preferred, policy, cloudUnavailableOrTrial);
+                        LocalIndex::resolveForPlayback(songId, targetQuality, policy, cloudUnavailableOrTrial);
                 if (!match) {
                     break;
                 }
@@ -642,7 +672,7 @@ namespace Player {
                 }
             }
             std::optional<LocalIndex::HijackMatch> fallback =
-                    resolveDownloadFallback(songId, preferred, hijackMode, cloudUnavailableOrTrial, true);
+                    resolveDownloadFallback(songId, targetQuality, hijackMode, cloudUnavailableOrTrial, true);
             if (fallback && openHijacked(*fallback, startAt)) {
                 return true;
             }
@@ -658,7 +688,7 @@ namespace Player {
             if (!SongRights::missing(list[at])) {
                 return false;
             }
-            if (tryHijack(list[at].id, startAt, true)) {
+            if (tryHijack(list[at].id, startAt, preferred, true)) {
                 countLikes(serial, list[at].id);
                 saveQueue();
             } else {
@@ -701,7 +731,7 @@ namespace Player {
                 saveQueue();
                 return;
             }
-            if (tryHijack(id, startAt, false)) {
+            if (tryHijack(id, startAt, preferred, false)) {
                 countLikes(serial, id);
                 saveQueue();
                 return;
@@ -728,9 +758,20 @@ namespace Player {
                                 (!unblock() && !result->source.empty() && result->source != "ncm");
                         bool cloudTrial = !cloudFailed && result->free_trial;
                         bool cloudAlternate = !cloudFailed && !result->source.empty() && result->source != "ncm";
-                        if ((cloudFailed || cloudTrial || cloudAlternate) && tryHijack(list[at].id, begin, true)) {
+                        if ((cloudFailed || cloudTrial || cloudAlternate) &&
+                            tryHijack(list[at].id, begin, preferred, true)) {
                             saveQueue();
                             return;
+                        }
+                        if (!cloudFailed && !cloudTrial && !cloudAlternate &&
+                            hijackMode == LocalHijackMode::QualityMatch) {
+                            if (std::optional<Quality> onlineQuality = qualityOfPlayUrl(*result)) {
+                                Quality effectiveTarget = std::min(preferred, *onlineQuality);
+                                if (tryHijack(list[at].id, begin, effectiveTarget, false)) {
+                                    saveQueue();
+                                    return;
+                                }
+                            }
                         }
                         if (cloudFailed) {
                             skip("这首歌暂时无法播放");
@@ -1094,6 +1135,29 @@ namespace Player {
                             if (cloudOk) {
                                 info = result->urls.front();
                                 cloudOk = !info.url.empty() && !info.free_trial && info.source == "ncm";
+                            }
+                            if (cloudOk && hijackMode == LocalHijackMode::QualityMatch) {
+                                if (std::optional<Quality> onlineQuality = qualityOfPlayUrl(info)) {
+                                    Quality effectiveTarget = std::min(quality, *onlineQuality);
+                                    std::optional<LocalIndex::HijackMatch> match = LocalIndex::resolveForPlayback(
+                                            toId, effectiveTarget, LocalIndex::HijackPolicy::QualityMatch, false);
+                                    if (!match) {
+                                        match = resolveDownloadFallback(toId, effectiveTarget,
+                                                                        LocalHijackMode::QualityMatch, false, true);
+                                    }
+                                    if (match) {
+                                        useLocal = true;
+                                        localHijack = true;
+                                        localDirect = false;
+                                        localPath = match->path;
+                                        localLabel = match->qualityLabel.empty()
+                                                ? LocalIndex::formatQualityLabel(match->qualityLevel)
+                                                : match->qualityLabel;
+                                        if (toLength <= 0.0 && match->durationMs > 0) {
+                                            toLength = (double) match->durationMs;
+                                        }
+                                    }
+                                }
                             }
                             if (!cloudOk) {
                                 if (hijackMode == LocalHijackMode::Off) {

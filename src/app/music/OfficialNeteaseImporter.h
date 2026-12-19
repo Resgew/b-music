@@ -27,7 +27,6 @@ namespace OfficialNeteaseImporter {
 
     struct ImportResult {
         bool available = false;
-        std::vector<std::filesystem::path> downloadDirs;
         std::vector<OfficialTrack> tracks;
         int libraryTrackCount = 0;
         int offlineTrackCount = 0;
@@ -35,7 +34,5 @@ namespace OfficialNeteaseImporter {
     };
 
     std::filesystem::path officialLibraryDirectory();
-    std::vector<std::filesystem::path> cachedDownloadDirectories();
-    std::vector<std::filesystem::path> detectDownloadDirectories();
-    ImportResult load();
+    ImportResult load(const std::filesystem::path& downloadDir);
 }
