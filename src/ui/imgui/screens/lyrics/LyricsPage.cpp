@@ -616,11 +616,6 @@ namespace LyricsPage {
         MenuItems appearanceItems() {
             using namespace LyricsAppearance;
             MenuItems items;
-            for (const auto& [style, label] : {std::pair{Preset::Classic, "经典样式"},
-                                               std::pair{Preset::Fluid, "流体样式"}}) {
-                items.push_back(ActionMenuItem::make(label, 0, [style] { apply(style); })
-                                        ->checkedIf([style] { return preset() == style; }));
-            }
             auto effectItem = [](const Effect& effect) {
                 return ActionMenuItem::make(effect.label, 0,
                                             [effect] { setEffect(effect, !(options().*effect.value)); })
@@ -654,7 +649,6 @@ namespace LyricsPage {
                     lyrics.push_back(effectItem(effect)->enabledIf([] { return !LyricsView::motion(); }));
                 }
             }
-            items.push_back(std::make_shared<SeparatorMenuItem>());
             items.push_back(ActionMenuItem::make("背景", Icon::PALETTE)->nest(backgrounds));
             items.push_back(ActionMenuItem::make("歌词", Icon::LYRICS)->nest(lyrics));
             for (const auto& effect : effects) {
