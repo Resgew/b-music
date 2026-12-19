@@ -461,6 +461,66 @@ namespace {
         SetProcessWorkingSetSizeEx(GetCurrentProcess(), (SIZE_T) -1, (SIZE_T) -1, 0);
     }
 
+    void beginPlatformFrame(bool& lyricsCursor) {
+        ImGui_ImplOpenGL3_NewFrame();
+        lyricsCursor = lyricsCursor || DesktopLyrics::claimCursor();
+        if (!lyricsCursor) {
+            ImGui_ImplWin32_NewFrame();
+            return;
+        }
+        ImGuiIO& io = ImGui::GetIO();
+        ImGuiConfigFlags flags = io.ConfigFlags;
+        io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+        ImGui_ImplWin32_NewFrame();
+        io.ConfigFlags = flags;
+    }
+
+    bool routeLyricsPointer(bool previous) {
+        bool claimed = DesktopLyrics::claimCursor();
+        if (previous || claimed) {
+            ImGuiIO& io = ImGui::GetIO();
+            io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+            io.MouseDelta = ImVec2(0.0f, 0.0f);
+        }
+        return claimed;
+    }
+
+    bool restoreMainPointer(HWND hwnd) {
+        POINT cursor;
+        HWND capture = GetCapture();
+        if (!GetCursorPos(&cursor) || (capture ? capture : WindowFromPoint(cursor)) != hwnd) {
+            return false;
+        }
+        LRESULT hit = capture ? HTCLIENT : SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(cursor.x, cursor.y));
+        if (hit != HTCLIENT) {
+            SendMessageW(hwnd, WM_SETCURSOR, (WPARAM) hwnd, MAKELPARAM(hit, WM_MOUSEMOVE));
+            return false;
+        }
+        if (!ScreenToClient(hwnd, &cursor)) {
+            return false;
+        }
+        ImGuiIO& io = ImGui::GetIO();
+        io.MousePos = ImVec2((float) cursor.x, (float) cursor.y);
+        return !(io.ConfigFlags & ImGuiConfigFlags_NoMouseCursorChange);
+    }
+
+    void restoreMainCursor() {
+        auto id = IDC_ARROW;
+        switch (ImGui::GetMouseCursor()) {
+            case ImGuiMouseCursor_Hand: id = IDC_HAND; break;
+            case ImGuiMouseCursor_TextInput: id = IDC_IBEAM; break;
+            case ImGuiMouseCursor_ResizeEW: id = IDC_SIZEWE; break;
+            case ImGuiMouseCursor_ResizeNS: id = IDC_SIZENS; break;
+            case ImGuiMouseCursor_ResizeNESW: id = IDC_SIZENESW; break;
+            case ImGuiMouseCursor_ResizeNWSE: id = IDC_SIZENWSE; break;
+            default: break;
+        }
+        HCURSOR shape = LoadCursor(nullptr, id);
+        if (GetCursor() != shape) {
+            SetCursor(shape);
+        }
+    }
+
     bool interacted() {
         ImGuiIO& io = ImGui::GetIO();
         if (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f || io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f ||
@@ -708,6 +768,7 @@ namespace ImGuiApp {
             SetWindowPlacement(window.hwnd, &fullPlacement);
         };
 
+        bool lyricsCursor = false;
         auto frame = [&]() {
             ThemeRuntime::commit();
             LyricFonts::sync();
@@ -731,8 +792,7 @@ namespace ImGuiApp {
             }
             MainWindow::setSize(window.width / scale, window.height / scale, window.maximized());
 
-            ImGui_ImplOpenGL3_NewFrame();
-            ImGui_ImplWin32_NewFrame();
+            beginPlatformFrame(lyricsCursor);
             if (window.preparingResize()) {
                 ImGui::GetIO().DisplaySize = ImVec2((float) window.width, (float) window.height);
             }
@@ -750,10 +810,16 @@ namespace ImGuiApp {
             ThemeShaders::frame();
             ThemeEffects::frame();
             DesktopLyrics::frame(dpiScale);
+            bool claimed = routeLyricsPointer(lyricsCursor);
+            bool restoreCursor = lyricsCursor && !claimed && restoreMainPointer(window.hwnd);
+            lyricsCursor = claimed;
             LyricsExport::frame(false);
             UiRender::uiScale = scale / (float) UiRender::guiScale();
             UiRender::begin(ImGui::GetForegroundDrawList());
             NewUi::render(MainWindow::draw);
+            if (restoreCursor) {
+                restoreMainCursor();
+            }
             Page::forgetHidden();
             UiRender::end();
             if (NewUi::caretFrame == NewUi::frameCounter) {
@@ -849,13 +915,19 @@ namespace ImGuiApp {
         };
 
         auto lightFrame = [&]() {
-            ImGui_ImplOpenGL3_NewFrame();
-            ImGui_ImplWin32_NewFrame();
+            bool previous = lyricsCursor;
+            ImGuiMouseCursor cursor = ImGui::GetMouseCursor();
+            beginPlatformFrame(lyricsCursor);
             ImGui::NewFrame();
             Services::poll();
             DesktopLyrics::frame(dpiScale);
+            bool claimed = routeLyricsPointer(lyricsCursor);
+            if (!claimed && !lyricsCursor) {
+                ImGui::SetMouseCursor(cursor);
+            }
             LyricsExport::frame(true);
             ImGui::EndFrame();
+            return previous != lyricsCursor || claimed != lyricsCursor;
         };
         auto nextMain = std::chrono::steady_clock::now();
         auto lastOverlay = std::chrono::steady_clock::now();
@@ -915,9 +987,10 @@ namespace ImGuiApp {
             }
             bool waiting = GImGui != nullptr && GImGui->InputEventsQueue.Size > 0;
             if (!waiting && started < nextMain && (DesktopLyrics::busy() || LyricsExport::running())) {
-                lightFrame();
-                holdUntil(started, frameMs);
-                continue;
+                if (!lightFrame()) {
+                    holdUntil(started, frameMs);
+                    continue;
+                }
             }
             frame();
             if (sinceMs(lastInput) > 20000.0 && sinceMs(lastCompact) > 180000.0) {
