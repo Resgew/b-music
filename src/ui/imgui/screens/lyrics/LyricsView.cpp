@@ -10,6 +10,7 @@
 #include "app/system/Config.h"
 #include "app/system/Notices.h"
 #include "ui/imgui/menu/MenuItems.h"
+#include "ui/imgui/overlay/UiOverlays.h"
 #include "ui/imgui/panel/Icon.h"
 #include "ui/imgui/screens/shell/Page.h"
 #include "ui/imgui/screens/shell/SvgIcon.h"
@@ -22,9 +23,12 @@
 #include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiState.h"
 
+#include "imgui.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <compare>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -65,6 +69,10 @@ namespace LyricsView {
         constexpr int BALANCE_STEPS = 14;
         constexpr const char* LYRIC_MENU = "menu#lyric";
         constexpr float MENU_WIDTH = 176.0f;
+        constexpr float DRAG_THRESHOLD = 5.0f;
+        constexpr float EDGE_SCROLL_BASE = 160.0f;
+        constexpr float EDGE_SCROLL_GAIN = 3.5f;
+        constexpr float EDGE_SCROLL_MAX_OVER = 160.0f;
 
         struct Metrics {
             float size = 32.0f;
@@ -101,6 +109,7 @@ namespace LyricsView {
             float y = 0.0f;
             float width = 0.0f;
             std::string text;
+            bool trailingSpace = false;
             std::vector<Token> tokens;
         };
 
@@ -168,41 +177,297 @@ namespace LyricsView {
             return out;
         }
 
-        void openLyricMenu(int index, bool synced, float x, float y) {
-            if (index < 0 || index >= (int) items.size()) {
+        struct TextPos {
+            int item = -1;
+            bool extra = false;
+            int row = 0;
+            size_t byte = 0;
+
+            auto operator<=>(const TextPos&) const = default;
+        };
+
+        struct VisualRow {
+            int item = -1;
+            bool extra = false;
+            int row = 0;
+            const std::string* text = nullptr;
+            bool trailingSpace = false;
+            float x = 0.0f;
+            float y = 0.0f;
+            float w = 0.0f;
+            float h = 0.0f;
+            int family = 0;
+            float size = 0.0f;
+        };
+
+        struct SelectRect {
+            float x0 = 0.0f;
+            float y0 = 0.0f;
+            float x1 = 0.0f;
+            float y1 = 0.0f;
+        };
+
+        struct Selection {
+            bool pressing = false;
+            bool dragging = false;
+            bool altLocked = false;
+            bool hasRange = false;
+            bool hadSelectionAtPress = false;
+            float pressX = 0.0f;
+            float pressY = 0.0f;
+            int pressItem = -1;
+            TextPos anchor{};
+            TextPos caret{};
+            std::string text;
+            std::vector<SelectRect> bounds;
+        };
+
+        Selection selection;
+
+        void clearSelection() {
+            selection = {};
+        }
+
+        float prefixWidth(const std::string& text, size_t bytes, int family, float size) {
+            if (bytes == 0) {
+                return 0.0f;
+            }
+            if (bytes >= text.size()) {
+                return UiFont::width(text, family, size);
+            }
+            return UiFont::width(text.substr(0, bytes), family, size);
+        }
+
+        size_t byteOffsetAt(const VisualRow& row, float mx) {
+            const std::string& text = *row.text;
+            size_t lo = 0;
+            size_t hi = text.size();
+            while (lo < hi) {
+                size_t mid = (lo + hi) / 2;
+                while (mid > lo && ((unsigned char) text[mid] & 0xC0) == 0x80) {
+                    --mid;
+                }
+                size_t next = mid + 1;
+                while (next < hi && ((unsigned char) text[next] & 0xC0) == 0x80) {
+                    ++next;
+                }
+                float leftW = prefixWidth(text, mid, row.family, row.size);
+                float rightW = prefixWidth(text, next, row.family, row.size);
+                if (mx < row.x + (leftW + rightW) * 0.5f) {
+                    hi = mid;
+                } else {
+                    lo = next;
+                }
+            }
+            return lo;
+        }
+
+        std::vector<VisualRow> collectVisualRows(float x, float y, float w, const Metrics& m) {
+            std::vector<VisualRow> out;
+            float left = x + PAD_X;
+            auto append = [&](int itemIndex, bool isExtra, const Item& item, const std::vector<Row>& rows, float rowH,
+                              int family, float size) {
+                float spanW = item.right ? (w - PAD_X * 2.0f) : 0.0f;
+                float top = y + item.y + browseShown;
+                for (int r = 0; r < (int) rows.size(); r++) {
+                    const Row& row = rows[(size_t) r];
+                    if (row.text.empty()) {
+                        continue;
+                    }
+                    VisualRow vr;
+                    vr.item = itemIndex;
+                    vr.extra = isExtra;
+                    vr.row = r;
+                    vr.text = &row.text;
+                    vr.trailingSpace = row.trailingSpace;
+                    vr.x = left + (spanW > 0.0f ? std::max(0.0f, spanW - row.width) : 0.0f);
+                    vr.y = top + row.y;
+                    vr.w = row.width;
+                    vr.h = rowH;
+                    vr.family = family;
+                    vr.size = size;
+                    out.push_back(vr);
+                }
+            };
+            for (int i = 0; i < (int) items.size(); i++) {
+                const Item& item = items[(size_t) i];
+                if (item.interlude) {
+                    continue;
+                }
+                if (item.credit) {
+                    append(i, false, item, item.rows, m.creditRowH, UiFont::SCROLL_NOTE, m.creditSize);
+                } else if (item.backing) {
+                    append(i, false, item, item.rows, m.backRowH, UiFont::SCROLL_NOTE, m.backSize);
+                    append(i, true, item, item.extra, m.noteRowH, UiFont::SCROLL_NOTE, m.noteSize);
+                } else {
+                    append(i, false, item, item.rows, m.rowH, UiFont::SCROLL_LYRIC, m.size);
+                    append(i, true, item, item.extra, m.extraRowH, UiFont::SCROLL_NOTE, m.extraSize);
+                }
+            }
+            return out;
+        }
+
+        TextPos textPosAt(const std::vector<VisualRow>& rows, float mx, float my, float viewTop, float viewBottom) {
+            if (rows.empty()) {
+                return {};
+            }
+            float cy = std::clamp(my, viewTop, viewBottom);
+            if (cy < rows.front().y && my < rows.front().y) {
+                return {rows.front().item, rows.front().extra, rows.front().row, 0};
+            }
+            if (cy > rows.back().y + rows.back().h && my > rows.back().y + rows.back().h) {
+                return {rows.back().item, rows.back().extra, rows.back().row, rows.back().text->size()};
+            }
+            size_t i = 0;
+            while (i + 1 < rows.size() && cy >= (rows[i].y + rows[i].h + rows[i + 1].y) * 0.5f) {
+                ++i;
+            }
+            return {rows[i].item, rows[i].extra, rows[i].row, byteOffsetAt(rows[i], mx)};
+        }
+
+        void rebuildSelectionText(const std::vector<VisualRow>& rows) {
+            if (selection.anchor == selection.caret) {
+                selection.text.clear();
+                selection.hasRange = false;
                 return;
             }
-            const Item& item = items[(size_t) index];
-            if (item.interlude || item.credit || item.original.empty()) {
+            auto [first, last] = std::minmax(selection.anchor, selection.caret);
+            std::string result;
+            const VisualRow* prev = nullptr;
+            for (const VisualRow& vr : rows) {
+                TextPos rowStart{vr.item, vr.extra, vr.row, 0};
+                TextPos rowEnd{vr.item, vr.extra, vr.row, vr.text->size()};
+                if (rowEnd < first || rowStart > last) {
+                    continue;
+                }
+                size_t b0 = (vr.item == first.item && vr.extra == first.extra && vr.row == first.row)
+                        ? std::min(first.byte, vr.text->size())
+                        : 0;
+                size_t b1 = (vr.item == last.item && vr.extra == last.extra && vr.row == last.row)
+                        ? std::min(last.byte, vr.text->size())
+                        : vr.text->size();
+                if (b1 < b0) {
+                    continue;
+                }
+                if (prev != nullptr) {
+                    if (prev->item == vr.item && prev->extra == vr.extra) {
+                        if (prev->trailingSpace) {
+                            result += ' ';
+                        }
+                    } else {
+                        result += '\n';
+                    }
+                }
+                result.append(*vr.text, b0, b1 - b0);
+                prev = &vr;
+            }
+            selection.text = std::move(result);
+            selection.hasRange = !selection.text.empty();
+        }
+
+        bool hitSelectionBounds(float mx, float my) {
+            for (const SelectRect& rect : selection.bounds) {
+                if (mx >= rect.x0 && mx <= rect.x1 && my >= rect.y0 && my <= rect.y1) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        bool hitVisualRow(const std::vector<VisualRow>& rows, float mx, float my) {
+            for (const VisualRow& vr : rows) {
+                if (mx >= vr.x && mx <= vr.x + vr.w && my >= vr.y && my <= vr.y + vr.h) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        uint32_t white(float alpha);
+
+        void drawRowsSelection(int itemIndex, bool isExtra, const std::vector<Row>& rows, float left, float top,
+                               float rowH, int family, float size, float fade, float viewTop, float viewBottom,
+                               const TextPos& first, const TextPos& last) {
+            for (int r = 0; r < (int) rows.size(); r++) {
+                const Row& row = rows[(size_t) r];
+                if (row.text.empty()) {
+                    continue;
+                }
+                TextPos rowStart{itemIndex, isExtra, r, 0};
+                TextPos rowEnd{itemIndex, isExtra, r, row.text.size()};
+                if (rowEnd < first || rowStart > last) {
+                    continue;
+                }
+                size_t b0 = (itemIndex == first.item && isExtra == first.extra && r == first.row)
+                        ? std::min(first.byte, row.text.size())
+                        : 0;
+                size_t b1 = (itemIndex == last.item && isExtra == last.extra && r == last.row)
+                        ? std::min(last.byte, row.text.size())
+                        : row.text.size();
+                if (b1 <= b0) {
+                    continue;
+                }
+                float rowX = left + alignOf(row);
+                float ry = top + row.y;
+                float x0 = rowX + prefixWidth(row.text, b0, family, size);
+                float x1 = rowX + prefixWidth(row.text, b1, family, size);
+                if (x1 <= x0) {
+                    continue;
+                }
+                UiRender::roundRect(x0 - 1.5f, ry + 1.0f, (x1 - x0) + 3.0f, rowH - 2.0f,
+                                    std::clamp(rowH * 0.16f, 3.0f, 6.0f), white(0.28f * fade));
+                float cy0 = std::max(viewTop, ry);
+                float cy1 = std::min(viewBottom, ry + rowH);
+                if (cy1 > cy0) {
+                    selection.bounds.push_back({x0 - 1.5f, cy0, x1 + 1.5f, cy1});
+                }
+            }
+        }
+
+        void openLyricMenu(int index, bool synced, float x, float y, const std::string& selectedText = {}) {
+            bool hasLine = index >= 0 && index < (int) items.size() && !items[(size_t) index].interlude &&
+                    !items[(size_t) index].credit && !items[(size_t) index].original.empty();
+            if (selectedText.empty() && !hasLine) {
                 return;
             }
             if (volumeOpen) {
                 volumeOpen = false;
             }
-            std::string original = item.original;
-            std::string translation = item.translation;
-            int startMs = item.start;
-            menuLine = index;
+            std::string original = hasLine ? items[(size_t) index].original : std::string();
+            std::string translation = hasLine ? items[(size_t) index].translation : std::string();
+            int startMs = hasLine ? items[(size_t) index].start : 0;
+            menuLine = selectedText.empty() && hasLine ? index : -1;
             NewUi::openMenu(
                     LYRIC_MENU,
-                    [original, translation, startMs, synced] {
+                    [selectedText, hasLine, original, translation, startMs, synced] {
                         MenuItems entries;
-                        entries.push_back(ActionMenuItem::make("复制原文", Icon::COPY, [original] {
-                            UiInput::setClipboard(original);
-                            Notices::add(Notices::Kind::Done, "原文已复制", 1500);
-                        }));
-                        if (!translation.empty()) {
-                            entries.push_back(ActionMenuItem::make("复制译文", Icon::COPY, [translation] {
-                                UiInput::setClipboard(translation);
-                                Notices::add(Notices::Kind::Done, "译文已复制", 1500);
-                            }));
+                        if (!selectedText.empty()) {
+                            entries.push_back(ActionMenuItem::make("复制选中内容", Icon::COPY, [selectedText] {
+                                                  UiInput::setClipboard(selectedText);
+                                                  Notices::add(Notices::Kind::Done, "已复制选中歌词", 1500);
+                                              })->keys("Ctrl+C"));
+                            if (hasLine) {
+                                entries.push_back(std::make_shared<SeparatorMenuItem>());
+                            }
                         }
-                        if (synced) {
-                            std::string stamp = timestampOf(startMs);
-                            entries.push_back(ActionMenuItem::make("复制时间戳", Icon::COPY, [stamp] {
-                                                  UiInput::setClipboard(stamp);
-                                                  Notices::add(Notices::Kind::Done, "时间戳已复制", 1500);
-                                              })->keys(stamp));
+                        if (hasLine) {
+                            entries.push_back(ActionMenuItem::make("复制原文", Icon::COPY, [original] {
+                                UiInput::setClipboard(original);
+                                Notices::add(Notices::Kind::Done, "原文已复制", 1500);
+                            }));
+                            if (!translation.empty()) {
+                                entries.push_back(ActionMenuItem::make("复制译文", Icon::COPY, [translation] {
+                                    UiInput::setClipboard(translation);
+                                    Notices::add(Notices::Kind::Done, "译文已复制", 1500);
+                                }));
+                            }
+                            if (synced) {
+                                std::string stamp = timestampOf(startMs);
+                                entries.push_back(ActionMenuItem::make("复制时间戳", Icon::COPY, [stamp] {
+                                                      UiInput::setClipboard(stamp);
+                                                      Notices::add(Notices::Kind::Done, "时间戳已复制", 1500);
+                                                  })->keys(stamp));
+                            }
                         }
                         return entries;
                     },
@@ -461,6 +726,7 @@ namespace LyricsView {
                     x += tokens[i].width;
                     row.tokens.push_back(tokens[i]);
                 }
+                row.trailingSpace = !row.text.empty() && row.text.back() == ' ';
                 row.text = trimmedRight(row.text);
                 rows.push_back(std::move(row));
             }
@@ -636,6 +902,7 @@ namespace LyricsView {
                 reveal = 0.0f;
                 if (!LyricsFeed::offline()) {
                     closeLyricMenu();
+                    clearSelection();
                 }
             }
             items = std::move(next);
@@ -1078,6 +1345,7 @@ namespace LyricsView {
     void setMotion(bool on) {
         if (on) {
             closeLyricMenu();
+            clearSelection();
         }
         motionState = on ? 1 : 0;
         Config::data()["lyricMode"] = on ? "motion" : "scroll";
@@ -1087,6 +1355,7 @@ namespace LyricsView {
 
     void reset() {
         closeLyricMenu();
+        clearSelection();
         LyricsMotion::reset();
         volumeOpen = false;
         volumeDrag = false;
@@ -1148,6 +1417,7 @@ namespace LyricsView {
             if (items.empty()) {
                 if (!offline) {
                     closeLyricMenu();
+                    clearSelection();
                 }
                 return;
             }
@@ -1178,7 +1448,9 @@ namespace LyricsView {
             }
             float contentHeight = cursor;
 
-            scrollIndex = target;
+            if (offline || !selection.dragging || scrollIndex < 0 || scrollIndex >= (int) items.size()) {
+                scrollIndex = target;
+            }
 
             float anchor = synced ? h * ANCHOR : m.padY * 2.0f;
             float origin = synced && scrollIndex >= 0 ? offsets[(size_t) scrollIndex] : 0.0f;
@@ -1192,12 +1464,25 @@ namespace LyricsView {
                 idle = 0.0f;
                 browse += wheel * m.rowH * WHEEL_ROWS;
             }
+            if (!offline && !blocked && selection.dragging) {
+                if (NewUi::mouseY < y) {
+                    float over = std::min(y - NewUi::mouseY, EDGE_SCROLL_MAX_OVER);
+                    browsing = true;
+                    idle = 0.0f;
+                    browse += (EDGE_SCROLL_BASE + over * EDGE_SCROLL_GAIN) * dt;
+                } else if (NewUi::mouseY > y + h) {
+                    float over = std::min(NewUi::mouseY - (y + h), EDGE_SCROLL_MAX_OVER);
+                    browsing = true;
+                    idle = 0.0f;
+                    browse -= (EDGE_SCROLL_BASE + over * EDGE_SCROLL_GAIN) * dt;
+                }
+            }
             bool menuOpen = !offline && NewUi::menuOwner == LYRIC_MENU;
             if (!menuOpen && !offline) {
                 menuLine = -1;
             }
             if (browsing) {
-                if (!menuOpen) {
+                if (!menuOpen && (offline || (!selection.dragging && !selection.hasRange))) {
                     idle += dt;
                 }
                 float low = h * 0.5f - (anchor + contentHeight - origin);
@@ -1228,6 +1513,149 @@ namespace LyricsView {
             float fadeIn = reveal * alpha;
             int hovered = -1;
             int clicked = -1;
+            std::vector<VisualRow> visualRows;
+            bool altHeld = !offline && ImGui::GetIO().KeyAlt;
+
+            for (size_t i = 0; i < items.size(); i++) {
+                const Item& item = items[i];
+                float top = y + item.y + browseShown;
+                float span = item.interlude ? item.height * item.shown : item.height;
+                float bottom = top + span;
+                bool visible = bottom >= viewTop - m.rowH && top <= viewBottom + m.rowH;
+                float fade = edgeFade(top, bottom, viewTop, viewBottom) * fadeIn;
+                float padY = item.backing ? m.backPadY : m.padY;
+                float hitTop = std::max(viewTop, top - padY);
+                float hitBottom = std::min(viewBottom, top + span + padY);
+                bool over = visible && fade > 0.002f && !blocked && !onToggle && !item.credit && span > 1.0f &&
+                        hitBottom > hitTop && NewUi::hit(x, hitTop, w, hitBottom - hitTop);
+                if (over) {
+                    hovered = (int) i;
+                }
+            }
+
+            if (!offline) {
+                if (blocked) {
+                    clearSelection();
+                } else {
+                    visualRows = collectVisualRows(x, y, w, m);
+                    if (selection.pressing && NewUi::touchScrolling()) {
+                        selection.pressing = false;
+                        selection.dragging = false;
+                        selection.altLocked = false;
+                        selection.pressItem = -1;
+                        selection.hadSelectionAtPress = false;
+                    }
+                    if (!UiInput::focused.empty()) {
+                        clearSelection();
+                    } else if (NewUi::pendingClick && !UiOverlays::blocks(NewUi::mouseX, NewUi::mouseY) &&
+                               (!inside || onToggle)) {
+                        clearSelection();
+                    }
+                    if (!onToggle && inside && NewUi::press(x, y, w, h)) {
+                        if (UiInput::shiftDown() && selection.hasRange && !visualRows.empty()) {
+                            selection.caret = textPosAt(visualRows, NewUi::mouseX, NewUi::mouseY, viewTop, viewBottom);
+                            rebuildSelectionText(visualRows);
+                            selection.pressing = true;
+                            selection.dragging = true;
+                            selection.altLocked = true;
+                            selection.pressItem = -1;
+                            selection.hadSelectionAtPress = true;
+                        } else {
+                            bool hadSel = selection.hasRange;
+                            bool altNow = ImGui::GetIO().KeyAlt;
+                            selection.pressing = true;
+                            selection.altLocked = altNow;
+                            selection.dragging = altNow;
+                            selection.pressX = NewUi::mouseX;
+                            selection.pressY = NewUi::mouseY;
+                            selection.pressItem = hovered;
+                            selection.hadSelectionAtPress = hadSel;
+                            selection.hasRange = false;
+                            selection.text.clear();
+                            selection.bounds.clear();
+                            if (!visualRows.empty()) {
+                                selection.anchor = selection.caret =
+                                        textPosAt(visualRows, NewUi::mouseX, NewUi::mouseY, viewTop, viewBottom);
+                            }
+                        }
+                    }
+                    if (selection.pressing && NewUi::mouseDown) {
+                        if (ImGui::GetIO().KeyAlt) {
+                            selection.altLocked = true;
+                            selection.dragging = true;
+                        }
+                        float dist = std::hypot(NewUi::mouseX - selection.pressX, NewUi::mouseY - selection.pressY);
+                        if (!selection.dragging && dist >= DRAG_THRESHOLD) {
+                            selection.dragging = true;
+                        }
+                        if (selection.dragging && !visualRows.empty()) {
+                            selection.caret = textPosAt(visualRows, NewUi::mouseX, NewUi::mouseY, viewTop, viewBottom);
+                            rebuildSelectionText(visualRows);
+                        }
+                    }
+                    if (selection.pressing && (!NewUi::mouseDown || NewUi::pendingRelease)) {
+                        if (ImGui::GetIO().KeyAlt) {
+                            selection.altLocked = true;
+                        }
+                        float dist = std::hypot(NewUi::mouseX - selection.pressX, NewUi::mouseY - selection.pressY);
+                        bool isSelection = selection.dragging || selection.altLocked || dist >= DRAG_THRESHOLD;
+                        int pressItem = selection.pressItem;
+                        bool hadSel = selection.hadSelectionAtPress;
+                        if (isSelection) {
+                            if (!visualRows.empty()) {
+                                selection.caret =
+                                        textPosAt(visualRows, NewUi::mouseX, NewUi::mouseY, viewTop, viewBottom);
+                                rebuildSelectionText(visualRows);
+                            }
+                            if (!selection.hasRange) {
+                                clearSelection();
+                            }
+                        } else {
+                            bool shouldSeek = !hadSel && synced && pressItem >= 0 && pressItem < (int) items.size() &&
+                                    inside && !onToggle;
+                            clearSelection();
+                            if (shouldSeek) {
+                                clicked = pressItem;
+                            }
+                        }
+                        selection.pressing = false;
+                        selection.dragging = false;
+                        selection.altLocked = false;
+                        selection.pressItem = -1;
+                        selection.hadSelectionAtPress = false;
+                    }
+                    if ((selection.hasRange || selection.pressing) && NewUi::takeEscape()) {
+                        clearSelection();
+                    }
+                    if (UiInput::focused.empty() && !NewUi::capturingShortcut() && UiInput::ctrlDown() &&
+                        !ImGui::GetIO().KeyAlt) {
+                        if (selection.hasRange && !selection.text.empty() &&
+                            ImGui::IsKeyPressed(ImGuiKey_C, false)) {
+                            UiInput::setClipboard(selection.text);
+                            Notices::add(Notices::Kind::Done, "已复制选中歌词", 1500);
+                        }
+                        if (UiOverlays::isEmpty() && !visualRows.empty() && ImGui::IsKeyPressed(ImGuiKey_A, false)) {
+                            const VisualRow& firstRow = visualRows.front();
+                            const VisualRow& lastRow = visualRows.back();
+                            selection.anchor = {firstRow.item, firstRow.extra, firstRow.row, 0};
+                            selection.caret = {lastRow.item, lastRow.extra, lastRow.row, lastRow.text->size()};
+                            rebuildSelectionText(visualRows);
+                        }
+                    }
+                }
+                selection.bounds.clear();
+            }
+
+            TextPos selFirst{};
+            TextPos selLast{};
+            if (!offline && selection.hasRange) {
+                auto [first, last] = std::minmax(selection.anchor, selection.caret);
+                selFirst = first;
+                selLast = last;
+            }
+            bool dragOrAlt = !offline && (selection.dragging || altHeld);
+            bool hasSelRange = !offline && selection.hasRange;
+
             UiRender::scissor(x - PAD_X, y, w + PAD_X * 2.0f, h);
             for (size_t i = 0; i < items.size(); i++) {
                 Item& item = items[i];
@@ -1243,7 +1671,10 @@ namespace LyricsView {
                 bool over = visible && !blocked && !onToggle && !item.credit && span > 1.0f && hitBottom > hitTop &&
                         NewUi::hit(x, hitTop, w, hitBottom - hitTop);
                 bool picked = menuOpen && (int) i == menuLine;
-                item.hover = approach(item.hover, ((synced && over) || picked) ? 1.0f : 0.0f, 14.0f, dt);
+                bool itemSelected = hasSelRange && (int) i >= selFirst.item && (int) i <= selLast.item;
+                item.hover = approach(item.hover,
+                                      ((synced && over && !dragOrAlt && !hasSelRange) || picked) ? 1.0f : 0.0f, 14.0f,
+                                      dt);
                 bool sung = synced && !item.interlude && !item.credit && ms >= (double) item.start &&
                         ms < (double) item.start + (double) item.duration;
                 bool sameStart = synced && !item.interlude && !item.credit && highlight >= 0 &&
@@ -1251,19 +1682,20 @@ namespace LyricsView {
                         (item.duration <= 0 || ms < (double) item.start + (double) item.duration);
                 bool focused = ((int) i == highlight || sung || sameStart) && !item.credit;
                 item.focus = approach(item.focus, focused ? 1.0f : 0.0f, 8.5f, dt);
-                float blurGoal = !options.blur || browsing || !synced || item.credit || over || picked || focused
-                        ? 0.0f : blurFor(distance);
+                bool clearForSelect = itemSelected || (!offline && selection.dragging);
+                float blurGoal = !options.blur || browsing || !synced || item.credit || over || picked || focused ||
+                                clearForSelect
+                        ? 0.0f
+                        : blurFor(distance);
                 item.blur = approach(item.blur, blurGoal, 7.0f, dt);
-                item.dim = approach(item.dim, browsing || !synced || over || picked ? BROWSE : INACTIVE, 6.0f, dt);
+                item.dim = approach(item.dim, browsing || !synced || over || picked || clearForSelect ? BROWSE : INACTIVE,
+                                    6.0f, dt);
                 if (!visible || fade <= 0.002f) {
                     continue;
                 }
                 lineShift = (item.y - item.goal) + (browseShown - (browsing ? browse : 0.0f));
                 rowSpan = item.right ? w - PAD_X * 2.0f : 0.0f;
                 UiFont::setShift(lineShift);
-                if (over) {
-                    hovered = (int) i;
-                }
                 if (item.hover > 0.01f) {
                     float radius = item.backing ? 11.0f : 14.0f;
                     UiRender::roundRect(x - PAD_X * 0.25f, top - padY, w, span + padY * 2.0f, radius,
@@ -1276,12 +1708,22 @@ namespace LyricsView {
                     continue;
                 }
                 if (item.credit) {
+                    if (itemSelected) {
+                        drawRowsSelection((int) i, false, item.rows, left, top, m.creditRowH, UiFont::SCROLL_NOTE,
+                                          m.creditSize, fade, viewTop, viewBottom, selFirst, selLast);
+                    }
                     drawRows(item.rows, left, top, m.creditRowH, UiFont::SCROLL_NOTE, m.creditSize, 0.42f * fade);
                     continue;
                 }
                 bool live = (int) i == highlight || sung || sameStart;
                 float extraAlpha = (item.dim * 0.92f + (0.74f - item.dim * 0.92f) * item.focus) * fade;
                 if (item.backing) {
+                    if (itemSelected) {
+                        drawRowsSelection((int) i, false, item.rows, left, top, m.backRowH, UiFont::SCROLL_NOTE,
+                                          m.backSize, fade, viewTop, viewBottom, selFirst, selLast);
+                        drawRowsSelection((int) i, true, item.extra, left, top, m.noteRowH, UiFont::SCROLL_NOTE,
+                                          m.noteSize, fade, viewTop, viewBottom, selFirst, selLast);
+                    }
                     if (options.words && synced && item.dynamic && item.focus > 0.01f) {
                         drawBack(item, left, top, ms, live, fade, m);
                     } else {
@@ -1289,6 +1731,12 @@ namespace LyricsView {
                     }
                     drawRows(item.extra, left, top, m.noteRowH, UiFont::SCROLL_NOTE, m.noteSize, extraAlpha * 0.82f);
                     continue;
+                }
+                if (itemSelected) {
+                    drawRowsSelection((int) i, false, item.rows, left, top, m.rowH, UiFont::SCROLL_LYRIC, m.size, fade,
+                                      viewTop, viewBottom, selFirst, selLast);
+                    drawRowsSelection((int) i, true, item.extra, left, top, m.extraRowH, UiFont::SCROLL_NOTE,
+                                      m.extraSize, fade, viewTop, viewBottom, selFirst, selLast);
                 }
                 if (options.words && item.dynamic && item.focus > 0.01f) {
                     drawDynamic(item, left, top, ms, live, fade, m);
@@ -1301,17 +1749,27 @@ namespace LyricsView {
             lineShift = 0.0f;
             rowSpan = 0.0f;
             UiFont::setShift(0.0f);
-            if (hovered >= 0) {
-                if (synced) {
+            if (!offline && !blocked) {
+                if (selection.dragging || (!onToggle && inside && altHeld) ||
+                    (!onToggle && hasSelRange && hitSelectionBounds(NewUi::mouseX, NewUi::mouseY))) {
+                    UiCursor::text();
+                } else if (hovered >= 0 && synced && !hasSelRange) {
                     UiCursor::hand();
-                    if (!blocked && !onToggle && NewUi::click(x, y, w, h)) {
-                        clicked = hovered;
-                    }
+                } else if (!onToggle && inside && !synced && hitVisualRow(visualRows, NewUi::mouseX, NewUi::mouseY)) {
+                    UiCursor::text();
                 }
-                if (!blocked && !onToggle && NewUi::rightClick && !items[(size_t) hovered].interlude &&
-                    !items[(size_t) hovered].original.empty()) {
-                    NewUi::rightClick = false;
-                    openLyricMenu(hovered, synced, NewUi::mouseX, NewUi::mouseY);
+                if (!onToggle && NewUi::rightClick) {
+                    if (hasSelRange && !selection.text.empty() && hitSelectionBounds(NewUi::mouseX, NewUi::mouseY)) {
+                        NewUi::rightClick = false;
+                        openLyricMenu(hovered, synced, NewUi::mouseX, NewUi::mouseY, selection.text);
+                    } else if (hovered >= 0 && !items[(size_t) hovered].interlude &&
+                               !items[(size_t) hovered].original.empty()) {
+                        clearSelection();
+                        NewUi::rightClick = false;
+                        openLyricMenu(hovered, synced, NewUi::mouseX, NewUi::mouseY);
+                    } else if (inside) {
+                        clearSelection();
+                    }
                 }
             }
             float k = UiRender::uiScale * UiRender::pixelScale();
@@ -1381,20 +1839,24 @@ namespace LyricsView {
         float dt = std::clamp(LyricsFeed::delta(), 0.0f, 0.05f);
         clock += dt;
         if (w < 60.0f || h < 60.0f) {
+            clearSelection();
             return;
         }
         Metrics m = metricsFor(w);
         if (Lyrics::state() == Lyrics::State::Loading) {
             closeLyricMenu();
+            clearSelection();
             waiting(staged() ? x + w * 0.5f - m.size * 0.5f : x + PAD_X, y + h * (staged() ? 0.48f : ANCHOR), alpha, m);
             return;
         }
         if (Lyrics::state() != Lyrics::State::Ready) {
             closeLyricMenu();
+            clearSelection();
             return;
         }
         if (staged()) {
             closeLyricMenu();
+            clearSelection();
             LyricsMotion::draw(x, y, w, h, alpha);
             return;
         }
