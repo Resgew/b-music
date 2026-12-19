@@ -79,6 +79,7 @@ namespace MiniPlayer {
         float progressHoverFrac = 0.0f;
         int lyricsState = -1;
         int hideTaskbarState = -1;
+        bool hideTaskbarSupported = true;
         float offset = 0.0f;
         float smooth = 0.0f;
         size_t lastRow = (size_t) -1;
@@ -670,5 +671,13 @@ namespace MiniPlayer {
         if (on && next != was) {
             changed = true;
         }
+    }
+
+    bool canHideFromTaskbar() {
+        return hideTaskbarSupported;
+    }
+
+    void setCanHideFromTaskbar(bool supported) {
+        hideTaskbarSupported = supported;
     }
 }

@@ -638,6 +638,18 @@ namespace ImGuiApp {
         bool miniShown = false;
         bool fullFramed = false;
         WINDOWPLACEMENT fullPlacement = {sizeof(fullPlacement)};
+        auto setTaskbarHidden = [&](bool hide) {
+            bool wasHidden = window.skipTaskbar();
+            window.setSkipTaskbar(hide);
+            if (window.skipTaskbar() != wasHidden) {
+                TaskbarControls::restart();
+            }
+        };
+        auto refreshTaskbar = [&]() {
+            if (!window.skipTaskbar()) {
+                TaskbarControls::refresh();
+            }
+        };
         auto applyMini = [&]() {
             int miniW = pixels(MiniPlayer::WIDTH, scale);
             int miniH = pixels(MiniPlayer::height(), scale);
@@ -671,12 +683,7 @@ namespace ImGuiApp {
                 const RECT& area = monitor.rcWork;
                 at.x = std::clamp((int) at.x, (int) area.left, std::max((int) area.left, (int) area.right - miniW));
                 at.y = std::clamp((int) at.y, (int) area.top, std::max((int) area.top, (int) area.bottom - miniH));
-                bool hideBar = MiniPlayer::hideFromTaskbar();
-                bool wasHidden = window.skipTaskbar();
-                window.setSkipTaskbar(hideBar);
-                if (wasHidden && !hideBar) {
-                    TaskbarControls::restart();
-                }
+                setTaskbarHidden(MiniPlayer::hideFromTaskbar());
                 window.setMinimumSize(miniW, miniH);
                 window.place(at.x, at.y, miniW, miniH);
                 SetWindowPos(window.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -690,8 +697,7 @@ namespace ImGuiApp {
             Config::data()["miniY"] = (int) bounds.top;
             Config::save();
             SetWindowPos(window.hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            bool restoreTaskbar = window.skipTaskbar();
-            window.setSkipTaskbar(false);
+            setTaskbarHidden(false);
             window.resizable = true;
             window.setFramed(fullFramed);
             window.setMinimumSize(pixels(MainWindow::MIN_WIDTH, scale), pixels(MainWindow::MIN_HEIGHT, scale));
@@ -700,9 +706,6 @@ namespace ImGuiApp {
                 fullPlacement.showCmd = SW_SHOWNORMAL;
             }
             SetWindowPlacement(window.hwnd, &fullPlacement);
-            if (restoreTaskbar) {
-                TaskbarControls::restart();
-            }
         };
 
         auto frame = [&]() {
@@ -773,9 +776,7 @@ namespace ImGuiApp {
                 shown = true;
                 window.show(startMaximized);
             }
-            if (!window.skipTaskbar()) {
-                TaskbarControls::refresh();
-            }
+            refreshTaskbar();
             if (UiTheme::isLight() != windowLight) {
                 windowLight = UiTheme::isLight();
                 window.setDarkMode(!windowLight);
@@ -892,9 +893,7 @@ namespace ImGuiApp {
                     released = true;
                     releaseMemory();
                 }
-                if (!window.skipTaskbar()) {
-                    TaskbarControls::refresh();
-                }
+                refreshTaskbar();
                 bool exporting = LyricsExport::running();
                 if (exporting ||
                     (DesktopLyrics::enabled() && (DesktopLyrics::busy() || sinceMs(lastOverlay) >= IDLE_FRAME_MS))) {

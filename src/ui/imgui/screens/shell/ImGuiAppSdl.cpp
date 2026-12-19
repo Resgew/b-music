@@ -263,6 +263,7 @@ namespace ImGuiApp {
         window.makeCurrent();
         window.setVsync(true);
         window.setMinimumSize(pixels(MainWindow::MIN_WIDTH, scale), pixels(MainWindow::MIN_HEIGHT, scale));
+        MiniPlayer::setCanHideFromTaskbar(window.canSkipTaskbar());
 
         IMGUI_CHECKVERSION();
         ImGui::CreateContext();
@@ -323,7 +324,7 @@ namespace ImGuiApp {
                     SDL_SetWindowBordered(window.window, false);
                     SDL_SetWindowResizable(window.window, false);
                 }
-                window.setSkipTaskbar(MiniPlayer::hideFromTaskbar());
+                window.setSkipTaskbar(MiniPlayer::canHideFromTaskbar() && MiniPlayer::hideFromTaskbar());
                 SDL_SetWindowAlwaysOnTop(window.window, true);
                 window.setMinimumSize(miniW, miniH);
                 window.resize(miniW, miniH);

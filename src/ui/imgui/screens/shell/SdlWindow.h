@@ -57,6 +57,7 @@ public:
     void setTitle(const std::string& title);
     void setSkipTaskbar(bool hide);
     bool skipTaskbar() const;
+    bool canSkipTaskbar() const;
     bool pumpMessages();
     void swap();
     void setVsync(bool on);

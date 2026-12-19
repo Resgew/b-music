@@ -72,6 +72,13 @@ namespace SettingsScreen {
         constexpr float HOTKEY_STATUS_W = 76.0f;
         constexpr float HOTKEY_STATUS_FROM = 540.0f;
         constexpr const char* HOTKEY_TAKEN = "热键被占用";
+#if defined(__APPLE__)
+        constexpr const char* MINI_HIDE_TASKBAR_HINT = "开启后进入迷你模式将隐藏程序坞图标、菜单栏与 Cmd+Tab 入口";
+#elif defined(_WIN32)
+        constexpr const char* MINI_HIDE_TASKBAR_HINT = "开启后进入迷你模式将隐藏任务栏图标，可通过置顶迷你窗口恢复";
+#else
+        constexpr const char* MINI_HIDE_TASKBAR_HINT = "开启后进入迷你模式将隐藏任务栏图标，仅在 X11 会话下生效";
+#endif
 
         enum Section {
             SECTION_PLAYBACK,
@@ -124,7 +131,7 @@ namespace SettingsScreen {
             return !showing && widget.showing();
         }
 
-        void toggle(const std::string& id, std::function<bool()> read, std::function<void(bool)> write, float rowY,
+        bool toggle(const std::string& id, std::function<bool()> read, std::function<void(bool)> write, float rowY,
                     bool blocked) {
             auto flag = std::make_shared<FlagBinding>(id, std::move(read), std::move(write));
             ToggleWidget widget(id, flag, true);
@@ -132,6 +139,7 @@ namespace SettingsScreen {
                     .hitArea(mainX(), rowY, mainW(), Page::ROW_H)
                     .block(blocked);
             widget.paint();
+            return widget.hovered();
         }
 
         bool action(const std::string& id, const std::string& text, int glyph, float rowY, bool blocked) {
@@ -830,12 +838,17 @@ namespace SettingsScreen {
             toggle(
                     "settings#miniLyrics", [] { return MiniPlayer::showLyrics(); },
                     [](bool on) { MiniPlayer::setShowLyrics(on); }, y, blocked);
+            if (!MiniPlayer::canHideFromTaskbar()) {
+                return;
+            }
             y += Page::ROW_H;
 
             Page::label("在任务栏或程序坞隐藏", y);
-            toggle(
-                    "settings#miniHideTaskbar", [] { return MiniPlayer::hideFromTaskbar(); },
-                    [](bool on) { MiniPlayer::setHideFromTaskbar(on); }, y, blocked);
+            if (toggle(
+                        "settings#miniHideTaskbar", [] { return MiniPlayer::hideFromTaskbar(); },
+                        [](bool on) { MiniPlayer::setHideFromTaskbar(on); }, y, blocked)) {
+                Page::tooltip(MINI_HIDE_TASKBAR_HINT, mainX(), y, mainW(), Page::ROW_H);
+            }
         }
 
         void closeRows(float y, bool blocked) {
@@ -1043,7 +1056,7 @@ namespace SettingsScreen {
             }
             groups.push_back({"主题效果", 2, themeEffectRows});
             groups.push_back({"窗口和侧栏", 3, windowRows});
-            groups.push_back({"迷你模式", 2, miniPlayerRows});
+            groups.push_back({"迷你模式", MiniPlayer::canHideFromTaskbar() ? 2 : 1, miniPlayerRows});
             groups.push_back({"侧栏项目", (int) Appearance::sidebarItems().size(), sidebarRows});
             if (revealTools) {
                 revealTools = false;

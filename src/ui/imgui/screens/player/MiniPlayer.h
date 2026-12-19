@@ -18,4 +18,6 @@ namespace MiniPlayer {
     void setShowLyrics(bool on);
     bool hideFromTaskbar();
     void setHideFromTaskbar(bool on);
+    bool canHideFromTaskbar();
+    void setCanHideFromTaskbar(bool supported);
 }
