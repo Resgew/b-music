@@ -12,6 +12,7 @@
 #include "ui/imgui/screens/account/LoginDialog.h"
 #include "ui/imgui/screens/lyrics/LyricsAppearance.h"
 #include "ui/imgui/screens/lyrics/LyricsView.h"
+#include "ui/imgui/screens/music/MusicMenus.h"
 #include "ui/imgui/screens/music/MusicRows.h"
 #include "ui/imgui/screens/player/PlayerBar.h"
 #include "ui/imgui/screens/player/QueuePanel.h"
@@ -78,6 +79,7 @@ namespace LyricsPage {
         constexpr float TIME_H = 22.0f;
         constexpr float CONTROLS_GAP = 14.0f;
         constexpr float CONTROLS_H = 36.0f;
+        constexpr float CONTROLS_HALF = 84.0f;
         constexpr float TRACK = 5.0f;
         constexpr float TRACK_HOVER = 8.0f;
         constexpr float TRACK_HIT = 18.0f;
@@ -394,6 +396,9 @@ namespace LyricsPage {
             if (hovered || seekDrag.active) {
                 UiCursor::hand();
             }
+            if (hovered && NewUi::rightClick) {
+                NewUi::rightClick = false;
+            }
             double shownTime = seekDrag.active ? seekDrag.value * duration : position;
             std::string elapsed = PlayerBar::clock(shownTime);
             std::string total = PlayerBar::clock(duration);
@@ -420,6 +425,9 @@ namespace LyricsPage {
             if (hovered) {
                 UiCursor::hand();
                 Page::tooltip(liked ? "取消喜欢" : "喜欢", x, y, 30.0f, 30.0f);
+                if (NewUi::rightClick) {
+                    NewUi::rightClick = false;
+                }
             }
             if (!blocked && NewUi::click(x, y, 30.0f, 30.0f)) {
                 UiSound::request(UiSound::TICK);
@@ -509,6 +517,11 @@ namespace LyricsPage {
             UiRender::shadow(coverX, coverY + shown * 0.03f, shown, shown, COVER_RADIUS, shown * 0.09f, shown * 0.04f,
                              UiRender::color(0, 0, 0, 90));
             artworkCard(song.cover, coverX, coverY, size, shown, dt);
+            if (!blocked && NewUi::rightClick && NewUi::hit(coverX, coverY, shown, shown)) {
+                NewUi::rightClick = false;
+                NewUi::closeMenu();
+                MusicMenus::song(song, 0, NewUi::mouseX, NewUi::mouseY);
+            }
             float left = cx - size * 0.5f;
             float textTop = top + size + COVER_GAP;
             float room = size - 36.0f;
@@ -530,6 +543,10 @@ namespace LyricsPage {
             seekBar(left, seekY, size, blocked);
             float controlsY = seekY + TRACK + TIME_H + CONTROLS_GAP + CONTROLS_H * 0.5f;
             PlayerBar::controls("lyrics", cx, controlsY, blocked, white(0.72f), white(1.0f));
+            if (!blocked && NewUi::rightClick &&
+                NewUi::hit(cx - CONTROLS_HALF, controlsY - CONTROLS_H * 0.5f, CONTROLS_HALF * 2.0f, CONTROLS_H)) {
+                NewUi::rightClick = false;
+            }
             if (Lyrics::state() == Lyrics::State::Failed) {
                 const std::string text = "歌词加载失败 点此重试";
                 float textW = UiFont::width(text, UiFont::MEDIUM, TIME_SIZE);
@@ -539,6 +556,9 @@ namespace LyricsPage {
                 UiRender::textLine(text, tx, ty, 18.0f, white(hovered ? 0.85f : 0.5f), UiFont::MEDIUM, TIME_SIZE);
                 if (hovered) {
                     UiCursor::hand();
+                    if (NewUi::rightClick) {
+                        NewUi::rightClick = false;
+                    }
                 }
                 if (!blocked && NewUi::click(tx, ty, textW, 18.0f)) {
                     Lyrics::retry();
@@ -567,6 +587,10 @@ namespace LyricsPage {
                 UiSelection::textLine(artist, MARGIN, cy + 1.0f, 20.0f, white(0.6f), UiFont::MEDIUM, DOCK_ARTIST);
             }
             PlayerBar::controls("lyrics", w * 0.5f, cy, blocked, white(0.72f), white(1.0f));
+            if (!blocked && NewUi::rightClick &&
+                NewUi::hit(w * 0.5f - CONTROLS_HALF, cy - CONTROLS_H * 0.5f, CONTROLS_HALF * 2.0f, CONTROLS_H)) {
+                NewUi::rightClick = false;
+            }
             LyricsView::railRow(w - MARGIN + 6.0f, cy, blocked);
         }
 
@@ -616,11 +640,6 @@ namespace LyricsPage {
         MenuItems appearanceItems() {
             using namespace LyricsAppearance;
             MenuItems items;
-            for (const auto& [style, label] : {std::pair{Preset::Classic, "经典样式"},
-                                               std::pair{Preset::Fluid, "流体样式"}}) {
-                items.push_back(ActionMenuItem::make(label, 0, [style] { apply(style); })
-                                        ->checkedIf([style] { return preset() == style; }));
-            }
             auto effectItem = [](const Effect& effect) {
                 return ActionMenuItem::make(effect.label, 0,
                                             [effect] { setEffect(effect, !(options().*effect.value)); })
@@ -654,7 +673,6 @@ namespace LyricsPage {
                     lyrics.push_back(effectItem(effect)->enabledIf([] { return !LyricsView::motion(); }));
                 }
             }
-            items.push_back(std::make_shared<SeparatorMenuItem>());
             items.push_back(ActionMenuItem::make("背景", Icon::PALETTE)->nest(backgrounds));
             items.push_back(ActionMenuItem::make("歌词", Icon::LYRICS)->nest(lyrics));
             for (const auto& effect : effects) {
@@ -663,27 +681,6 @@ namespace LyricsPage {
                 }
             }
             return items;
-        }
-
-        void appearanceButton(bool blocked) {
-            float y = (MainWindow::TITLE_HEIGHT - CLOSE_SIZE) * 0.5f;
-            auto cell = SvgIcon::cell(50.0f, y, CLOSE_SIZE, 16.0f);
-            MainWindow::claimTitle(cell.x, cell.y, cell.box, cell.box);
-            constexpr auto owner = "lyrics#appearance";
-            bool hovered = !blocked && NewUi::hit(cell.x, cell.y, cell.box, cell.box);
-            float lit = UiState::motion(owner, hovered || NewUi::menuOwner == owner ? 1.0f : 0.0f, 18.0f);
-            if (lit > 0.01f) {
-                UiRender::roundRect(cell.x, cell.y, cell.box, cell.box, 8.0f, white(0.12f * lit));
-            }
-            SvgIcon::draw(SvgIcon::Shape::Settings, cell.cx, cell.cy, cell.icon, white(0.62f + 0.38f * lit));
-            if (hovered) {
-                UiCursor::hand();
-                Page::tooltip("全屏播放器样式", cell.x, cell.y, cell.box, cell.box);
-            }
-            if (!blocked && NewUi::click(cell.x, cell.y, cell.box, cell.box)) {
-                UiSound::request(UiSound::TICK);
-                NewUi::openMenu(owner, appearanceItems, cell.x, cell.y + cell.box + 6.0f, 198.0f);
-            }
         }
     }
 
@@ -768,6 +765,7 @@ namespace LyricsPage {
         float top = std::max(MainWindow::TITLE_HEIGHT + 4.0f, (h - groupH) * 0.5f);
         stage = approach(stage, LyricsView::staged() ? 1.0f : 0.0f, 9.0f, dt);
         float eased = smoothstep(stage);
+        bool transitioning = eased > 0.001f && eased < 0.999f;
         float pageAlpha = UiRender::alphaMul;
         if (eased < 0.999f) {
             UiRender::alphaMul = pageAlpha * (1.0f - eased);
@@ -788,7 +786,12 @@ namespace LyricsPage {
             LyricsView::draw(viewX, viewY, viewW, viewH, split, blocked);
         }
         closeButton(blocked);
-        appearanceButton(blocked);
+        if (!blocked && !transitioning && !seekDrag.active && NewUi::rightClick &&
+            NewUi::hit(0.0f, MainWindow::TITLE_HEIGHT, w, h - MainWindow::TITLE_HEIGHT)) {
+            NewUi::rightClick = false;
+            NewUi::closeMenu();
+            NewUi::openMenu("lyrics#appearance", appearanceItems, NewUi::mouseX, NewUi::mouseY, 198.0f);
+        }
         UiRender::offsetY = savedOffset;
         UiRender::alphaMul = savedAlpha;
     }

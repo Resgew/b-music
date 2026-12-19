@@ -4,7 +4,6 @@
 
 namespace LyricsAppearance {
     enum class Background { Classic, Fluid, Solid };
-    enum class Preset { Classic, Fluid, Custom };
     enum class Part { Background, Lyrics, Cover };
 
     struct Options {
@@ -15,8 +14,6 @@ namespace LyricsAppearance {
         bool spring = true;
         bool blur = true;
         bool coverSpring = true;
-
-        bool operator==(const Options&) const = default;
     };
 
     struct Effect {
@@ -46,8 +43,6 @@ namespace LyricsAppearance {
     }
 
     Options options();
-    Preset preset();
-    void apply(Preset value);
     void setBackground(Background value);
     void setEffect(const Effect& effect, bool enabled);
 }

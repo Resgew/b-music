@@ -267,15 +267,6 @@ namespace SettingsScreen::detail {
                      using namespace LyricsAppearance;
                      std::vector<Row> rows = {
                              Row::select(
-                                     "settings#lyricPreset", "全屏播放器样式",
-                                     [] {
-                                         return ModeBinding::mapped<Preset>(
-                                                 "settings#lyricPreset", preset, apply,
-                                                 {{Preset::Classic, "经典样式"}, {Preset::Fluid, "流体样式"}},
-                                                 "自定义");
-                                     },
-                                     "全屏 样式 经典 流体 预设 preset style"),
-                             Row::select(
                                      "settings#lyricBackground", "全屏背景",
                                      [] {
                                          return ModeBinding::mapped<Background>(
