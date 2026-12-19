@@ -4,6 +4,7 @@
 #include "app/music/Account.h"
 #include "app/music/Downloads.h"
 #include "app/music/Library.h"
+#include "app/music/LocalIndex.h"
 #include "app/music/MusicSearch.h"
 #include "app/player/Player.h"
 #include "ui/imgui/screens/account/LoginDialog.h"
@@ -507,14 +508,16 @@ namespace MusicRows {
         }
         if (item.song > 0 && item.track && !item.local) {
             float downloadX = limit - GLYPH_HIT * 0.5f;
-            bool saved = Downloads::downloaded(item.song);
+            bool downloaded = Downloads::downloaded(item.song);
+            bool saved = downloaded || LocalIndex::hasLocal(item.song);
             bool waiting = !saved && Downloads::pending(item.song);
             bool overDownload =
                     !blocked && NewUi::hit(downloadX - GLYPH_HIT * 0.5f, cy - GLYPH_HIT * 0.5f, GLYPH_HIT, GLYPH_HIT);
             if (saved) {
                 UiWidgets::icon(Ui::glyph(Icon::CHECK), downloadX, cy, UiTheme::accentText(), 11.0f);
                 if (overDownload) {
-                    Page::tooltip("已下载", downloadX - GLYPH_HIT * 0.5f, cy - GLYPH_HIT * 0.5f, GLYPH_HIT, GLYPH_HIT);
+                    Page::tooltip(downloaded ? "已下载" : "本地已有", downloadX - GLYPH_HIT * 0.5f,
+                                  cy - GLYPH_HIT * 0.5f, GLYPH_HIT, GLYPH_HIT);
                 }
             } else if (waiting) {
                 UiWidgets::icon(Ui::glyph(Icon::DOWNLOAD), downloadX, cy, UiTheme::accentText(), 11.0f);

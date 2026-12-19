@@ -3,9 +3,12 @@
 #include "app/music/Comments.h"
 #include "app/music/Downloads.h"
 #include "app/music/Library.h"
+#include "app/music/LocalIndex.h"
 #include "app/music/MusicSearch.h"
 #include "app/music/SongInfo.h"
 #include "app/player/Player.h"
+#include "app/system/Platform.h"
+#include "app/system/Text.h"
 #include "ui/imgui/panel/Icon.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiRender.h"
@@ -241,12 +244,22 @@ namespace SongPage {
                 }
             }
             float extraX = x + playW + BUTTON_GAP + likeW + BUTTON_GAP;
-            bool saved = Downloads::downloaded(song.id);
-            std::string download = saved ? "已下载" : Downloads::pending(song.id) ? "下载中" : "下载";
-            float downloadW = Page::buttonWidth("已下载", Icon::DOWNLOAD);
+            bool downloaded = Downloads::downloaded(song.id);
+            bool saved = downloaded || LocalIndex::hasLocal(song.id);
+            bool pending = !saved && Downloads::pending(song.id);
+            std::string download = downloaded ? "已下载" : saved ? "本地已有" : pending ? "下载中" : "下载";
+            float downloadW =
+                    std::max(Page::buttonWidth("已下载", Icon::CHECK), Page::buttonWidth("本地已有", Icon::CHECK));
             if (Page::button("song#download", download, extraX, actionsY, downloadW, false,
                              blocked || (locked && !saved), saved ? Icon::CHECK : Icon::DOWNLOAD, BUTTON_H)) {
-                Downloads::add(song);
+                if (saved && !downloaded) {
+                    std::string path = LocalIndex::bestPath(song.id);
+                    if (!path.empty()) {
+                        Platform::reveal(Text::toPath(path));
+                    }
+                } else {
+                    Downloads::add(song);
+                }
             }
             extraX += downloadW + BUTTON_GAP;
             const std::string share = "分享";

@@ -6,6 +6,7 @@
 #include "app/music/Comments.h"
 #include "app/music/Downloads.h"
 #include "app/music/Library.h"
+#include "app/music/LocalIndex.h"
 #include "app/music/Playlists.h"
 #include "app/music/Shelf.h"
 #include "app/player/Player.h"
@@ -59,7 +60,14 @@ namespace MusicMenus {
             if (!song.file.empty()) {
                 return song.file;
             }
-            return song.id > 0 ? Downloads::pathOf(song.id) : std::string();
+            if (song.id <= 0) {
+                return std::string();
+            }
+            std::string path = LocalIndex::bestPath(song.id);
+            if (!path.empty()) {
+                return path;
+            }
+            return Downloads::pathOf(song.id);
         }
 
         std::string shareLink(Share::Kind kind, std::int64_t id) {
