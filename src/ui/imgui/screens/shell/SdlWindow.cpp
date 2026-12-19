@@ -11,6 +11,18 @@
 
 #include <algorithm>
 
+#if defined(__APPLE__)
+#include "ui/imgui/screens/shell/SdlWindowMac.h"
+#elif !defined(_WIN32)
+#include <dlfcn.h>
+#if __has_include(<X11/Xlib.h>)
+#define BMS_HAS_X11_HEADERS 1
+#include <X11/Xlib.h>
+#else
+#define BMS_HAS_X11_HEADERS 0
+#endif
+#endif
+
 namespace {
     std::vector<SdlWindow*> windows;
     bool quitting = false;
@@ -77,6 +89,64 @@ namespace {
             default: break;
         }
     }
+
+#if !defined(_WIN32) && !defined(__APPLE__)
+    bool setX11SkipTaskbar(SDL_Window* window, bool hide) {
+#if !BMS_HAS_X11_HEADERS
+        (void) window;
+        (void) hide;
+        return false;
+#else
+        SDL_PropertiesID props = SDL_GetWindowProperties(window);
+        auto* display =
+                static_cast<Display*>(SDL_GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr));
+        Sint64 xwindow = SDL_GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
+        if (display == nullptr || xwindow == 0) {
+            return false;
+        }
+        static void* lib = nullptr;
+        if (lib == nullptr) {
+            lib = dlopen("libX11.so.6", RTLD_LAZY | RTLD_LOCAL);
+        }
+        if (lib == nullptr) {
+            return false;
+        }
+        using AtomFn = Atom (*)(Display*, const char*, Bool);
+        using RootFn = Window (*)(Display*);
+        using SendFn = Status (*)(Display*, Window, Bool, long, XEvent*);
+        using FlushFn = int (*)(Display*);
+        auto intern = reinterpret_cast<AtomFn>(dlsym(lib, "XInternAtom"));
+        auto rootWindow = reinterpret_cast<RootFn>(dlsym(lib, "XDefaultRootWindow"));
+        auto sendEvent = reinterpret_cast<SendFn>(dlsym(lib, "XSendEvent"));
+        auto flush = reinterpret_cast<FlushFn>(dlsym(lib, "XFlush"));
+        if (intern == nullptr || rootWindow == nullptr || sendEvent == nullptr || flush == nullptr) {
+            return false;
+        }
+        Atom wmState = intern(display, "_NET_WM_STATE", False);
+        Atom skipTaskbarAtom = intern(display, "_NET_WM_STATE_SKIP_TASKBAR", False);
+        Atom skipPagerAtom = intern(display, "_NET_WM_STATE_SKIP_PAGER", False);
+        if (wmState == None || skipTaskbarAtom == None) {
+            return false;
+        }
+        XEvent ev{};
+        ev.xclient.type = ClientMessage;
+        ev.xclient.display = display;
+        ev.xclient.window = static_cast<Window>(xwindow);
+        ev.xclient.message_type = wmState;
+        ev.xclient.format = 32;
+        ev.xclient.data.l[0] = hide ? 1L : 0L;
+        ev.xclient.data.l[1] = static_cast<long>(skipTaskbarAtom);
+        ev.xclient.data.l[2] = static_cast<long>(skipPagerAtom);
+        ev.xclient.data.l[3] = 1L;
+        constexpr long mask = SubstructureRedirectMask | SubstructureNotifyMask;
+        if (sendEvent(display, rootWindow(display), False, mask, &ev) == 0) {
+            return false;
+        }
+        flush(display);
+        return true;
+#endif
+    }
+#endif
 }
 
 SdlWindow::~SdlWindow() {
@@ -263,6 +333,41 @@ void SdlWindow::setTitle(const std::string& title) {
     if (window != nullptr) {
         SDL_SetWindowTitle(window, title.c_str());
     }
+}
+
+void SdlWindow::setSkipTaskbar(bool hide) {
+    if (window == nullptr || taskbarHidden == hide) {
+        return;
+    }
+    bool ok = false;
+#if defined(__APPLE__)
+    void* cocoa = SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr);
+    ok = SdlWindowMac::setDockHidden(hide, cocoa);
+#elif !defined(_WIN32)
+    ok = setX11SkipTaskbar(window, hide);
+#endif
+    if (ok) {
+        taskbarHidden = hide;
+    }
+}
+
+bool SdlWindow::skipTaskbar() const {
+    return taskbarHidden;
+}
+
+bool SdlWindow::canSkipTaskbar() const {
+#if defined(__APPLE__)
+    return window != nullptr;
+#elif !defined(_WIN32) && BMS_HAS_X11_HEADERS
+    if (window == nullptr) {
+        return false;
+    }
+    SDL_PropertiesID props = SDL_GetWindowProperties(window);
+    return SDL_GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr) != nullptr &&
+            SDL_GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0) != 0;
+#else
+    return false;
+#endif
 }
 
 void SdlWindow::handle(SDL_Event& event) {

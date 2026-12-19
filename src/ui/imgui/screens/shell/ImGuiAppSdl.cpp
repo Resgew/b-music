@@ -28,6 +28,8 @@
 #include "app/system/Services.h"
 
 #include "ui/imgui/gl/UiGL.h"
+#include "ui/imgui/menu/MenuItem.h"
+#include "ui/imgui/menu/MenuItems.h"
 #include "ui/imgui/panel/NewUi.h"
 #include "ui/imgui/panel/Notifications.h"
 #include "ui/imgui/panel/UiFont.h"
@@ -49,7 +51,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <functional>
+#include <memory>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -152,6 +157,75 @@ namespace {
     }
 }
 
+#if defined(__APPLE__)
+#include "ui/imgui/screens/shell/SdlWindowMac.h"
+
+namespace {
+    void buildMacEntries(const MenuItems& items, std::vector<SdlWindowMac::NativeMenuEntry>& out,
+                         std::vector<std::shared_ptr<MenuItem>>& actions) {
+        for (const std::shared_ptr<MenuItem>& item : items) {
+            if (item == nullptr) {
+                continue;
+            }
+            SdlWindowMac::NativeMenuEntry entry;
+            if (item->itemSeparator()) {
+                entry.separator = true;
+                out.push_back(std::move(entry));
+                continue;
+            }
+            entry.text = item->itemText();
+            entry.enabled = item->itemEnabled();
+            MenuItems children = item->itemChildren();
+            if (!children.empty()) {
+                buildMacEntries(children, entry.children, actions);
+            } else {
+                actions.push_back(item);
+                entry.actionId = (int) actions.size();
+            }
+            out.push_back(std::move(entry));
+        }
+    }
+
+    void runNativeMenu(const std::function<MenuItems()>& builder) {
+        if (!builder) {
+            return;
+        }
+        bool hasAnchor = false;
+        double anchorX = 0.0;
+        double anchorY = 0.0;
+        while (true) {
+            MenuItems items = builder();
+            if (items.empty()) {
+                ActionMenuItem::resetConfirmation();
+                break;
+            }
+            std::vector<SdlWindowMac::NativeMenuEntry> entries;
+            std::vector<std::shared_ptr<MenuItem>> actions;
+            buildMacEntries(items, entries, actions);
+            if (actions.empty()) {
+                ActionMenuItem::resetConfirmation();
+                break;
+            }
+            int chosen = SdlWindowMac::popupMenu(entries, hasAnchor, &anchorX, &anchorY);
+            hasAnchor = true;
+            if (chosen <= 0 || (size_t) chosen > actions.size()) {
+                ActionMenuItem::resetConfirmation();
+                break;
+            }
+            std::shared_ptr<MenuItem> picked = actions[(size_t) (chosen - 1)];
+            auto* actionItem = dynamic_cast<ActionMenuItem*>(picked.get());
+            bool needsConfirm = actionItem != nullptr && actionItem->confirm && !actionItem->armed();
+            picked->itemRun();
+            if (needsConfirm && actionItem->armed()) {
+                continue;
+            }
+            ActionMenuItem::resetConfirmation();
+            break;
+        }
+    }
+}
+#endif
+
 namespace ImGuiApp {
 
     int run() {
@@ -189,6 +263,7 @@ namespace ImGuiApp {
         window.makeCurrent();
         window.setVsync(true);
         window.setMinimumSize(pixels(MainWindow::MIN_WIDTH, scale), pixels(MainWindow::MIN_HEIGHT, scale));
+        MiniPlayer::setCanHideFromTaskbar(window.canSkipTaskbar());
 
         IMGUI_CHECKVERSION();
         ImGui::CreateContext();
@@ -199,6 +274,16 @@ namespace ImGuiApp {
         Appearance::load();
         ThemeShaders::startup();
         MainWindow::init();
+#if defined(__APPLE__)
+        std::function<MenuItems()> pendingNativeMenu;
+        NewUi::hooks.openMenu = [&](const std::string&, std::function<MenuItems()> items, float, float) {
+            if (!MiniPlayer::active()) {
+                return false;
+            }
+            pendingNativeMenu = std::move(items);
+            return true;
+        };
+#endif
         Services::start();
         MediaControls::start(nullptr);
         window.imguiContext = ImGui::GetCurrentContext();
@@ -238,8 +323,9 @@ namespace ImGuiApp {
                     window.resizable = false;
                     SDL_SetWindowBordered(window.window, false);
                     SDL_SetWindowResizable(window.window, false);
-                    SDL_SetWindowAlwaysOnTop(window.window, true);
                 }
+                window.setSkipTaskbar(MiniPlayer::canHideFromTaskbar() && MiniPlayer::hideFromTaskbar());
+                SDL_SetWindowAlwaysOnTop(window.window, true);
                 window.setMinimumSize(miniW, miniH);
                 window.resize(miniW, miniH);
                 return;
@@ -249,6 +335,7 @@ namespace ImGuiApp {
             }
             miniShown = false;
             SDL_SetWindowAlwaysOnTop(window.window, false);
+            window.setSkipTaskbar(false);
             window.resizable = true;
             window.framed = fullFramed;
             SDL_SetWindowResizable(window.window, true);
@@ -343,6 +430,25 @@ namespace ImGuiApp {
                 MainWindow::closeRequested = false;
                 window.close();
             }
+#if defined(__APPLE__)
+            if (!MiniPlayer::active()) {
+                pendingNativeMenu = nullptr;
+            }
+            if (pendingNativeMenu && !ImGui::GetIO().MouseDown[ImGuiMouseButton_Right]) {
+                auto builder = std::move(pendingNativeMenu);
+                pendingNativeMenu = nullptr;
+                runNativeMenu(builder);
+                ImGuiIO& io = ImGui::GetIO();
+                io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+                io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+                io.AddMouseButtonEvent(ImGuiMouseButton_Middle, false);
+                NewUi::mouseDown = false;
+                NewUi::pendingClick = false;
+                NewUi::pendingRelease = false;
+                NewUi::rightClick = false;
+                NewUi::middleClick = false;
+            }
+#endif
             if (MiniPlayer::takeChange()) {
                 applyMini();
             }
@@ -355,6 +461,9 @@ namespace ImGuiApp {
         window.onClose = [&]() {
             if (Appearance::rememberWindow() && window.visible() && !MiniPlayer::active()) {
                 storeWindow(window, scale);
+            }
+            if (window.skipTaskbar()) {
+                window.setSkipTaskbar(false);
             }
             window.hide();
             exiting = true;
@@ -406,6 +515,7 @@ namespace ImGuiApp {
             }
         }
 
+        NewUi::hooks.openMenu = nullptr;
         window.onClose = nullptr;
         Config::save();
 
@@ -424,6 +534,9 @@ namespace ImGuiApp {
         Services::stop();
         window.shutdownImGui();
         ImGui::DestroyContext();
+        if (window.skipTaskbar()) {
+            window.setSkipTaskbar(false);
+        }
         window.destroy();
         SDL_Quit();
         return 0;

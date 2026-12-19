@@ -190,6 +190,9 @@ namespace NewUi {
         std::function<bool(int key)> keyPress;
         std::function<bool(char32_t typed)> charTyped;
         std::function<void()> onCloseAllOverlays;
+        std::function<bool(const std::string& owner, std::function<std::vector<std::shared_ptr<MenuItem>>()> items,
+                           float x, float y)>
+                openMenu;
     };
 
     extern Hooks hooks;
@@ -266,6 +269,7 @@ namespace NewUi {
     float listScrollbar(const std::string& owner, float trackX, float trackY, float trackH, float viewH,
                         float maxScroll, float shown, float scroll);
     void tooltipLayer();
+    void tooltipSize(const std::string& text, float& w, float& h);
     void drawTooltip();
     void popupLayer();
     void popupRow(const std::string& option, float rx, float ry, float rowW, float textIndent, float checkColumn,

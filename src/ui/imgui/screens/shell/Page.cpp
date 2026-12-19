@@ -28,7 +28,6 @@
 namespace Page {
 
     namespace {
-        constexpr float TOOLTIP_H = 28.0f;
         constexpr float BADGE_PAD = 5.0f;
         float occluder[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 
@@ -233,11 +232,66 @@ namespace Page {
     }
 
     void tooltip(const std::string& text, float x, float y, float w, float h) {
-        float tipW = UiFont::width(text, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) + 22;
+        float winW = MainWindow::width();
+        float winH = MainWindow::height();
+        bool compact = winH > 0.0f && winH < 120.0f;
+        float margin = compact ? 4.0f : 6.0f;
+        float gap = compact ? 4.0f : 6.0f;
+        float tipW = 0.0f;
+        float tipH = 0.0f;
+        NewUi::tooltipSize(text, tipW, tipH);
+        float centerX = UiRender::clamp(x + (w - tipW) * 0.5f, margin, std::max(margin, winW - tipW - margin));
+        float belowY = y + h + gap;
+        float aboveY = y - gap - tipH;
+        float leftX = x - gap - tipW;
+        float rightX = x + w + gap;
+        float sideY = UiRender::clamp(y + (h - tipH) * 0.5f, margin, std::max(margin, winH - tipH - margin));
+        bool fitsBelow = belowY + tipH <= winH - margin;
+        bool fitsAbove = aboveY >= margin;
+        bool fitsLeft = leftX >= margin;
+        bool fitsRight = rightX + tipW <= winW - margin;
+        auto trySide = [&](float& outX, float& outY) -> bool {
+            if (!fitsLeft && !fitsRight) {
+                return false;
+            }
+            if (fitsLeft && fitsRight) {
+                outX = (x - margin >= (winW - margin) - (x + w)) ? leftX : rightX;
+            } else {
+                outX = fitsLeft ? leftX : rightX;
+            }
+            outY = sideY;
+            return true;
+        };
+        float tipX = centerX;
+        float tipY = belowY;
+        if (compact) {
+            if (trySide(tipX, tipY)) {
+            } else if (fitsBelow) {
+                tipX = centerX;
+                tipY = belowY;
+            } else if (fitsAbove) {
+                tipX = centerX;
+                tipY = aboveY;
+            } else {
+                tipX = centerX;
+                tipY = sideY;
+            }
+        } else {
+            if (fitsBelow) {
+                tipX = centerX;
+                tipY = belowY;
+            } else if (fitsAbove) {
+                tipX = centerX;
+                tipY = aboveY;
+            } else if (trySide(tipX, tipY)) {
+            } else {
+                tipX = centerX;
+                tipY = UiRender::clamp(belowY, margin, std::max(margin, winH - tipH - margin));
+            }
+        }
         NewUi::tooltipText = text;
-        NewUi::tooltipX = UiRender::clamp(x + (w - tipW) * 0.5f, 6.0f, MainWindow::width() - tipW - 6.0f);
-        float below = y + h + 6.0f;
-        NewUi::tooltipY = below + TOOLTIP_H > MainWindow::height() - 6.0f ? y - 6.0f - TOOLTIP_H : below;
+        NewUi::tooltipX = tipX;
+        NewUi::tooltipY = tipY;
     }
 
     bool iconButton(const std::string& id, int glyph, const std::string& hint, float x, float y, bool blocked) {
