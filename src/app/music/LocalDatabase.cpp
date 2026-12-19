@@ -123,17 +123,17 @@ INSERT INTO cloud_tracks(
     translation, album, album_id, mv_id, cover, duration_ms, vip, detail_synced, synced_at
 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
 ON CONFLICT(song_id) DO UPDATE SET
-    name = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.name ELSE excluded.name END,
-    artists = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.artists ELSE excluded.artists END,
-    artist_ids_json = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.artist_ids_json ELSE excluded.artist_ids_json END,
-    artist_names_json = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.artist_names_json ELSE excluded.artist_names_json END,
-    translation = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.translation ELSE excluded.translation END,
-    album = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.album ELSE excluded.album END,
-    album_id = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.album_id ELSE excluded.album_id END,
-    mv_id = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.mv_id ELSE excluded.mv_id END,
-    cover = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.cover ELSE excluded.cover END,
-    duration_ms = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.duration_ms ELSE excluded.duration_ms END,
-    vip = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.vip ELSE excluded.vip END,
+    name = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.name WHEN excluded.name = '' THEN cloud_tracks.name ELSE excluded.name END,
+    artists = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.artists WHEN excluded.artists = '' THEN cloud_tracks.artists ELSE excluded.artists END,
+    artist_ids_json = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.artist_ids_json WHEN excluded.artist_ids_json = '[]' OR excluded.artist_ids_json = '' THEN cloud_tracks.artist_ids_json ELSE excluded.artist_ids_json END,
+    artist_names_json = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.artist_names_json WHEN excluded.artist_names_json = '[]' OR excluded.artist_names_json = '' THEN cloud_tracks.artist_names_json ELSE excluded.artist_names_json END,
+    translation = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.translation WHEN excluded.translation = '' THEN cloud_tracks.translation ELSE excluded.translation END,
+    album = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.album WHEN excluded.album = '' THEN cloud_tracks.album ELSE excluded.album END,
+    album_id = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.album_id WHEN excluded.album_id <= 0 THEN cloud_tracks.album_id ELSE excluded.album_id END,
+    mv_id = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.mv_id WHEN excluded.mv_id <= 0 THEN cloud_tracks.mv_id ELSE excluded.mv_id END,
+    cover = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.cover WHEN excluded.cover = '' THEN cloud_tracks.cover ELSE excluded.cover END,
+    duration_ms = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.duration_ms WHEN excluded.duration_ms <= 0 THEN cloud_tracks.duration_ms ELSE excluded.duration_ms END,
+    vip = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.vip ELSE MAX(cloud_tracks.vip, excluded.vip) END,
     detail_synced = MAX(cloud_tracks.detail_synced, excluded.detail_synced),
     synced_at = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.synced_at ELSE excluded.synced_at END;
 )SQL";

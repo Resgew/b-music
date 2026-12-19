@@ -32,6 +32,7 @@
 namespace OfficialNeteaseImporter {
 
     namespace {
+        std::mutex loadLock_;
         std::mutex cacheLock_;
         std::vector<std::filesystem::path> cachedDirs_;
         bool cachePopulated_ = false;
@@ -790,6 +791,7 @@ namespace OfficialNeteaseImporter {
             return result;
         }
 
+        std::lock_guard<std::mutex> loadGuard(loadLock_);
         std::string signature = computeLibrarySignature(libDir);
         if (!signature.empty()) {
             std::lock_guard<std::mutex> lock(cacheLock_);

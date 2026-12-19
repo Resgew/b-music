@@ -1,8 +1,10 @@
 #include "ui/imgui/screens/library/ShelfPages.h"
+#include "app/music/LocalIndex.h"
 #include "app/music/LocalMusic.h"
 #include "app/music/Shelf.h"
 #include "app/player/Player.h"
 #include "ui/imgui/panel/Icon.h"
+#include "ui/imgui/panel/Notifications.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiRender.h"
 #include "ui/imgui/panel/UiSelection.h"
@@ -370,6 +372,7 @@ namespace ShelfPages {
         std::vector<LocalMusic::Folder> pendingFolders;
         std::vector<MusicRows::Row> localRows;
         int localRevision = -1;
+        bool indexErrorNotified = false;
 
         float folderHeight() {
             return Dialog::HEADER + (float) pendingFolders.size() * Dialog::ROW_H + Dialog::GAP + Dialog::FOOTER;
@@ -482,6 +485,13 @@ namespace ShelfPages {
     }
 
     void drawLocal() {
+        if (LocalIndex::available()) {
+            indexErrorNotified = false;
+        } else if (LocalIndex::ready() && !indexErrorNotified) {
+            indexErrorNotified = true;
+            Notifications::keyed("local#index#error", Notifications::FAILED,
+                                 "本地音乐索引数据库不可用，已切换为临时扫描模式", 5000);
+        }
         float left = Page::left();
         float right = Page::right();
         float width = right - left;

@@ -82,6 +82,8 @@ namespace LocalIndex {
     void stop();
 
     bool ready();
+    bool available();
+    std::string lastError();
     int revision();
     std::int64_t lastLoadMs();
 
@@ -90,6 +92,7 @@ namespace LocalIndex {
     std::string bestPath(std::int64_t songId);
     std::optional<IndexedFile> findById(std::int64_t fileId);
     std::optional<IndexedFile> findByPath(std::string_view utf8Path);
+    const IndexedFile* findByPathKey(const std::string& pathKey);
     std::vector<IndexedFile> findBySongId(std::int64_t songId);
     std::optional<HijackMatch> resolveForPlayback(std::int64_t songId, Player::Quality targetQuality,
                                                   HijackPolicy policy, bool cloudUnavailableOrTrial = false);

@@ -30,6 +30,16 @@ namespace LocalIndex {
             std::int64_t loadMs = 0;
             std::uint64_t appliedMutationSeq = 0;
             bool initialLoad = false;
+            bool failed = false;
+            std::string error;
+        };
+
+        struct DownloadsDigest {
+            std::uint64_t h1 = 0;
+            std::uint64_t h2 = 0;
+            size_t count = 0;
+
+            bool operator==(const DownloadsDigest&) const = default;
         };
 
         struct DownloadSyncItem {
@@ -44,11 +54,13 @@ namespace LocalIndex {
         std::unordered_map<std::int64_t, std::vector<IndexedFile>> bySongId_;
         std::unordered_map<std::int64_t, std::string> pathKeyByFileId_;
         bool ready_ = false;
+        bool failed_ = false;
+        std::string openError_;
         int revision_ = 0;
         std::int64_t lastLoadMs_ = 0;
         std::uint64_t mutationSeq_ = 0;
         std::uint64_t workerAppliedMutationSeq_ = 0;
-        std::string lastDownloadsSignature_;
+        DownloadsDigest lastDownloadsDigest_;
         bool downloadsSyncedOnce_ = false;
 
         bool cloudSyncActive_ = false;
@@ -211,6 +223,75 @@ namespace LocalIndex {
             queueCv_.notify_one();
         }
 
+        void mixByte(std::uint64_t& h1, std::uint64_t& h2, unsigned char b) {
+            h1 ^= b;
+            h1 *= 1099511628211ULL;
+            h2 ^= (std::uint64_t) b + 0x9e3779b97f4a7c15ULL + (h2 << 6) + (h2 >> 2);
+        }
+
+        void mixBytes(DownloadsDigest& d, std::string_view text) {
+            for (char c : text) {
+                mixByte(d.h1, d.h2, (unsigned char) c);
+            }
+            mixByte(d.h1, d.h2, 0xFF);
+        }
+
+        void mixInt64(DownloadsDigest& d, std::int64_t value) {
+            std::uint64_t v = (std::uint64_t) value;
+            for (int i = 0; i < 8; i++) {
+                mixByte(d.h1, d.h2, (unsigned char) (v & 0xFFu));
+                v >>= 8;
+            }
+        }
+
+        void mergeCloudTrackRecord(LocalDatabase::CloudTrackRecord& dst,
+                                   const LocalDatabase::CloudTrackRecord& fallback) {
+            if (dst.songId <= 0) {
+                dst.songId = fallback.songId;
+            }
+            if (dst.name.empty()) {
+                dst.name = fallback.name;
+            }
+            if (dst.artistNames.empty() && !fallback.artistNames.empty()) {
+                dst.artistNames = fallback.artistNames;
+                dst.artistIds = fallback.artistIds;
+                dst.artistIds.resize(dst.artistNames.size(), 0);
+                dst.artists = fallback.artists;
+            } else {
+                if (dst.artists.empty()) {
+                    dst.artists = fallback.artists;
+                }
+                if (dst.artistIds.empty() && !fallback.artistIds.empty()) {
+                    dst.artistIds = fallback.artistIds;
+                } else if (dst.artistIds.size() == fallback.artistIds.size()) {
+                    for (size_t i = 0; i < dst.artistIds.size(); i++) {
+                        if (dst.artistIds[i] <= 0 && fallback.artistIds[i] > 0) {
+                            dst.artistIds[i] = fallback.artistIds[i];
+                        }
+                    }
+                }
+            }
+            if (dst.translation.empty()) {
+                dst.translation = fallback.translation;
+            }
+            if (dst.album.empty()) {
+                dst.album = fallback.album;
+            }
+            if (dst.albumId <= 0) {
+                dst.albumId = fallback.albumId;
+            }
+            if (dst.mvId <= 0) {
+                dst.mvId = fallback.mvId;
+            }
+            if (dst.cover.empty()) {
+                dst.cover = fallback.cover;
+            }
+            if (dst.durationMs <= 0) {
+                dst.durationMs = fallback.durationMs;
+            }
+            dst.vip = dst.vip || fallback.vip;
+        }
+
         bool sameCloudMetadata(const LocalDatabase::CloudTrackRecord& a, const LocalDatabase::CloudTrackRecord& b) {
             return a.songId == b.songId && a.name == b.name && a.artists == b.artists &&
                     a.artistIds == b.artistIds && a.artistNames == b.artistNames &&
@@ -264,12 +345,14 @@ namespace LocalIndex {
                 std::string format = ext.size() > 1 ? ext.substr(1) : std::string();
 
                 auto found = byPath.find(pathKey);
+                bool contentChanged = found == byPath.end() ||
+                        found->second.file.fileSize != size || found->second.file.mtimeNs != mtimeNs;
                 bool fileChanged = false;
                 if (found == byPath.end()) {
                     fileChanged = true;
                 } else {
                     const LocalDatabase::FileRecord& cur = found->second.file;
-                    fileChanged = cur.path != item.path || cur.fileSize != size || cur.mtimeNs != mtimeNs ||
+                    fileChanged = cur.path != item.path || contentChanged ||
                             cur.sourceKind != LocalDatabase::SourceKind::OwnDownload ||
                             cur.qualityLevel != item.quality || cur.available != exists ||
                             cur.durationMs != item.song.durationMs || cur.tagTitle != item.song.name ||
@@ -289,7 +372,14 @@ namespace LocalIndex {
                     rec.ext = ext;
                     rec.sourceKind = LocalDatabase::SourceKind::OwnDownload;
                     rec.isNcm = ext == ".ncm";
-                    if (rec.format.empty()) {
+                    if (contentChanged) {
+                        rec.probed = false;
+                        rec.format = format;
+                        rec.bitrateKbps = 0;
+                        rec.sampleRate = 0;
+                        rec.bitDepth = 0;
+                        rec.channels = 0;
+                    } else if (rec.format.empty()) {
                         rec.format = format;
                     }
                     rec.durationMs = item.song.durationMs > 0 ? item.song.durationMs : rec.durationMs;
@@ -334,16 +424,18 @@ namespace LocalIndex {
                 }
             }
 
-            bool hasMissingOwn = false;
+            std::vector<std::int64_t> missingOwnIds;
             for (const auto& [key, entry] : byPath) {
                 if (entry.file.sourceKind == LocalDatabase::SourceKind::OwnDownload && entry.file.available &&
                     presentKeys.find(key) == presentKeys.end()) {
-                    hasMissingOwn = true;
-                    break;
+                    std::error_code ec;
+                    if (!std::filesystem::exists(Text::toPath(entry.file.path), ec)) {
+                        missingOwnIds.push_back(entry.file.id);
+                    }
                 }
             }
 
-            if (filesToUpsert.empty() && cloudsToUpsert.empty() && directBindings.empty() && !hasMissingOwn) {
+            if (filesToUpsert.empty() && cloudsToUpsert.empty() && directBindings.empty() && missingOwnIds.empty()) {
                 return;
             }
 
@@ -375,8 +467,20 @@ namespace LocalIndex {
             if (!directBindings.empty()) {
                 db.upsertBindingsBatch(directBindings);
             }
-            if (hasMissingOwn) {
-                db.markMissingExcept(presentKeys, LocalDatabase::SourceKind::OwnDownload);
+            if (!missingOwnIds.empty()) {
+                LocalDatabase::Transaction tx(db);
+                if (tx.active()) {
+                    bool ok = true;
+                    for (std::int64_t id : missingOwnIds) {
+                        if (!db.markFileAvailable(id, false)) {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if (ok) {
+                        tx.commit();
+                    }
+                }
             }
             publishSnapshot(db, false);
         }
@@ -460,10 +564,14 @@ namespace LocalIndex {
                         if (!result.has_value()) {
                             cloudSyncActive_ = false;
                             cloudSyncLastError_ = MusicApi::describe(result.error());
-                            int idx = std::min(cloudSyncFailures_, 3);
-                            cloudSyncFailures_++;
-                            cloudSyncRetryAt_ = std::chrono::steady_clock::now() +
-                                    std::chrono::seconds(CLOUD_SYNC_BACKOFF_SECONDS[idx]);
+                            if (result.error().status == 301 || !MusicApi::hasSession()) {
+                                cloudSyncRetryAt_ = {};
+                            } else {
+                                int idx = std::min(cloudSyncFailures_, 3);
+                                cloudSyncFailures_++;
+                                cloudSyncRetryAt_ = std::chrono::steady_clock::now() +
+                                        std::chrono::seconds(CLOUD_SYNC_BACKOFF_SECONDS[idx]);
+                            }
                             cloudSyncPending_ = countPendingCloudSync();
                             return;
                         }
@@ -507,13 +615,36 @@ namespace LocalIndex {
         }
 
         void checkOwnDownloadsSync() {
-            if (!ready_) {
+            if (!ready_ || failed_) {
+                return;
+            }
+            DownloadsDigest digest;
+            digest.h1 = 14695981039346656037ULL;
+            digest.h2 = 0xcbf29ce484222325ULL;
+            const std::vector<Downloads::Task>& tasks = Downloads::tasks();
+            for (const Downloads::Task& task : tasks) {
+                if (task.state != Downloads::State::Done || task.path.empty()) {
+                    continue;
+                }
+                digest.count++;
+                mixBytes(digest, task.path);
+                mixInt64(digest, task.song.id);
+                mixInt64(digest, task.quality);
+                mixInt64(digest, task.total);
+                mixInt64(digest, task.finished);
+                mixBytes(digest, task.song.cover);
+                mixBytes(digest, task.song.name);
+                mixBytes(digest, task.song.artists);
+                mixBytes(digest, task.song.album);
+                mixInt64(digest, task.song.durationMs);
+                mixInt64(digest, (std::int64_t) task.song.artistIds.size());
+                mixInt64(digest, task.song.artistIds.empty() ? 0 : task.song.artistIds.front());
+            }
+            if (downloadsSyncedOnce_ && digest == lastDownloadsDigest_) {
                 return;
             }
             std::vector<DownloadSyncItem> items;
-            std::string signature;
-            const std::vector<Downloads::Task>& tasks = Downloads::tasks();
-            items.reserve(tasks.size());
+            items.reserve(digest.count);
             for (const Downloads::Task& task : tasks) {
                 if (task.state != Downloads::State::Done || task.path.empty()) {
                     continue;
@@ -524,27 +655,10 @@ namespace LocalIndex {
                 item.size = task.total;
                 item.quality = task.quality;
                 item.finished = task.finished;
-
-                signature += task.path;
-                signature += '|';
-                signature += std::to_string(task.song.id);
-                signature += '|';
-                signature += std::to_string(task.quality);
-                signature += '|';
-                signature += std::to_string(task.total);
-                signature += '|';
-                signature += std::to_string(task.finished);
-                signature += '|';
-                signature += task.song.cover;
-                signature += '\n';
-
                 items.push_back(std::move(item));
             }
-            if (downloadsSyncedOnce_ && signature == lastDownloadsSignature_) {
-                return;
-            }
             downloadsSyncedOnce_ = true;
-            lastDownloadsSignature_ = std::move(signature);
+            lastDownloadsDigest_ = digest;
             enqueue([items = std::move(items)](LocalDatabase::Db& db) mutable {
                 applyDownloadsSync(db, std::move(items));
             });
@@ -565,11 +679,13 @@ namespace LocalIndex {
         bySongId_.clear();
         pathKeyByFileId_.clear();
         ready_ = false;
+        failed_ = false;
+        openError_.clear();
         revision_ = 0;
         lastLoadMs_ = 0;
         mutationSeq_ = 0;
         workerAppliedMutationSeq_ = 0;
-        lastDownloadsSignature_.clear();
+        lastDownloadsDigest_ = {};
         downloadsSyncedOnce_ = false;
         resetCloudSyncState();
 
@@ -587,6 +703,13 @@ namespace LocalIndex {
             LocalDatabase::Db db;
             if (db.open(dbPath)) {
                 publishSnapshot(db, true);
+            } else {
+                Snapshot snap;
+                snap.initialLoad = true;
+                snap.failed = true;
+                snap.error = db.lastError().empty() ? "无法打开本地音乐索引数据库" : db.lastError();
+                std::lock_guard<std::mutex> guard(snapshotLock_);
+                pendingSnapshot_ = std::move(snap);
             }
             for (;;) {
                 std::function<void(LocalDatabase::Db&)> task;
@@ -625,16 +748,19 @@ namespace LocalIndex {
             pathKeyByFileId_ = std::move(snap->pathKeyByFileId);
             if (snap->initialLoad) {
                 lastLoadMs_ = snap->loadMs;
+                failed_ = snap->failed;
+                openError_ = std::move(snap->error);
             }
             ready_ = true;
             revision_++;
-            if (!cloudSyncActive_) {
+            if (!cloudSyncActive_ && !failed_) {
                 cloudSyncPending_ = countPendingCloudSync();
             }
         }
         checkOwnDownloadsSync();
 
         bool apiReady = MusicApi::ready();
+        bool hasSession = apiReady && MusicApi::hasSession();
         std::uint64_t apiSession = apiReady ? MusicApi::sessionId() : 0;
         if (apiSession != lastCloudCheckSession_) {
             syncedAttemptedInSession_.clear();
@@ -643,15 +769,20 @@ namespace LocalIndex {
             lastCloudCheckSession_ = apiSession;
             lastCloudCheckRevision_ = -1;
         }
-        if (apiReady != lastCloudCheckReady_) {
-            lastCloudCheckReady_ = apiReady;
+        if (hasSession != lastCloudCheckReady_) {
+            lastCloudCheckReady_ = hasSession;
             lastCloudCheckRevision_ = -1;
+            if (!hasSession) {
+                cloudSyncFailures_ = 0;
+                cloudSyncRetryAt_ = {};
+            }
         }
-        if (ready_ && apiReady && !cloudSyncActive_) {
-            bool backoffExpired = cloudSyncFailures_ > 0 &&
-                    cloudSyncRetryAt_ != std::chrono::steady_clock::time_point{} &&
-                    std::chrono::steady_clock::now() >= cloudSyncRetryAt_;
-            if (revision_ != lastCloudCheckRevision_ || backoffExpired) {
+        if (ready_ && !failed_ && hasSession && !cloudSyncActive_) {
+            auto now = std::chrono::steady_clock::now();
+            bool hasRetryAt = cloudSyncFailures_ > 0 && cloudSyncRetryAt_ != std::chrono::steady_clock::time_point{};
+            bool inBackoff = hasRetryAt && now < cloudSyncRetryAt_;
+            bool backoffExpired = hasRetryAt && now >= cloudSyncRetryAt_;
+            if (!inBackoff && (revision_ != lastCloudCheckRevision_ || backoffExpired)) {
                 lastCloudCheckRevision_ = revision_;
                 if (backoffExpired) {
                     cloudSyncRetryAt_ = {};
@@ -684,17 +815,27 @@ namespace LocalIndex {
         bySongId_.clear();
         pathKeyByFileId_.clear();
         ready_ = false;
+        failed_ = false;
+        openError_.clear();
         revision_ = 0;
         lastLoadMs_ = 0;
         mutationSeq_ = 0;
         workerAppliedMutationSeq_ = 0;
-        lastDownloadsSignature_.clear();
+        lastDownloadsDigest_ = {};
         downloadsSyncedOnce_ = false;
         resetCloudSyncState();
     }
 
     bool ready() {
         return ready_;
+    }
+
+    bool available() {
+        return ready_ && !failed_;
+    }
+
+    std::string lastError() {
+        return openError_;
     }
 
     int revision() {
@@ -767,6 +908,14 @@ namespace LocalIndex {
             return std::nullopt;
         }
         return found->second;
+    }
+
+    const IndexedFile* findByPathKey(const std::string& pathKey) {
+        if (pathKey.empty()) {
+            return nullptr;
+        }
+        auto found = byPathKey_.find(pathKey);
+        return found != byPathKey_.end() ? &found->second : nullptr;
     }
 
     std::vector<IndexedFile> findBySongId(std::int64_t songId) {
@@ -894,8 +1043,11 @@ namespace LocalIndex {
         }
 
         LocalDatabase::CloudTrackRecord dbCloud = LocalDatabase::CloudTrackRecord::fromSong(song, detailComplete, ts);
-        LocalDatabase::CloudTrackRecord memCloud =
-                (existingDetailed && !detailComplete) ? *existingDetailed : dbCloud;
+        if (existingDetailed) {
+            mergeCloudTrackRecord(dbCloud, *existingDetailed);
+            dbCloud.detailSynced = true;
+        }
+        LocalDatabase::CloudTrackRecord memCloud = dbCloud;
 
         if (oldSongId != song.id) {
             removeFromSongIndex(oldSongId, fileId);
@@ -1041,10 +1193,18 @@ namespace LocalIndex {
             cloudSyncFailures_ = 0;
             cloudSyncRetryAt_ = {};
         }
-        if (!ready_ || !MusicApi::ready() || cloudSyncActive_) {
+        if (!ready_ || failed_ || !MusicApi::ready() || cloudSyncActive_) {
+            return;
+        }
+        if (!force && !MusicApi::hasSession()) {
+            return;
+        }
+        if (!force && cloudSyncFailures_ > 0 && cloudSyncRetryAt_ != std::chrono::steady_clock::time_point{} &&
+            std::chrono::steady_clock::now() < cloudSyncRetryAt_) {
             return;
         }
 
+        bool resumingAfterFailure = !force && cloudSyncFailures_ > 0;
         std::vector<std::int64_t> queue;
         for (const auto& [songId, list] : bySongId_) {
             if (songId <= 0 || syncedAttemptedInSession_.find(songId) != syncedAttemptedInSession_.end()) {
@@ -1064,15 +1224,21 @@ namespace LocalIndex {
         std::sort(queue.begin(), queue.end());
         if (queue.empty()) {
             cloudSyncPending_ = 0;
+            cloudSyncFailures_ = 0;
+            cloudSyncRetryAt_ = {};
             return;
         }
 
         cloudSyncQueue_ = std::move(queue);
         cloudSyncCursor_ = 0;
-        cloudSyncTotal_ = (int) cloudSyncQueue_.size();
-        cloudSyncSynced_ = 0;
-        cloudSyncPending_ = cloudSyncTotal_;
-        cloudSyncBatches_ = 0;
+        if (!resumingAfterFailure) {
+            cloudSyncSynced_ = 0;
+            cloudSyncBatches_ = 0;
+            cloudSyncTotal_ = (int) cloudSyncQueue_.size();
+        } else {
+            cloudSyncTotal_ = cloudSyncSynced_ + (int) cloudSyncQueue_.size();
+        }
+        cloudSyncPending_ = (int) cloudSyncQueue_.size();
         cloudSyncLastError_.clear();
         cloudSyncActive_ = true;
         dispatchNextCloudBatch(cloudSyncGen_);
@@ -1203,15 +1369,14 @@ namespace LocalIndex {
 
             if (commit.reconcileMissing) {
                 std::vector<std::int64_t> missingIds;
-                std::error_code ec;
                 for (const auto& [key, entry] : existingByPath) {
-                    if (!entry.file.available ||
-                        entry.file.sourceKind == LocalDatabase::SourceKind::OwnDownload) {
+                    if (!entry.file.available) {
                         continue;
                     }
                     if (commit.presentPathKeys.find(key) != commit.presentPathKeys.end()) {
                         continue;
                     }
+                    std::error_code ec;
                     if (!std::filesystem::exists(Text::toPath(entry.file.path), ec)) {
                         missingIds.push_back(entry.file.id);
                     }
