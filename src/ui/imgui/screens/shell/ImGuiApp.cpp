@@ -628,6 +628,14 @@ namespace ImGuiApp {
                 result = 0;
                 return true;
             }
+            if (msg == WM_NCLBUTTONDBLCLK && wParam == HTCAPTION && MiniPlayer::active()) {
+                POINT pt = {(short) LOWORD(lParam), (short) HIWORD(lParam)};
+                ScreenToClient(window.hwnd, &pt);
+                if (MiniPlayer::doubleClick(pt.x / scale, pt.y / scale)) {
+                    result = 0;
+                    return true;
+                }
+            }
             if (msg == WM_COMMAND && TaskbarControls::message(wParam)) {
                 result = 0;
                 return true;
@@ -636,6 +644,7 @@ namespace ImGuiApp {
         };
 
         bool miniShown = false;
+        float miniHead = MiniPlayer::COMPACT_H;
         bool fullFramed = false;
         WINDOWPLACEMENT fullPlacement = {sizeof(fullPlacement)};
         auto setTaskbarHidden = [&](bool hide) {
@@ -653,12 +662,14 @@ namespace ImGuiApp {
         auto applyMini = [&]() {
             int miniW = pixels(MiniPlayer::WIDTH, scale);
             int miniH = pixels(MiniPlayer::height(), scale);
+            float nextHead = MiniPlayer::headHeight();
             RECT bounds = {};
             GetWindowRect(window.hwnd, &bounds);
             if (MiniPlayer::active()) {
                 POINT at = {bounds.left, bounds.top};
                 if (!miniShown) {
                     miniShown = true;
+                    miniHead = nextHead;
                     if (Appearance::rememberWindow() && IsWindowVisible(window.hwnd) && storeWindow(window, scale)) {
                         Config::save();
                     }
@@ -675,7 +686,11 @@ namespace ImGuiApp {
                     const nlohmann::json& doc = Config::data();
                     int margin = pixels(24.0f, scale);
                     at.x = Json::integer(doc, "miniX", monitor.rcWork.right - miniW - margin);
-                    at.y = Json::integer(doc, "miniY", monitor.rcWork.bottom - miniH - margin);
+                    int fallbackBottom = Json::integer(doc, "miniY", monitor.rcWork.bottom - miniH - margin) + miniH;
+                    at.y = Json::integer(doc, "miniBottom", fallbackBottom) - miniH;
+                } else if (nextHead != miniHead) {
+                    at.y -= pixels(nextHead - miniHead, scale);
+                    miniHead = nextHead;
                 }
                 MONITORINFO monitor = {sizeof(monitor)};
                 POINT middle = {at.x + miniW / 2, at.y + miniH / 2};
@@ -695,6 +710,7 @@ namespace ImGuiApp {
             miniShown = false;
             Config::data()["miniX"] = (int) bounds.left;
             Config::data()["miniY"] = (int) bounds.top;
+            Config::data()["miniBottom"] = (int) bounds.bottom;
             Config::save();
             SetWindowPos(window.hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             setTaskbarHidden(false);

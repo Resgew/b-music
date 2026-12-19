@@ -296,6 +296,7 @@ namespace ImGuiApp {
         int framesSinceRefresh = 0;
 
         bool miniShown = false;
+        float miniHead = MiniPlayer::COMPACT_H;
         bool taskbarLent = false;
         bool lentMinimized = false;
         bool fullFramed = false;
@@ -307,9 +308,11 @@ namespace ImGuiApp {
         auto applyMini = [&]() {
             int miniW = pixels(MiniPlayer::WIDTH, scale);
             int miniH = pixels(MiniPlayer::height(), scale);
+            float nextHead = MiniPlayer::headHeight();
             if (MiniPlayer::active()) {
                 if (!miniShown) {
                     miniShown = true;
+                    miniHead = nextHead;
                     if (Appearance::rememberWindow() && window.visible() && storeWindow(window, scale)) {
                         Config::save();
                     }
@@ -325,6 +328,14 @@ namespace ImGuiApp {
                     window.resizable = false;
                     SDL_SetWindowBordered(window.window, false);
                     SDL_SetWindowResizable(window.window, false);
+                } else if (nextHead != miniHead) {
+                    int winX = 0;
+                    int winY = 0;
+                    SDL_GetWindowPosition(window.window, &winX, &winY);
+                    int deltaPx = pixels(nextHead - miniHead, scale);
+                    float ratio = window.density();
+                    SDL_SetWindowPosition(window.window, winX, winY - (int) std::lround(deltaPx / ratio));
+                    miniHead = nextHead;
                 }
                 window.setSkipTaskbar(MiniPlayer::canHideFromTaskbar() && MiniPlayer::hideFromTaskbar());
                 SDL_SetWindowAlwaysOnTop(window.window, true);
