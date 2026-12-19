@@ -348,6 +348,20 @@ namespace {
         SetProcessWorkingSetSizeEx(GetCurrentProcess(), (SIZE_T) -1, (SIZE_T) -1, 0);
     }
 
+    void beginPlatformFrame() {
+        ImGui_ImplOpenGL3_NewFrame();
+        if (!DesktopLyrics::handleCursor()) {
+            ImGui_ImplWin32_NewFrame();
+            return;
+        }
+        ImGuiIO& io = ImGui::GetIO();
+        ImGuiConfigFlags flags = io.ConfigFlags;
+        io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+        ImGui_ImplWin32_NewFrame();
+        io.ConfigFlags = flags;
+        io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    }
+
     bool interacted() {
         ImGuiIO& io = ImGui::GetIO();
         if (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f || io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f ||
@@ -596,8 +610,7 @@ namespace ImGuiApp {
             }
             MainWindow::setSize(window.width / scale, window.height / scale, window.maximized());
 
-            ImGui_ImplOpenGL3_NewFrame();
-            ImGui_ImplWin32_NewFrame();
+            beginPlatformFrame();
             if (window.preparingResize()) {
                 ImGui::GetIO().DisplaySize = ImVec2((float) window.width, (float) window.height);
             }
@@ -697,9 +710,10 @@ namespace ImGuiApp {
         };
 
         auto lightFrame = [&]() {
-            ImGui_ImplOpenGL3_NewFrame();
-            ImGui_ImplWin32_NewFrame();
+            ImGuiMouseCursor cursor = ImGui::GetMouseCursor();
+            beginPlatformFrame();
             ImGui::NewFrame();
+            ImGui::SetMouseCursor(cursor);
             Services::poll();
             DesktopLyrics::frame(dpiScale);
             LyricsExport::frame(true);

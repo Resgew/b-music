@@ -1356,16 +1356,24 @@ namespace DesktopLyrics {
             return actionAt((float) local.x / activeScale, (float) local.y / activeScale);
         }
 
+        void applyCursor(POINT cursor) {
+            bool hand = actionAtScreen(cursor) >= 0;
+            HCURSOR shape = cursorOf(hand ? 32649 : dragging ? 32646 : 32512);
+            if (GetCursor() != shape) {
+                SetCursor(shape);
+            }
+        }
+
         LRESULT CALLBACK procedure(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
             switch (message) {
                 case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
                 case WM_SETCURSOR:
                     if (LOWORD(lParam) == HTCLIENT) {
                         POINT cursor;
-                        GetCursorPos(&cursor);
-                        bool hand = actionAtScreen(cursor) >= 0;
-                        SetCursor(cursorOf(hand ? 32649 : dragging ? 32646 : 32512));
-                        return TRUE;
+                        if (GetCursorPos(&cursor)) {
+                            applyCursor(cursor);
+                            return TRUE;
+                        }
                     }
                     break;
                 case WM_LBUTTONDOWN: {
@@ -1863,6 +1871,25 @@ namespace DesktopLyrics {
         return Player::state() == Player::State::Playing || !settled || dragging || pressed >= 0 || pointerIn;
     }
 
+    bool handleCursor() {
+        if (window == nullptr || !visible) {
+            return false;
+        }
+        POINT cursor;
+        if (!GetCursorPos(&cursor)) {
+            return false;
+        }
+        HWND target = GetCapture();
+        if (target == nullptr && !clickThrough) {
+            target = WindowFromPoint(cursor);
+        }
+        if (target != window) {
+            return false;
+        }
+        applyCursor(cursor);
+        return true;
+    }
+
     void frame(float scale) {
         if (!enabled()) {
             if (window != nullptr && visible) {
@@ -2010,6 +2037,10 @@ namespace DesktopLyrics {
     }
 
     bool busy() {
+        return false;
+    }
+
+    bool handleCursor() {
         return false;
     }
 
