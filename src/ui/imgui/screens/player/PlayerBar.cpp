@@ -116,6 +116,11 @@ namespace PlayerBar {
             return Player::volume() < 0.5f ? SvgIcon::Shape::VolumeLow : SvgIcon::Shape::VolumeHigh;
         }
 
+        std::string volumeHint() {
+            float level = Player::muted() ? 0.0f : std::clamp(Player::volume(), 0.0f, 1.0f);
+            return std::to_string((int) std::lround(level * 100.0f)) + "%";
+        }
+
         float slider(const std::string& id, float x, float y, float w, float value, float marker, bool blocked,
                      bool& released) {
             released = false;
@@ -332,25 +337,38 @@ namespace PlayerBar {
             controls("player", cx, cy, blocked, UiTheme::textSecondary(), UiTheme::textPrimary());
         }
 
-        float volumeButton(float end, float cy, bool blocked) {
-            float volumeX = end - HIT * 0.5f;
-            VolumePopup::setAnchor(volumeX, cy - HIT * 0.5f - 4.0f);
-            bool silent = Player::muted() || Player::volume() <= 0.0f;
-            int shape = (int) volumeShape(silent);
-            bool volumeOpen = VolumePopup::isOpen();
-            if (MusicRows::shapeButton("player#volume", shape, "音量", volumeX, cy, ICON_SIZE,
-                                       volumeOpen ? UiTheme::textPrimary() : UiTheme::textMuted(),
-                                       UiTheme::textPrimary(), blocked)) {
-                VolumePopup::toggle();
-            }
-            if (!blocked && NewUi::hit(volumeX - HIT * 0.5f, cy - HIT * 0.5f, HIT, HIT) && NewUi::wheel() != 0.0f) {
+        void drawVolumeButton(float x, float cy, bool blocked) {
+            VolumePopup::setAnchor(x, cy - HIT * 0.5f - 4.0f);
+            bool hovered = !blocked && NewUi::hit(x - HIT * 0.5f, cy - HIT * 0.5f, HIT, HIT);
+            bool scrolled = false;
+            if (hovered && NewUi::wheel() != 0.0f) {
                 float base = Player::muted() ? 0.0f : Player::volume();
                 Player::setVolume(std::clamp(base + NewUi::wheel() * 0.05f, 0.0f, 1.0f));
                 if (Player::muted()) {
                     Player::setMuted(false);
                 }
                 Player::remember();
+                scrolled = true;
             }
+            bool silent = Player::muted() || Player::volume() <= 0.0f;
+            int shape = (int) volumeShape(silent);
+            bool volumeOpen = VolumePopup::isOpen();
+            if (MusicRows::shapeButton("player#volume", shape, volumeOpen ? std::string() : volumeHint(), x, cy,
+                                       ICON_SIZE, volumeOpen ? UiTheme::textPrimary() : UiTheme::textMuted(),
+                                       UiTheme::textPrimary(), blocked)) {
+                VolumePopup::toggle();
+            }
+            if (hovered && !volumeOpen) {
+                NewUi::tooltipKey = "player#volume";
+                if (scrolled) {
+                    NewUi::tooltipImmediate("player#volume");
+                }
+            }
+        }
+
+        float volumeButton(float end, float cy, bool blocked) {
+            float volumeX = end - HIT * 0.5f;
+            drawVolumeButton(volumeX, cy, blocked);
             return volumeX;
         }
 
@@ -399,6 +417,7 @@ namespace PlayerBar {
         MusicSearch::Song overflowSong{};
         std::vector<Tool> overflowItems;
         RectBox overflowVolumeCell{};
+        bool overflowVolumeScrolled = false;
 
         std::string toolBadge(Tool tool, const MusicSearch::Song& song) {
             switch (tool) {
@@ -473,26 +492,7 @@ namespace PlayerBar {
 
         void drawInlineTool(Tool tool, const MusicSearch::Song& song, float x, float cy, bool blocked) {
             switch (tool) {
-                case Tool::Volume: {
-                    VolumePopup::setAnchor(x, cy - HIT * 0.5f - 4.0f);
-                    bool silent = Player::muted() || Player::volume() <= 0.0f;
-                    int shape = (int) volumeShape(silent);
-                    bool volumeOpen = VolumePopup::isOpen();
-                    if (MusicRows::shapeButton("player#volume", shape, "音量", x, cy, ICON_SIZE,
-                                               volumeOpen ? UiTheme::textPrimary() : UiTheme::textMuted(),
-                                               UiTheme::textPrimary(), blocked)) {
-                        VolumePopup::toggle();
-                    }
-                    if (!blocked && NewUi::hit(x - HIT * 0.5f, cy - HIT * 0.5f, HIT, HIT) && NewUi::wheel() != 0.0f) {
-                        float base = Player::muted() ? 0.0f : Player::volume();
-                        Player::setVolume(std::clamp(base + NewUi::wheel() * 0.05f, 0.0f, 1.0f));
-                        if (Player::muted()) {
-                            Player::setMuted(false);
-                        }
-                        Player::remember();
-                    }
-                    break;
-                }
+                case Tool::Volume: drawVolumeButton(x, cy, blocked); break;
                 case Tool::Quality: {
                     std::string label =
                             Player::level().empty() ? Player::qualityName(Player::quality()) : Player::level();
@@ -573,6 +573,7 @@ namespace PlayerBar {
 
             void release() override {
                 overflowOpened = false;
+                overflowVolumeScrolled = false;
                 overflowClosedAt = ImGui::GetTime();
             }
 
@@ -589,6 +590,7 @@ namespace PlayerBar {
                         Player::setMuted(false);
                     }
                     Player::remember();
+                    overflowVolumeScrolled = true;
                     return true;
                 }
                 return contains(NewUi::mouseX, NewUi::mouseY);
@@ -631,7 +633,7 @@ namespace PlayerBar {
 
         std::string toolHint(Tool tool, const MusicSearch::Song& song) {
             switch (tool) {
-                case Tool::Volume: return "音量";
+                case Tool::Volume: return volumeHint();
                 case Tool::Quality: {
                     std::string label =
                             Player::level().empty() ? Player::qualityName(Player::quality()) : Player::level();
@@ -700,6 +702,13 @@ namespace PlayerBar {
             if (hovered) {
                 UiCursor::hand();
                 Page::tooltip(toolHint(tool, overflowSong), cellX, cellY, cellW, cellH);
+                if (tool == Tool::Volume) {
+                    NewUi::tooltipKey = id;
+                    if (overflowVolumeScrolled) {
+                        overflowVolumeScrolled = false;
+                        NewUi::tooltipImmediate(id);
+                    }
+                }
             }
             if (blocked || !NewUi::click(cellX, cellY, cellW, cellH)) {
                 return;
@@ -794,6 +803,7 @@ namespace PlayerBar {
                 float cellY = overflowRectY + OVERFLOW_PAD + r * (OVERFLOW_CELL_H + OVERFLOW_GAP);
                 drawOverflowCell(overflowItems[(size_t) i], cellX, cellY, cellW, OVERFLOW_CELL_H, blocked);
             }
+            overflowVolumeScrolled = false;
             UiRender::alphaMul = saved;
         }
 

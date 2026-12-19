@@ -296,6 +296,7 @@ namespace Page {
                 tipY = UiRender::clamp(belowY, margin, std::max(margin, winH - tipH - margin));
             }
         }
+        NewUi::tooltipKey.clear();
         NewUi::tooltipText = text;
         NewUi::tooltipX = tipX;
         NewUi::tooltipY = tipY;

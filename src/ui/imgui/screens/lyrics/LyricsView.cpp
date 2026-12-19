@@ -1126,26 +1126,36 @@ namespace LyricsView {
             return Player::volume() < 0.5f ? SvgIcon::Shape::VolumeLow : SvgIcon::Shape::VolumeHigh;
         }
 
-        void nudgeVolume() {
+        std::string volumeHint() {
+            float level = Player::muted() ? 0.0f : std::clamp(Player::volume(), 0.0f, 1.0f);
+            return std::to_string((int) std::lround(level * 100.0f)) + "%";
+        }
+
+        bool nudgeVolume() {
             if (NewUi::wheel() == 0.0f) {
-                return;
+                return false;
             }
             float base = Player::muted() ? 0.0f : Player::volume();
             Player::setVolume(std::clamp(base + NewUi::wheel() * 0.05f, 0.0f, 1.0f));
             Player::setMuted(false);
             Player::remember();
+            return true;
         }
 
         void volumeButton(float x, float y, bool blocked) {
             bool hovered = !blocked && NewUi::hit(x, y, TOGGLE, TOGGLE);
+            bool scrolled = hovered && nudgeVolume();
             float lit = UiState::motion("lyrics#volume", hovered || volumeOpen ? 1.0f : 0.0f, 18.0f);
             SvgIcon::draw(volumeShape(), x + TOGGLE * 0.5f, y + TOGGLE * 0.5f, 17.0f, white(0.62f + 0.38f * lit));
             if (hovered) {
                 UiCursor::hand();
                 if (!volumeOpen) {
-                    Page::tooltip("音量", x, y, TOGGLE, TOGGLE);
+                    Page::tooltip(volumeHint(), x, y, TOGGLE, TOGGLE);
+                    NewUi::tooltipKey = "lyrics#volume";
+                    if (scrolled) {
+                        NewUi::tooltipImmediate("lyrics#volume");
+                    }
                 }
-                nudgeVolume();
             }
             if (!blocked && NewUi::click(x, y, TOGGLE, TOGGLE)) {
                 UiSound::request(UiSound::TICK);
