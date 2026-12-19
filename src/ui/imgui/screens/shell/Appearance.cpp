@@ -7,6 +7,7 @@
 #include "ui/imgui/screens/theme/ThemeRuntime.h"
 #include "ui/imgui/screens/theme/ThemeStore.h"
 
+#include "ui/imgui/panel/Icon.h"
 #include "ui/imgui/panel/UiSound.h"
 
 #include <algorithm>
@@ -174,11 +175,21 @@ namespace Appearance {
 
     const std::vector<SidebarItem>& sidebarItems() {
         static const std::vector<SidebarItem> items = {
-                {"nav#recommend", "推荐"}, {"nav#featured", "精选"}, {"nav#podcast", "播客"},
-                {"nav#follow", "关注"}, {"nav#roam", "漫游"}, {"nav#liked", "我喜欢的音乐"},
-                {"nav#downloads", "下载管理"}, {"nav#recent", "最近播放"}, {"nav#collection", "我的收藏"},
-                {"nav#myPodcast", "我的播客"}, {"nav#local", "本地音乐"}, {"nav#cloud", "音乐网盘"},
-                {"sidebar#created", "我创建的歌单"}, {"sidebar#subscribed", "我收藏的歌单"}};
+                {"nav#recommend", "推荐", Icon::HOME},
+                {"nav#featured", "精选", Icon::COMPASS},
+                {"nav#podcast", "播客", Icon::PODCAST},
+                {"nav#follow", "关注", Icon::USERS},
+                {"nav#roam", "漫游", Icon::ORBIT},
+                {"nav#liked", "我喜欢的音乐", Icon::HEART},
+                {"nav#downloads", "下载管理", Icon::DOWNLOAD},
+                {"nav#recent", "最近播放", Icon::HISTORY},
+                {"nav#collection", "我的收藏", Icon::BOOKMARK},
+                {"nav#myPodcast", "我的播客", Icon::MIC},
+                {"nav#local", "本地音乐", Icon::FOLDER_OPEN},
+                {"nav#cloud", "音乐网盘", Icon::CLOUD},
+                {"sidebar#created", "我创建的歌单", Icon::LIST_MUSIC},
+                {"sidebar#subscribed", "我收藏的歌单", Icon::FOLDER_PLUS},
+        };
         return items;
     }
 

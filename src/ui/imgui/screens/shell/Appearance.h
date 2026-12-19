@@ -40,6 +40,7 @@ namespace Appearance {
     struct SidebarItem {
         const char* key;
         const char* label;
+        int glyph;
     };
     const std::vector<SidebarItem>& sidebarItems();
     bool sidebarVisible(const std::string& key);
