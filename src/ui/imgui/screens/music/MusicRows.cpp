@@ -48,9 +48,15 @@ namespace MusicRows {
         constexpr float TAG_GAP = 8.0f;
         constexpr float MIN_TITLE = 3.0f * UiWidgets::TEXT_BODY;
 
+        // Cloud disk items and podcast programs are permanently marked Exempt with session 0.
+        // Catalog cloud-matched songs carry the current session ID so they keep their VIP badge.
+        bool permanentlyExempt(const MusicSearch::Song& song) {
+            return song.copyright == MusicSearch::Copyright::Exempt && !song.copyrightSession;
+        }
+
         float vipSpace(const MusicSearch::Song& song, bool locked, float room) {
             if (!song.vip || locked || song.id <= 0 || song.name.empty() || !song.file.empty() ||
-                (song.copyright == MusicSearch::Copyright::Exempt && !song.copyrightSession)) {
+                permanentlyExempt(song)) {
                 return 0.0f;
             }
             float space = TAG_GAP + VIP.width(true);

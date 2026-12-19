@@ -226,6 +226,8 @@ namespace SongPage {
                 UiRender::alphaMul = savedAlpha * 0.45f;
                 Page::button(id, label, left, actionsY, width, false, true, glyph, BUTTON_H);
                 UiRender::alphaMul = savedAlpha;
+                // Pass blocked=true to suppress hover and click feedback on disabled buttons.
+                // Gate the tooltip by the page-level blocked flag so it still shows unless covered.
                 if (!blocked && NewUi::hit(left, actionsY, width, BUTTON_H)) {
                     Page::tooltip("无版权", left, actionsY, width, BUTTON_H);
                 }
