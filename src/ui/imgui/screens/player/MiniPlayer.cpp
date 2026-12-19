@@ -9,7 +9,6 @@
 #include "ui/imgui/overlay/UiOverlays.h"
 #include "ui/imgui/panel/Icon.h"
 #include "ui/imgui/panel/NewUi.h"
-#include "ui/imgui/panel/Notifications.h"
 #include "ui/imgui/panel/UiCommon.h"
 #include "ui/imgui/panel/UiCursor.h"
 #include "ui/imgui/panel/UiFont.h"
@@ -173,9 +172,6 @@ namespace MiniPlayer {
                 prevLyric.lineIndex = -1;
                 textBlock(song, x, room, alpha);
                 return;
-            }
-            if (Player::state() == Player::State::Playing) {
-                UiState::keepLive();
             }
             int nowMs = (int) std::floor(Player::position() * 1000.0);
             int activeIdx = -1;
@@ -570,7 +566,6 @@ namespace MiniPlayer {
         progressHoverFrac = 0.0f;
         currentLyric = {};
         prevLyric = {};
-        Notifications::clearNonFailed();
         QueuePanel::close();
         VolumePopup::close();
         PlayerBar::closeOverflow();
@@ -656,7 +651,7 @@ namespace MiniPlayer {
 
     bool hideFromTaskbar() {
         if (hideTaskbarState < 0) {
-            hideTaskbarState = Json::boolean(Config::data(), "miniPlayerHideTaskbar", true) ? 1 : 0;
+            hideTaskbarState = Json::boolean(Config::data(), "miniPlayerHideTaskbar", false) ? 1 : 0;
         }
         return hideTaskbarState == 1;
     }

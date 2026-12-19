@@ -100,6 +100,26 @@ public:
         return false;
     }
 
+    virtual int visibleOptions() {
+        return 6;
+    }
+
+    virtual bool filterable() {
+        return true;
+    }
+
+    virtual float controlWidth() {
+        return 0.0f;
+    }
+
+    virtual void paintControl(const std::string& option, float x, float y, float h, bool blocked) {
+        (void) option;
+        (void) x;
+        (void) y;
+        (void) h;
+        (void) blocked;
+    }
+
     virtual uint32_t optionColor(const std::string& option, bool selected);
 };
 

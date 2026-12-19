@@ -27,7 +27,6 @@ namespace Notifications {
     // top stacks the items under the window buttons instead of above the bottom edge.
     void render(float layoutW, float layoutH, float bottomInset = 0.0f, bool top = false, float topInset = 0.0f);
     void renderCompact(float layoutW, float layoutH);
-    void clearNonFailed();
     float clearance();
     float insetAbove(float layoutH, float top);
     bool active();

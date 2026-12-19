@@ -36,6 +36,7 @@ namespace Notifications {
         constexpr float LABEL_PAD = 6.0f;
         constexpr float LABEL_INSET = 4.0f;
         constexpr long long AFTER_MS = 1600;
+        constexpr long long COMPACT_HOLD_MS = 2500;
         constexpr long long FOREVER = std::numeric_limits<long long>::max() / 4;
         const char32_t BRAILLE[] = {0x280B, 0x2819, 0x2839, 0x2838, 0x283C, 0x2834, 0x2826, 0x2827, 0x2807, 0x280F};
 
@@ -194,17 +195,17 @@ namespace Notifications {
 
             for (size_t i = 0; i < items.size(); i++) {
                 Item& item = items[i];
+                long long hold = compact && !item.live ? std::min(item.duration, COMPACT_HOLD_MS) : item.duration;
                 if (compact && visibleIndex >= maxCompactVisible) {
                     if (std::isnan(item.shownY)) {
                         item.born = now;
-                    } else if (!item.live && now - item.born >= ENTER_MS + item.duration + EXIT_MS) {
+                    } else if (!item.live && now - item.born >= ENTER_MS + hold + EXIT_MS) {
                         items.erase(items.begin() + (long long) i);
                         i--;
                     }
                     continue;
                 }
                 long long age = now - item.born;
-                long long hold = item.duration;
                 if (!item.live && age >= ENTER_MS + hold + EXIT_MS) {
                     items.erase(items.begin() + (long long) i);
                     i--;
@@ -463,13 +464,6 @@ namespace Notifications {
         UiRender::offsetX = savedOffsetX;
         UiRender::offsetY = savedOffsetY;
         UiRender::alphaMul = savedAlphaMul;
-    }
-
-    void clearNonFailed() {
-        std::erase_if(items, [](const Item& item) { return item.style.tone != UiTheme::TOAST_FAILED; });
-        if (items.empty()) {
-            lastUpdate = 0;
-        }
     }
 
     float clearance() {

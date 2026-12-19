@@ -436,6 +436,9 @@ namespace MessagesPage {
             MusicSearch::Song song;
             song.id = content.resource;
             bool locked = content.kind == "song" && Player::copyrightLocked(song);
+            if (locked && !blocked && NewUi::hit(textX, lineY, cardW, CARD_H)) {
+                Page::tooltip("无版权", textX, lineY, cardW, CARD_H);
+            }
             bool link = !locked && opens(message);
             bool hovered = link && !blocked && NewUi::hit(textX, lineY, cardW, CARD_H);
             float lit = UiState::motion(key + "#card", hovered ? 1.0f : 0.0f, 20.0f);

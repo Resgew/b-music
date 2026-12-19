@@ -847,7 +847,7 @@ namespace NewUi {
         bool popupSearchFocused = false;
 
         bool searchable(Choice& choice, size_t count) {
-            return count >= POPUP_SEARCH_MIN && !choice.reorderable();
+            return count >= POPUP_SEARCH_MIN && choice.filterable() && !choice.reorderable();
         }
 
         std::string folded(std::string text) {
@@ -913,7 +913,8 @@ namespace NewUi {
 
     float centerScrollFor(const std::shared_ptr<Choice>& choice) {
         std::vector<std::string> options = choice->options();
-        if (options.size() <= 6) {
+        int visible = choice->visibleOptions();
+        if ((int) options.size() <= visible) {
             return 0;
         }
         const std::string active = choice->label();
@@ -927,7 +928,7 @@ namespace NewUi {
         if (index < 0) {
             return 0;
         }
-        float viewH = 6 * 32.0f;
+        float viewH = visible * 32.0f;
         float contentH = options.size() * 32.0f;
         return UiRender::clamp(index * 32.0f + 16.0f - viewH * 0.5f, 0, contentH - viewH);
     }
@@ -1084,7 +1085,8 @@ namespace NewUi {
             }
         }
         int count = (int) options.size();
-        int maxVisible = 6;
+        int maxVisible = choice->visibleOptions();
+        float controlW = choice->controlWidth();
         bool scrollable = count > maxVisible;
         if (popupOpen && search && popupSearchFocused && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
             UiOverlays::close(UiOverlays::popup);
@@ -1147,7 +1149,8 @@ namespace NewUi {
         float textIndent = 14.0f + 20.0f * checkColumn;
         float sizeX =
                 std::max(popupWidth,
-                         widest + textIndent + 20 + (total > maxVisible ? 12 : 0) + (choice->reorderable() ? 24 : 0));
+                         widest + textIndent + 20 + (total > maxVisible ? 12 : 0) + (choice->reorderable() ? 24 : 0) +
+                                 (controlW > 0.0f ? controlW + 16.0f : 0.0f));
         float searchH = search ? POPUP_SEARCH_H : 0.0f;
         float fullH = std::min(total, maxVisible) * 32.0f + 8.0f + searchH;
         float fitH = std::min(std::max(count, 1), maxVisible) * 32.0f + 8.0f + searchH;
@@ -1221,6 +1224,7 @@ namespace NewUi {
         }
         float rowW = sizeX - 8 - (scrollable ? 14 : 0);
         float listTop = py + 4 + searchH - UiRender::snapLayout(popupScrollSmooth);
+        float controlX = rowW - controlW - (reorderable ? 28.0f : 10.0f);
         int dropIndex = -1;
         if (popupDragFrom >= count || (popupDragFrom >= 0 && !reorderable)) {
             popupDragFrom = -1;
@@ -1265,6 +1269,10 @@ namespace NewUi {
                 UiRender::alphaMul = savedLiftAlpha;
             }
             popupRow(option, rx, ry, rowW, textIndent, checkColumn, enabled ? hover : 0.0f, reorderable);
+            if (controlW > 0.0f) {
+                choice->paintControl(option, rx + controlX, ry, 32.0f,
+                                     !enabled || !accepts || popupDragFrom >= 0 || !inView);
+            }
             if (!enabled) {
                 continue;
             }
@@ -1273,7 +1281,7 @@ namespace NewUi {
                 clickConsumed = true;
                 popupDragFrom = i;
                 popupDragGrab = mouseY - ry;
-            } else if (accepts && popupDragFrom < 0 && click(rx, ry, rowW, 32)) {
+            } else if (controlW <= 0.0f && accepts && popupDragFrom < 0 && click(rx, ry, rowW, 32)) {
                 UiSound::request(UiSound::TICK);
                 choice->choose(option);
                 if (!popupMulti) {
@@ -1288,6 +1296,9 @@ namespace NewUi {
             UiRender::shadow(px + 4, dragY, rowW, 32, 8.0f, 6.0f, 2.0f, UiTheme::shadow());
             UiRender::roundRect(px + 6, dragY + 2, rowW - 4, 28, 8, UiTheme::surfaceRaised());
             popupRow(dragged, px + 4, dragY, rowW, textIndent, checkColumn, 1.0f, true);
+            if (controlW > 0.0f) {
+                choice->paintControl(dragged, px + 4 + controlX, dragY, 32.0f, true);
+            }
             if (!mouseDown) {
                 UiState::put("popup#shift" + dragged, dragY - (listTop + dropIndex * 32));
                 UiState::put("popup#row" + dragged, 1.0f);

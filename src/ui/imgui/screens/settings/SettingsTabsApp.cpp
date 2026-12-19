@@ -3,12 +3,13 @@
 #include "app/system/Paths.h"
 #include "app/system/Platform.h"
 #include "app/system/ProxyHttp.h"
+#include "ui/imgui/overlay/UiOverlays.h"
 #include "ui/imgui/panel/Icon.h"
 #include "ui/imgui/panel/NewUi.h"
-#include "ui/imgui/panel/UiCommon.h"
 #include "ui/imgui/panel/UiCursor.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiTheme.h"
 #include "ui/imgui/panel/UiWidgets.h"
 #include "ui/imgui/screens/player/MiniPlayer.h"
@@ -17,7 +18,6 @@
 #include "ui/imgui/screens/settings/ThemeManager.h"
 #include "ui/imgui/screens/shell/Appearance.h"
 #include "ui/imgui/screens/shell/Hotkeys.h"
-#include "ui/imgui/screens/shell/Segments.h"
 #include "ui/imgui/screens/shell/SvgIcon.h"
 #include "ui/imgui/screens/theme/ThemeFonts.h"
 #include "ui/imgui/screens/theme/ThemeRuntime.h"
@@ -40,9 +40,11 @@ namespace SettingsScreen::detail {
         using spec::Row;
         using spec::RowKind;
 
-        constexpr float TOOL_GRIP_W = 22.0f;
-        constexpr float TOOL_ICON = 16.0f;
-        constexpr float TOOL_DRAG_START = 4.0f;
+        constexpr int LIST_ROWS = 10;
+        constexpr float PLACE_H = 22.0f;
+        constexpr float PLACE_PAD = 7.0f;
+        constexpr const char* PLACE_NAMES[] = {"显示", "折叠", "隐藏"};
+        constexpr const char* TOOLS_ID = "settings#playerTools";
 
 #if defined(__APPLE__)
         constexpr const char* MINI_HIDE_LABEL = "隐藏程序坞图标";
@@ -55,16 +57,8 @@ namespace SettingsScreen::detail {
         constexpr const char* MINI_HIDE_HINT = "迷你模式下不在任务栏显示";
 #endif
 
-        struct ToolDrag {
-            int press = -1;
-            float pressY = 0.0f;
-            bool active = false;
-            int from = 0;
-            float grab = 0.0f;
-        };
-
-        ToolDrag toolDrag;
         bool revealTools = false;
+        bool openTools = false;
 
         std::vector<PlayerTools::Entry> settingTools() {
             std::vector<PlayerTools::Entry> out;
@@ -76,129 +70,213 @@ namespace SettingsScreen::detail {
             return out;
         }
 
-        const std::vector<Segments::Item>& placeItems() {
-            static const std::vector<Segments::Item> items = {{(int) PlayerTools::Place::Bar, "显示"},
-                                                              {(int) PlayerTools::Place::Fold, "折叠"},
-                                                              {(int) PlayerTools::Place::Hidden, "隐藏"}};
-            return items;
+        float placeWidth(int place) {
+            return UiFont::width(PLACE_NAMES[place], UiFont::MEDIUM, UiWidgets::TEXT_SMALL) + PLACE_PAD * 2.0f;
         }
 
-        float toolGrabWidth() {
-            return std::max(0.0f, Page::controlRight() - Segments::width(placeItems()) - 12.0f - Page::columnLeft());
+        std::string countText(int shown, int folded, int hidden) {
+            if (folded == 0 && hidden == 0) {
+                return "全部显示";
+            }
+            std::string out;
+            auto add = [&out](const char* name, int count) {
+                if (count > 0) {
+                    out += (out.empty() ? "" : "，") + std::string(name) + " " + std::to_string(count);
+                }
+            };
+            add("显示", shown);
+            add("折叠", folded);
+            add("隐藏", hidden);
+            return out;
         }
 
-        void toolRow(const PlayerTools::Entry& entry, float y, bool blocked, bool lifted, bool hovered) {
-            if (!lifted && Page::revealRow(PlayerTools::name(entry.tool), y)) {
-                return;
-            }
-            float x = Page::columnLeft();
-            float cy = y + Page::ROW_H * 0.5f;
-            if (lifted) {
-                UiRender::roundRect(x, y, Page::columnWidth(), Page::ROW_H, Page::CARD_RADIUS,
-                                    UiTheme::surfaceRaised());
-                UiRender::outline(x, y, Page::columnWidth(), Page::ROW_H, Page::CARD_RADIUS,
-                                  UiTheme::border(UiTheme::outlineSoft()));
-            }
-            uint32_t grip = lifted || hovered ? UiTheme::textSecondary() : UiTheme::textFaint();
-            UiWidgets::icon(Ui::glyph(Icon::GRIP), x + 16.0f + 6.0f, cy, grip, 12.0f);
-            float iconX = x + 16.0f + TOOL_GRIP_W + TOOL_ICON * 0.5f;
-            SvgIcon::draw((SvgIcon::Shape) PlayerTools::shape(entry.tool), iconX, cy, TOOL_ICON,
-                          UiTheme::textSecondary());
-            UiRender::textY(PlayerTools::name(entry.tool), iconX + TOOL_ICON * 0.5f + 10.0f, y, Page::ROW_H,
-                            UiTheme::textPrimary(), UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
-            float segW = Segments::width(placeItems());
-            int place = Segments::draw("settings#tool#" + std::to_string((int) entry.tool), (int) entry.place,
-                                       placeItems(), Page::controlRight() - segW,
-                                       y + (Page::ROW_H - Segments::HEIGHT) * 0.5f, blocked || lifted);
-            if (place != (int) entry.place) {
-                PlayerTools::place(entry.tool, (PlayerTools::Place) place);
-            }
-        }
+        struct ToolChoice final : Choice {
+            ToolChoice() : Choice(TOOLS_ID) {}
 
-        void toolRows(float y, bool blocked) {
-            std::vector<PlayerTools::Entry> tools = settingTools();
-            int count = (int) tools.size();
-            float x = Page::columnLeft();
-            float grabW = toolGrabWidth();
-            if (!toolDrag.active) {
-                if (!blocked && NewUi::pendingClick && !NewUi::clickConsumed) {
-                    int index = (int) std::floor((NewUi::mouseY - y) / Page::ROW_H);
-                    if (index >= 0 && index < count &&
-                        NewUi::hit(x, y + (float) index * Page::ROW_H, grabW, Page::ROW_H)) {
-                        toolDrag.press = index;
-                        toolDrag.pressY = NewUi::mouseY;
+            static PlayerTools::Entry entryOf(const std::string& option) {
+                for (const PlayerTools::Entry& entry : settingTools()) {
+                    if (option == PlayerTools::name(entry.tool)) {
+                        return entry;
                     }
                 }
-                if (!NewUi::mouseDown && !NewUi::pendingClick) {
-                    toolDrag.press = -1;
-                }
-                if (toolDrag.press >= 0 && toolDrag.press < count && NewUi::mouseDown && !NewUi::touchDown() &&
-                    std::fabs(NewUi::mouseY - toolDrag.pressY) > TOOL_DRAG_START) {
-                    toolDrag.active = true;
-                    toolDrag.from = toolDrag.press;
-                    toolDrag.grab = toolDrag.pressY - (y + (float) toolDrag.from * Page::ROW_H);
-                }
+                return {};
             }
-            if (!toolDrag.active || count < 2) {
-                toolDrag.active = false;
-                for (int i = 0; i < count; i++) {
-                    float rowY = y + (float) i * Page::ROW_H;
-                    bool hovered = !blocked && NewUi::hit(x, rowY, grabW, Page::ROW_H);
-                    if (hovered) {
-                        UiCursor::hand();
-                    }
-                    toolRow(tools[(size_t) i], rowY, blocked, false, hovered);
+
+            std::vector<std::string> options() override {
+                std::vector<std::string> out;
+                for (const PlayerTools::Entry& entry : settingTools()) {
+                    out.emplace_back(PlayerTools::name(entry.tool));
                 }
-                return;
+                return out;
             }
-            int from = std::min(toolDrag.from, count - 1);
-            float dragY = std::clamp(NewUi::mouseY - toolDrag.grab, y, y + (float) (count - 1) * Page::ROW_H);
-            int to = std::clamp((int) std::lround((dragY - y) / Page::ROW_H), 0, count - 1);
-            for (int i = 0; i < count; i++) {
-                if (i == from) {
-                    continue;
-                }
-                int slot = i;
-                if (from < to && i > from && i <= to) {
-                    slot = i - 1;
-                } else if (from > to && i >= to && i < from) {
-                    slot = i + 1;
-                }
-                toolRow(tools[(size_t) i], y + (float) slot * Page::ROW_H, true, false, false);
+
+            bool multi() override {
+                return true;
             }
-            toolRow(tools[(size_t) from], dragY, true, true, true);
-            UiCursor::hand();
-            if (!NewUi::mouseDown) {
-                toolDrag = ToolDrag();
-                if (to != from) {
+
+            std::string label() override {
+                int counts[3] = {};
+                for (const PlayerTools::Entry& entry : settingTools()) {
+                    counts[(int) entry.place]++;
+                }
+                return countText(counts[0], counts[1], counts[2]);
+            }
+
+            uint32_t optionColor(const std::string& option, bool) override {
+                return entryOf(option).place == PlayerTools::Place::Hidden ? UiTheme::textFaint()
+                                                                           : UiTheme::textPrimary();
+            }
+
+            bool optionMark(const std::string&) override {
+                return true;
+            }
+
+            void paintOptionMark(const std::string& option, float x, float y, float size) override {
+                SvgIcon::draw((SvgIcon::Shape) PlayerTools::shape(entryOf(option).tool), x + size * 0.5f,
+                              y + size * 0.5f, size, optionColor(option, false));
+            }
+
+            bool reorderable() override {
+                return true;
+            }
+
+            void reorder(int from, int to) override {
+                std::vector<PlayerTools::Entry> tools = settingTools();
+                int count = (int) tools.size();
+                if (from >= 0 && from < count && to >= 0 && to < count && from != to) {
                     PlayerTools::move(tools[(size_t) from].tool, tools[(size_t) to].tool);
                 }
             }
+
+            int visibleOptions() override {
+                return LIST_ROWS;
+            }
+
+            float controlWidth() override {
+                return placeWidth(0) + placeWidth(1) + placeWidth(2) + 4.0f;
+            }
+
+            void paintControl(const std::string& option, float x, float y, float h, bool blocked) override {
+                PlayerTools::Entry entry = entryOf(option);
+                float top = y + (h - PLACE_H) * 0.5f;
+                UiRender::roundRect(x, top, controlWidth(), PLACE_H, 7.0f, UiTheme::surfaceRaised());
+                float cursor = x + 2.0f;
+                for (int i = 0; i < 3; i++) {
+                    float w = placeWidth(i);
+                    bool active = i == (int) entry.place;
+                    bool hovered = !blocked && NewUi::hit(cursor, top, w, PLACE_H);
+                    if (active) {
+                        UiRender::roundRect(cursor, top + 2.0f, w, PLACE_H - 4.0f, 5.0f, UiTheme::surface());
+                        UiRender::outline(cursor, top + 2.0f, w, PLACE_H - 4.0f, 5.0f,
+                                          UiTheme::border(UiTheme::outlineSoft()));
+                    }
+                    UiRender::textY(PLACE_NAMES[i], cursor + PLACE_PAD, top, PLACE_H,
+                                    active          ? UiTheme::textPrimary()
+                                            : hovered ? UiTheme::textSecondary()
+                                                      : UiTheme::textMuted(),
+                                    UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
+                    if (hovered) {
+                        UiCursor::hand();
+                    }
+                    if (!blocked && NewUi::click(cursor, top, w, PLACE_H) && !active) {
+                        UiSound::request(UiSound::TICK);
+                        PlayerTools::place(entry.tool, (PlayerTools::Place) i);
+                    }
+                    cursor += w;
+                }
+            }
+        };
+
+        struct SidebarChoice final : Choice {
+            SidebarChoice() : Choice("settings#sidebar") {}
+
+            static std::string keyOf(const std::string& option) {
+                for (const auto& item : Appearance::sidebarItems()) {
+                    if (option == item.label) {
+                        return item.key;
+                    }
+                }
+                return {};
+            }
+
+            std::vector<std::string> options() override {
+                std::vector<std::string> out;
+                for (const auto& item : Appearance::sidebarItems()) {
+                    out.emplace_back(item.label);
+                }
+                return out;
+            }
+
+            bool multi() override {
+                return true;
+            }
+
+            bool selected(const std::string& option) override {
+                return Appearance::sidebarVisible(keyOf(option));
+            }
+
+            void choose(const std::string& option) override {
+                std::string key = keyOf(option);
+                if (!key.empty()) {
+                    Appearance::setSidebarVisible(key, !Appearance::sidebarVisible(key));
+                }
+            }
+
+            std::string label() override {
+                int shown = 0;
+                int hidden = 0;
+                for (const auto& item : Appearance::sidebarItems()) {
+                    (Appearance::sidebarVisible(item.key) ? shown : hidden)++;
+                }
+                return countText(shown, 0, hidden);
+            }
+
+            int visibleOptions() override {
+                return LIST_ROWS;
+            }
+
+            bool filterable() override {
+                return false;
+            }
+        };
+
+        std::string optionWords(Choice& choice, const std::string& lead) {
+            std::string out = lead;
+            for (const std::string& option : choice.options()) {
+                out += " " + option;
+            }
+            return out;
         }
 
-        void playerBarRows(float y, bool blocked) {
-            Page::label("播放栏样式", y);
-            select("settings#bar",
-                   ModeBinding::mapped<bool>(
-                           "settings#bar", [] { return PlayerBar::docked(); },
-                           [](bool docked) { PlayerBar::setDocked(docked); },
-                           {{true, "贴在底部"}, {false, "悬浮卡片"}}),
-                   y, blocked);
-            y += Page::ROW_H;
-
-            Page::label("播放栏颜色跟随封面", y);
-            toggle(
-                    "settings#barTint", [] { return PlayerBar::coverTint(); },
-                    [](bool on) { PlayerBar::setCoverTint(on); }, y, blocked);
-            y += Page::ROW_H;
-
-            toolRows(y, blocked);
-            y += (float) settingTools().size() * Page::ROW_H;
-
-            Page::label("恢复默认按钮", y);
-            if (action("settings#resetTools", "恢复", Icon::REFRESH, y, blocked)) {
-                PlayerTools::restore();
+        void playerToolsRow(float y, bool blocked) {
+            Page::label("播放栏按钮", y);
+            auto choice = std::make_shared<ToolChoice>();
+            select(TOOLS_ID, choice, y, blocked);
+            if (openTools && UiOverlays::isEmpty()) {
+                openTools = false;
+                NewUi::openChoice(choice, Page::controlRight() - SELECT_W, y + Page::FIELD_Y, SELECT_W, TOOLS_ID);
             }
+        }
+
+        void systemThemeRow(bool dark, float y, bool blocked) {
+            std::string id = dark ? "settings#themeDark" : "settings#themeLight";
+            bool off = !ThemeRuntime::followsSystem();
+            float savedAlpha = UiRender::alphaMul;
+            if (off) {
+                UiRender::alphaMul = savedAlpha * 0.45f;
+            }
+            Page::label(dark ? "暗色主题" : "亮色主题", y);
+            std::vector<std::pair<std::string, std::string>> options;
+            for (const auto& theme : Appearance::themes()) {
+                options.emplace_back(theme.key, theme.label);
+            }
+            select(id,
+                   ModeBinding::mapped<std::string>(
+                           id, [dark] { return ThemeRuntime::systemTheme(dark); },
+                           [dark](const std::string& key) { ThemeRuntime::setSystemTheme(dark, key); },
+                           std::move(options)),
+                   y, blocked || off, DEVICE_W);
+            UiRender::alphaMul = savedAlpha;
         }
 
         void accentRow(float y, bool blocked) {
@@ -298,6 +376,7 @@ namespace SettingsScreen::detail {
 
     void requestRevealTools() {
         revealTools = true;
+        openTools = true;
     }
 
     std::vector<Group> lookGroups() {
@@ -353,49 +432,43 @@ namespace SettingsScreen::detail {
                  }},
                 {"look.playerBar",
                  "播放栏",
-                 {},
-                 playerBarRows,
-                 [] { return 2 + (int) settingTools().size() + 1; },
                  [] {
-                     std::vector<Row> meta = {
-                             Row::custom("settings#bar", "播放栏样式", "播放栏 底部 悬浮 卡片 bar docked", {},
-                                         RowKind::Select),
-                             Row::custom("settings#barTint", "播放栏颜色跟随封面",
-                                         "播放栏 颜色 封面 取色 tint cover", {}, RowKind::Toggle),
+                     return std::vector<Row>{
+                             Row::select(
+                                     "settings#bar", "播放栏样式",
+                                     [] {
+                                         return ModeBinding::mapped<bool>(
+                                                 "settings#bar", [] { return PlayerBar::docked(); },
+                                                 [](bool docked) { PlayerBar::setDocked(docked); },
+                                                 {{true, "贴在底部"}, {false, "悬浮卡片"}});
+                                     },
+                                     "底部 悬浮 卡片 bar docked"),
+                             Row::custom("settings#playerTools", "播放栏按钮",
+                                         optionWords(*std::make_shared<ToolChoice>(), "顺序 显示 折叠 隐藏 tool bar"),
+                                         playerToolsRow, RowKind::Select),
+                             Row::toggle(
+                                     "settings#barTint", "播放栏颜色跟随封面", [] { return PlayerBar::coverTint(); },
+                                     [](bool on) { PlayerBar::setCoverTint(on); }, "颜色 封面 取色 tint cover"),
+                             Row::action("settings#resetTools", "恢复默认播放栏按钮", "恢复", Icon::REFRESH,
+                                         [] { PlayerTools::restore(); }, "顺序 tool reset"),
                      };
-                     for (const PlayerTools::Entry& entry : settingTools()) {
-                         meta.push_back(Row::custom("settings#tool#" + std::to_string((int) entry.tool),
-                                                    PlayerTools::name(entry.tool), "播放栏 按钮 顺序 tool bar", {}));
-                     }
-                     meta.push_back(Row::custom("settings#resetTools", "恢复默认按钮", "播放栏 按钮 恢复 默认 tool reset",
-                                                {}, RowKind::Action));
-                     return meta;
                  }},
                 {"look.themeMode",
                  "主题模式",
                  [] {
-                     auto themeChoice = [](bool dark) {
-                         std::string id = dark ? "settings#themeDark" : "settings#themeLight";
-                         return [id, dark] {
-                             std::vector<std::pair<std::string, std::string>> options;
-                             for (const auto& theme : Appearance::themes()) {
-                                 options.emplace_back(theme.key, theme.label);
-                             }
-                             return ModeBinding::mapped<std::string>(
-                                     id, [dark] { return ThemeRuntime::systemTheme(dark); },
-                                     [dark](const std::string& key) { ThemeRuntime::setSystemTheme(dark, key); },
-                                     std::move(options));
-                         };
-                     };
                      return std::vector<Row>{
+                             Row::custom(
+                                     "settings#themeLight", "亮色主题", "亮色 浅色 主题 light theme",
+                                     [](float y, bool blocked) { systemThemeRow(false, y, blocked); },
+                                     RowKind::Select),
+                             Row::custom(
+                                     "settings#themeDark", "暗色主题", "暗色 深色 主题 dark theme",
+                                     [](float y, bool blocked) { systemThemeRow(true, y, blocked); },
+                                     RowKind::Select),
                              Row::toggle(
                                      "settings#themeFollowSystem", "主题跟随系统", ThemeRuntime::followsSystem,
                                      ThemeRuntime::setFollowSystem,
                                      "主题 跟随系统 深色 浅色 亮色 暗色 system theme"),
-                             Row::select("settings#themeLight", "亮色主题", themeChoice(false), "亮色 浅色 主题 light theme",
-                                         DEVICE_W, ThemeRuntime::followsSystem),
-                             Row::select("settings#themeDark", "暗色主题", themeChoice(true), "暗色 深色 主题 dark theme",
-                                         DEVICE_W, ThemeRuntime::followsSystem),
                      };
                  }},
                 {"look.themeColor",
@@ -441,7 +514,7 @@ namespace SettingsScreen::detail {
                                      [](bool on) { ThemeRuntime::setAnimationEnabled(on); },
                                      "主题 动画 特效 animation"),
                              Row::custom("settings#themeShaders", "自定义着色器", "着色器 滤镜 效果 shader",
-                                         [](float y, bool blocked) { shaderRow(y, blocked); }),
+                                         [](float y, bool blocked) { shaderRow(y, blocked); }, RowKind::Toggle),
                      };
                  }},
                 {"look.window",
@@ -486,20 +559,15 @@ namespace SettingsScreen::detail {
                 {"look.sidebar",
                  "侧栏",
                  [] {
-                     std::vector<Row> rows;
-                     rows.push_back(Row::toggle(
-                             "settings#hideCommunity", "隐藏社区功能", [] { return Appearance::hideCommunity(); },
-                             [](bool on) { Appearance::setHideCommunity(on); },
-                             "社区 隐藏 动态 私信 侧栏 community hide"));
-                     for (const auto& item : Appearance::sidebarItems()) {
-                         std::string key = item.key;
-                         rows.push_back(Row::toggle(
-                                 "settings#sidebar#" + key, item.label,
-                                 [key] { return Appearance::sidebarVisible(key); },
-                                 [key](bool on) { Appearance::setSidebarVisible(key, on); },
-                                 "侧栏 项目 导航 显示 隐藏 sidebar"));
-                     }
-                     return rows;
+                     return std::vector<Row>{
+                             Row::select("settings#sidebar", "侧栏项目", [] { return std::make_shared<SidebarChoice>(); },
+                                         optionWords(*std::make_shared<SidebarChoice>(), "导航 显示 隐藏 sidebar")),
+                             Row::toggle(
+                                     "settings#hideCommunity", "隐藏社区功能",
+                                     [] { return Appearance::hideCommunity(); },
+                                     [](bool on) { Appearance::setHideCommunity(on); },
+                                     "社区 隐藏 动态 私信 侧栏 community hide"),
+                     };
                  }},
         };
     }

@@ -296,6 +296,8 @@ namespace ImGuiApp {
         int framesSinceRefresh = 0;
 
         bool miniShown = false;
+        bool taskbarLent = false;
+        bool lentMinimized = false;
         bool fullFramed = false;
         bool fullMaximized = false;
         int fullX = 0;
@@ -420,6 +422,11 @@ namespace ImGuiApp {
             }
             if (MainWindow::minimizeRequested) {
                 MainWindow::minimizeRequested = false;
+                if (window.skipTaskbar()) {
+                    window.setSkipTaskbar(false);
+                    taskbarLent = true;
+                    lentMinimized = false;
+                }
                 window.minimize();
             }
             if (MainWindow::maximizeRequested) {
@@ -478,9 +485,15 @@ namespace ImGuiApp {
                     released = true;
                     releaseMemory();
                 }
+                lentMinimized = taskbarLent;
                 Services::poll();
                 SDL_Delay(10);
                 continue;
+            }
+            if (lentMinimized) {
+                taskbarLent = false;
+                lentMinimized = false;
+                MiniPlayer::refresh();
             }
             auto started = std::chrono::steady_clock::now();
             frame();

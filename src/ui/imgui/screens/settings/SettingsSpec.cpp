@@ -4,10 +4,22 @@
 #include "ui/imgui/screens/shell/MainWindow.h"
 #include "ui/imgui/screens/shell/Page.h"
 
+#include <algorithm>
 #include <utility>
 #include <vector>
 
 namespace SettingsScreen::spec {
+
+    namespace {
+        int order(RowKind kind) {
+            switch (kind) {
+                case RowKind::Select: return 0;
+                case RowKind::Toggle: return 2;
+                case RowKind::Action: return 3;
+                default: return 1;
+            }
+        }
+    }
 
     Row Row::toggle(std::string id, std::string label, std::function<bool()> read, std::function<void(bool)> write,
                     std::string keywords, std::function<bool()> visible) {
@@ -107,14 +119,9 @@ namespace SettingsScreen::spec {
                 out.push_back(std::move(row));
             }
         }
+        std::stable_sort(out.begin(), out.end(),
+                         [](const Row& a, const Row& b) { return order(a.kind) < order(b.kind); });
         return out;
-    }
-
-    int rowCount(const Group& group) {
-        if (group.custom) {
-            return group.customCount ? group.customCount() : 0;
-        }
-        return (int) visibleRows(group).size();
     }
 
     std::vector<SearchRow> searchRows(const std::vector<Page>& pages) {
@@ -153,19 +160,6 @@ namespace SettingsScreen::spec {
             }
         }
         return out;
-    }
-
-    void renderGroup(const Group& group, float y, bool blocked) {
-        if (group.custom) {
-            group.custom(y, blocked);
-            return;
-        }
-        for (const Row& row : visibleRows(group)) {
-            if (row.draw) {
-                row.draw(y, blocked);
-            }
-            y += ::Page::ROW_H;
-        }
     }
 
     void renderPage(const Page& page, bool covered) {

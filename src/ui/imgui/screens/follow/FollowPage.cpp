@@ -188,6 +188,9 @@ namespace FollowPage {
         void resourceCard(const Events::Item& item, float x, float y, float width, bool blocked) {
             float w = std::min(width, RESOURCE_W);
             bool locked = item.resource == "song" && Player::copyrightLocked(item.song);
+            if (locked && !blocked && NewUi::hit(x, y, w, RESOURCE_H)) {
+                Page::tooltip("无版权", x, y, w, RESOURCE_H);
+            }
             blocked = blocked || locked;
             bool hovered = !blocked && NewUi::hit(x, y, w, RESOURCE_H);
             float lit = UiState::motion("follow#res#" + std::to_string(item.id), hovered ? 1.0f : 0.0f, 18.0f);

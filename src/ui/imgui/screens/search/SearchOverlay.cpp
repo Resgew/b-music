@@ -182,6 +182,9 @@ namespace SearchOverlay {
         };
 
         bool row(const Row& item, int index, int count, float x, float y, float w, bool blocked) {
+            if (item.locked && !blocked && NewUi::hit(x, y, w, ROW_H)) {
+                Page::tooltip("无版权", x, y, w, ROW_H);
+            }
             blocked = blocked || item.locked;
             bool hovered = !blocked && NewUi::hit(x, y, w, ROW_H);
             float lit = UiState::motion("search#row#" + item.id, hovered ? 1.0f : 0.0f, 20.0f);

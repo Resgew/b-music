@@ -874,6 +874,10 @@ namespace ImGuiApp {
                 } else if (stowed()) {
                     stow();
                 } else {
+                    if (window.skipTaskbar()) {
+                        setTaskbarHidden(false);
+                        MiniPlayer::refresh();
+                    }
                     window.minimize();
                 }
             }

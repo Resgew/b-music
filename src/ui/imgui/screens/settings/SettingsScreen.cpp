@@ -390,7 +390,9 @@ namespace SettingsScreen {
                     }
                     std::vector<std::string> collected;
                     Page::collect(&collected);
-                    spec::renderPage(page, true);
+                    spec::Page quiet = page;
+                    quiet.beforeRender = {};
+                    spec::renderPage(quiet, true);
                     Page::collect(nullptr);
                     for (const spec::Group& group : page.groups()) {
                         std::vector<spec::Row> rows =
@@ -437,15 +439,12 @@ namespace SettingsScreen {
                 if (!seen.insert(key).second) {
                     continue;
                 }
-                std::string haystack = item.label + " " + item.keywords + " " + item.page->title;
-                if (!item.page->group.empty()) {
-                    haystack += " ";
-                    haystack += item.page->group;
-                }
-                if (matchesTerms(terms, haystack)) {
+                if (matchesTerms(terms, item.label + " " + item.keywords + " " + item.page->title)) {
                     out.push_back({item.page, item.label, item.row});
                 }
             }
+            std::stable_partition(out.begin(), out.end(),
+                                  [&terms](const Hit& hit) { return matchesTerms(terms, hit.label); });
             return out;
         }
 
@@ -623,6 +622,11 @@ namespace SettingsScreen {
 
     namespace detail {
         float sideWidth() {
+            static long long measuredAt = -1;
+            static float measured = SIDE_W_MIN;
+            if (measuredAt == NewUi::frameCounter) {
+                return measured;
+            }
             float width = UiFont::width("搜索设置", UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) + 44.0f;
             width = std::max(width, UiFont::width(GROUP_MUSIC, UiFont::MEDIUM, UiWidgets::TEXT_BODY) + 43.0f);
             width = std::max(width, UiFont::width(GROUP_APP, UiFont::MEDIUM, UiWidgets::TEXT_BODY) + 43.0f);
@@ -633,7 +637,9 @@ namespace SettingsScreen {
                 }
             }
             float maxW = std::max(SIDE_W_MIN, std::min(SIDE_W_MAX, Page::width() * 0.36f));
-            return UiRender::snapLayout(std::clamp(width, SIDE_W_MIN, maxW));
+            measuredAt = NewUi::frameCounter;
+            measured = UiRender::snapLayout(std::clamp(width, SIDE_W_MIN, maxW));
+            return measured;
         }
     }
 

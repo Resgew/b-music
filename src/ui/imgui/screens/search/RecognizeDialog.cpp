@@ -135,6 +135,9 @@ namespace RecognizeDialog {
 
         bool songRow(const MusicSearch::Song& song, float x, float y, float w, bool blocked) {
             bool locked = Player::copyrightLocked(song);
+            if (locked && !blocked && NewUi::hit(x, y, w, ROW_H)) {
+                Page::tooltip("无版权", x, y, w, ROW_H);
+            }
             blocked = blocked || locked;
             bool hovered = !blocked && NewUi::hit(x, y, w, ROW_H);
             float lit = UiState::motion("recognize#row#" + std::to_string(song.id), hovered ? 1.0f : 0.0f, 20.0f);

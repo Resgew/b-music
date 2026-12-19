@@ -66,8 +66,6 @@ namespace SettingsScreen::spec {
 
     bool pageVisible(const Page& page);
     std::vector<Row> visibleRows(const Group& group);
-    int rowCount(const Group& group);
     std::vector<SearchRow> searchRows(const std::vector<Page>& pages);
-    void renderGroup(const Group& group, float y, bool blocked);
     void renderPage(const Page& page, bool covered);
 }

@@ -772,22 +772,9 @@ namespace ThemeManager {
         localView(left, width, bodyTop, covered);
     }
 
-    int settingsCount() {
-        return (int) ThemeRuntime::settings().size();
-    }
-
     void settingRow(const ThemeSetting& setting, float left, float width, float y, bool blocked) {
         sectionLeft = left;
         sectionWidth = width;
         paintSettingRow(setting, y, blocked);
-    }
-
-    void settingRows(float left, float width, float y, bool blocked) {
-        sectionLeft = left;
-        sectionWidth = width;
-        for (const ThemeSetting& setting : ThemeRuntime::settings()) {
-            paintSettingRow(setting, y, blocked);
-            y += Page::ROW_H;
-        }
     }
 }
