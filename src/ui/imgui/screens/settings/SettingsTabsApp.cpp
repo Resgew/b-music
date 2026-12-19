@@ -547,10 +547,6 @@ namespace SettingsScreen::detail {
                  "迷你模式",
                  [] {
                      return std::vector<Row>{
-                             Row::toggle(
-                                     "settings#miniLyrics", "显示滚动歌词", [] { return MiniPlayer::showLyrics(); },
-                                     [](bool on) { MiniPlayer::setShowLyrics(on); },
-                                     "迷你 歌词 翻译 滚动 mini player lyrics"),
                              Row::custom(
                                      "settings#miniHideTaskbar", MINI_HIDE_LABEL,
                                      "迷你 任务栏 程序坞 隐藏 图标 mini taskbar dock",
