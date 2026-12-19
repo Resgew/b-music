@@ -1710,5 +1710,6 @@ namespace MainWindow {
         if (lyric <= 0.0f) {
             searchShortcut();
         }
+        NewUi::tooltipGlass = lyric > 0.5f;
     }
 }

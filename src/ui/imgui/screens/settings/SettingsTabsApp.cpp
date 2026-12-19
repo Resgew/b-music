@@ -6,6 +6,7 @@
 #include "ui/imgui/overlay/UiOverlays.h"
 #include "ui/imgui/panel/Icon.h"
 #include "ui/imgui/panel/NewUi.h"
+#include "ui/imgui/panel/UiCommon.h"
 #include "ui/imgui/panel/UiCursor.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiRender.h"
@@ -229,6 +230,15 @@ namespace SettingsScreen::detail {
                     (Appearance::sidebarVisible(item.key) ? shown : hidden)++;
                 }
                 return countText(shown, 0, hidden);
+            }
+
+            std::string optionIcon(const std::string& option) override {
+                for (const auto& item : Appearance::sidebarItems()) {
+                    if (option == item.label) {
+                        return Ui::glyph(item.glyph);
+                    }
+                }
+                return {};
             }
 
             int visibleOptions() override {

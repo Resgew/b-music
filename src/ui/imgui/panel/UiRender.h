@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 struct ImDrawList;
 
@@ -45,6 +46,13 @@ namespace UiRender {
     void ring(float x, float y, float w, float h, float radius, uint32_t rgba, float thickness);
     void outlineGradient(float x, float y, float w, float h, float radius, uint32_t top, uint32_t bottom,
                          float thickness);
+    struct Slab {
+        float x0 = 0.0f;
+        float y0 = 0.0f;
+        float x1 = 0.0f;
+        float y1 = 0.0f;
+    };
+    void slabs(const std::vector<Slab>& stack, float radius, uint32_t rgba);
     void shell(float x, float y, float w, float h, float split, float radius, uint32_t plateRgba, uint32_t mainRgba,
                float outerRadius);
     void shell(float x, float y, float w, float h, float split, float radius, uint32_t plateRgba, uint32_t mainRgba);

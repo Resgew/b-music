@@ -682,6 +682,27 @@ namespace LyricsPage {
             }
             return items;
         }
+
+        void appearanceButton(bool blocked) {
+            float y = (MainWindow::TITLE_HEIGHT - CLOSE_SIZE) * 0.5f;
+            auto cell = SvgIcon::cell(50.0f, y, CLOSE_SIZE, 16.0f);
+            MainWindow::claimTitle(cell.x, cell.y, cell.box, cell.box);
+            constexpr auto owner = "lyrics#appearance";
+            bool hovered = !blocked && NewUi::hit(cell.x, cell.y, cell.box, cell.box);
+            float lit = UiState::motion(owner, hovered || NewUi::menuOwner == owner ? 1.0f : 0.0f, 18.0f);
+            if (lit > 0.01f) {
+                UiRender::roundRect(cell.x, cell.y, cell.box, cell.box, 8.0f, white(0.12f * lit));
+            }
+            SvgIcon::draw(SvgIcon::Shape::Settings, cell.cx, cell.cy, cell.icon, white(0.62f + 0.38f * lit));
+            if (hovered) {
+                UiCursor::hand();
+                Page::tooltip("全屏播放器样式", cell.x, cell.y, cell.box, cell.box);
+            }
+            if (!blocked && NewUi::click(cell.x, cell.y, cell.box, cell.box)) {
+                UiSound::request(UiSound::TICK);
+                NewUi::openMenu(owner, appearanceItems, cell.x, cell.y + cell.box + 6.0f, 198.0f);
+            }
+        }
     }
 
     void toggle() {
@@ -786,11 +807,12 @@ namespace LyricsPage {
             LyricsView::draw(viewX, viewY, viewW, viewH, split, blocked);
         }
         closeButton(blocked);
+        appearanceButton(blocked);
         if (!blocked && !transitioning && !seekDrag.active && NewUi::rightClick &&
             NewUi::hit(0.0f, MainWindow::TITLE_HEIGHT, w, h - MainWindow::TITLE_HEIGHT)) {
             NewUi::rightClick = false;
             NewUi::closeMenu();
-            NewUi::openMenu("lyrics#appearance", appearanceItems, NewUi::mouseX, NewUi::mouseY, 198.0f);
+            NewUi::openMenu("menu#lyricsPage", appearanceItems, NewUi::mouseX, NewUi::mouseY, 198.0f);
         }
         UiRender::offsetY = savedOffset;
         UiRender::alphaMul = savedAlpha;
