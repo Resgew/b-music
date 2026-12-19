@@ -134,6 +134,8 @@ namespace RecognizeDialog {
         }
 
         bool songRow(const MusicSearch::Song& song, float x, float y, float w, bool blocked) {
+            bool locked = Player::copyrightLocked(song);
+            blocked = blocked || locked;
             bool hovered = !blocked && NewUi::hit(x, y, w, ROW_H);
             float lit = UiState::motion("recognize#row#" + std::to_string(song.id), hovered ? 1.0f : 0.0f, 20.0f);
             if (lit > 0.001f) {
@@ -142,7 +144,6 @@ namespace RecognizeDialog {
             thumb(song.cover, x + 8.0f, y + (ROW_H - THUMB) * 0.5f);
             float left = x + 8.0f + TEXT_X;
             float room = w - (left - x) - 12.0f;
-            bool locked = Player::copyrightLocked(song);
             auto title = MusicRows::songTitle(song.name, locked, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room);
             UiRender::textLine(title, left, y + 9.0f, 18.0f, locked ? UiTheme::textFaint() : UiTheme::textPrimary(),
                                UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
@@ -205,11 +206,8 @@ namespace RecognizeDialog {
                 const std::vector<Recognizer::Match>& found = Recognizer::matches();
                 for (size_t i = 0; i < found.size(); i++) {
                     if (songRow(found[i].song, left - 8.0f, cy, width + 16.0f, false)) {
-                        MusicSearch::Song song = found[i].song;
-                        Player::playNow(song);
-                        if (!Player::copyrightLocked(song)) {
-                            Dialog::close();
-                        }
+                        Player::playNow(found[i].song);
+                        Dialog::close();
                         UiRender::unscissor();
                         return;
                     }

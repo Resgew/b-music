@@ -433,7 +433,10 @@ namespace MessagesPage {
             }
             const Messages::Content& content = message.content;
             float cardW = layout.bubbleW - BUBBLE_PAD * 2.0f;
-            bool link = opens(message);
+            MusicSearch::Song song;
+            song.id = content.resource;
+            bool locked = content.kind == "song" && Player::copyrightLocked(song);
+            bool link = !locked && opens(message);
             bool hovered = link && !blocked && NewUi::hit(textX, lineY, cardW, CARD_H);
             float lit = UiState::motion(key + "#card", hovered ? 1.0f : 0.0f, 20.0f);
             UiRender::roundRect(textX, lineY, cardW, CARD_H, 8.0f, UiTheme::overlay(Ui::round(10 + 10 * lit)));
@@ -447,9 +450,6 @@ namespace MessagesPage {
                              glyph);
             float infoX = textX + 7.0f + CARD_COVER + 10.0f;
             float room = std::max(0.0f, textX + cardW - 8.0f - infoX);
-            MusicSearch::Song song;
-            song.id = content.resource;
-            bool locked = content.kind == "song" && Player::copyrightLocked(song);
             auto title =
                     MusicRows::songTitle(cardTitle(content), locked, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room);
             auto ink = locked ? UiTheme::textFaint() : UiTheme::textPrimary();

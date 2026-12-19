@@ -322,7 +322,8 @@ namespace PlayerBar {
                 Page::spinner(cx, cy, 7.0f, rest);
                 return;
             }
-            if (MusicRows::morphButton(scope + "#play", playing, cx, cy, PLAY_SIZE, rest, hover, blocked)) {
+            if (MusicRows::morphButton(scope + "#play", playing, cx, cy, PLAY_SIZE, rest, hover, blocked,
+                                       Player::toggleLocked())) {
                 Player::toggle();
             }
         }
