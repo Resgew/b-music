@@ -35,6 +35,7 @@ namespace MainWindow {
     float contentTop();
     float contentBottom();
     float contentInset();
+    float backdrop();
     void showSearch(const std::string& query);
     void showPlaylist(std::int64_t id);
     void showMv(std::int64_t id);

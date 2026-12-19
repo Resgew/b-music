@@ -40,6 +40,8 @@ namespace Page {
     struct MemberBadge {
         std::string text;
         bool active = false;
+        std::string level;
+        bool plated = false;
 
         float width(bool compact) const;
         void draw(float x, float centerY, bool compact) const;

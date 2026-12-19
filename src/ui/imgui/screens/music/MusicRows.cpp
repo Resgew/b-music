@@ -44,7 +44,9 @@ namespace MusicRows {
         constexpr float BADGE_CUT_R = 5.02f;
 
         constexpr float BADGE_FONT_MIN = 8.0f;
-        const Page::MemberBadge VIP{"VIP", true};
+        constexpr float CROWN_SIZE = 13.0f;
+        constexpr float CROWN_WIDTH = 12.0f;
+        constexpr float CROWN_STROKE = 1.2f;
         constexpr float TAG_GAP = 8.0f;
         constexpr float MIN_TITLE = 3.0f * UiWidgets::TEXT_BODY;
 
@@ -59,8 +61,14 @@ namespace MusicRows {
                 permanentlyExempt(song)) {
                 return 0.0f;
             }
-            float space = TAG_GAP + VIP.width(true);
+            float space = TAG_GAP + CROWN_WIDTH;
             return room >= space + MIN_TITLE ? space : 0.0f;
+        }
+
+        void crown(float x, float centerY) {
+            SvgIcon::draw(SvgIcon::Shape::Crown, x + CROWN_WIDTH * 0.5f, centerY, CROWN_SIZE,
+                          UiTheme::isLight() ? UiRender::color(158, 108, 36) : UiRender::color(232, 194, 128), false,
+                          CROWN_STROKE);
         }
 
         int badgeFamily(const std::string& count) {
@@ -222,7 +230,7 @@ namespace MusicRows {
         UiRender::textLine(title, x, y, h, ink, font, UiWidgets::TEXT_CONTROL);
         float titleW = UiFont::width(title, font, UiWidgets::TEXT_CONTROL);
         if (vipW > 0.0f) {
-            VIP.draw(x + titleW + TAG_GAP, y + h * 0.5f, true);
+            crown(x + titleW + TAG_GAP, y + h * 0.5f);
         }
         return titleW + vipW;
     }
@@ -625,7 +633,7 @@ namespace MusicRows {
                               UiWidgets::TEXT_BODY, titleInk, UiFont::MEDIUM);
         float tagX = textX + titleW + TAG_GAP;
         if (vipW > 0.0f) {
-            VIP.draw(tagX, titleY + 10.0f, true);
+            crown(tagX, titleY + 10.0f);
             tagX += vipW;
         }
         if (locked && tagX + lockW - 8.0f <= limit) {

@@ -6,6 +6,7 @@
 #include "ui/imgui/screens/shell/EmbeddedSounds.h"
 #include "ui/imgui/screens/theme/ThemeRuntime.h"
 #include "ui/imgui/screens/theme/ThemeStore.h"
+#include "ui/imgui/theme/ThemePaintSpec.h"
 
 #include "ui/imgui/panel/Icon.h"
 #include "ui/imgui/panel/UiSound.h"
@@ -121,6 +122,25 @@ namespace Appearance {
         Config::save();
     }
 
+    int miniZoom() {
+        int percent = Json::integer(Config::data(), "miniPlayerZoom", 0);
+        return percent > 0 ? std::clamp(percent, 75, 200) : 0;
+    }
+
+    void setMiniZoom(int percent) {
+        percent = percent > 0 ? std::clamp(percent, 75, 200) : 0;
+        if (percent == miniZoom()) {
+            return;
+        }
+        Config::data()["miniPlayerZoom"] = percent;
+        Config::save();
+    }
+
+    float zoomFactor(bool mini) {
+        int own = mini ? miniZoom() : 0;
+        return (float) (own > 0 ? own : zoom()) / 100.0f;
+    }
+
     bool uiSounds() {
         return Json::boolean(Config::data(), "uiSounds", true);
     }
@@ -154,6 +174,15 @@ namespace Appearance {
 
     void setCloseToTray(bool on) {
         Config::data()["closeToTray"] = on;
+        Config::save();
+    }
+
+    bool backgroundImage() {
+        return Json::boolean(Config::data(), "backgroundImage", ThemePaintSpec::current().background.enabled == 1);
+    }
+
+    void setBackgroundImage(bool on) {
+        Config::data()["backgroundImage"] = on;
         Config::save();
     }
 

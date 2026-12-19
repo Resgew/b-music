@@ -81,6 +81,7 @@ namespace FollowPage {
 
         struct Wrapped {
             float width = 0.0f;
+            unsigned fonts = 0;
             std::string text;
             std::vector<std::string> lines;
         };
@@ -102,8 +103,9 @@ namespace FollowPage {
 
         const std::vector<std::string>& linesOf(const std::string& key, const std::string& text, float width) {
             Wrapped& entry = wraps[key];
-            if (entry.width != width || entry.text != text) {
+            if (entry.width != width || entry.fonts != UiFont::generation() || entry.text != text) {
                 entry.width = width;
+                entry.fonts = UiFont::generation();
                 entry.text = text;
                 entry.lines.clear();
                 std::string clean;

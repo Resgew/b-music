@@ -102,8 +102,8 @@ namespace AccountPage {
             const Account::Profile& profile = Account::profile();
             std::string level = profile.vipLevel > 0 ? std::to_string(profile.vipLevel) : std::string();
             switch (profile.membership) {
-                case Account::Membership::Svip: return {"SVIP" + level, true};
-                case Account::Membership::Vip: return {"VIP" + level, true};
+                case Account::Membership::Svip: return {"SVIP", true, level, true};
+                case Account::Membership::Vip: return {"VIP", true, level, true};
                 case Account::Membership::Free:
                 case Account::Membership::Package:
                     if (!compact && !level.empty()) {

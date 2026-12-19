@@ -26,6 +26,7 @@ public:
     // Returns true only when a new image/position was submitted.
     bool updateLayer(HWND owner, const RECT& position);
     bool present(int clientWidth, int clientHeight, bool keepLayer, const std::function<void()>& finish);
+    void setSoft(int cornerRadius);
 
 private:
     HDC deviceContext;
@@ -49,4 +50,8 @@ private:
     int bitmapHeight = 0;
     RECT layerRect = {};
     bool layerCurrent = false;
+    bool soft = false;
+    int corner = 0;
+
+    void cutLayer();
 };

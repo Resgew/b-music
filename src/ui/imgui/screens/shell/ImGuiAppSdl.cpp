@@ -2,9 +2,11 @@
 #include "ui/imgui/screens/lyrics/LyricFonts.h"
 #include "ui/imgui/screens/lyrics/LyricsPage.h"
 #include "ui/imgui/screens/shell/Appearance.h"
+#include "ui/imgui/screens/shell/Background.h"
 #include "ui/imgui/screens/shell/Covers.h"
 #include "ui/imgui/screens/shell/Hotkeys.h"
 #include "ui/imgui/screens/shell/Logo.h"
+#include "ui/imgui/screens/shell/MiniAnchor.h"
 #include "ui/imgui/screens/shell/SvgIcon.h"
 #include "ui/imgui/screens/player/MiniPlayer.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
@@ -236,7 +238,7 @@ namespace ImGuiApp {
             return 1;
         }
         float dpiScale = displayScale();
-        float scale = dpiScale * Appearance::zoom() / 100.0f;
+        float scale = dpiScale * Appearance::zoomFactor(false);
         SdlWindow window;
         window.resizable = true;
         window.framed = Appearance::systemFrameRunning();
@@ -256,7 +258,7 @@ namespace ImGuiApp {
         }
         if (window.displayScale() != dpiScale) {
             dpiScale = window.displayScale();
-            scale = dpiScale * Appearance::zoom() / 100.0f;
+            scale = dpiScale * Appearance::zoomFactor(false);
             window.resize(pixels(startW, scale), pixels(startH, scale));
         }
         window.setIcon(Logo::pixels(ICON_SIZE), ICON_SIZE);
@@ -264,6 +266,8 @@ namespace ImGuiApp {
         window.setVsync(true);
         window.setMinimumSize(pixels(MainWindow::MIN_WIDTH, scale), pixels(MainWindow::MIN_HEIGHT, scale));
         MiniPlayer::setCanHideFromTaskbar(window.canSkipTaskbar());
+        const char* driver = SDL_GetCurrentVideoDriver();
+        MiniPlayer::setCanRise(driver == nullptr || std::string(driver) != "wayland");
 
         IMGUI_CHECKVERSION();
         ImGui::CreateContext();
@@ -296,7 +300,7 @@ namespace ImGuiApp {
         int framesSinceRefresh = 0;
 
         bool miniShown = false;
-        float miniHead = MiniPlayer::COMPACT_H;
+        MiniAnchor miniAnchor;
         bool taskbarLent = false;
         bool lentMinimized = false;
         bool fullFramed = false;
@@ -306,16 +310,18 @@ namespace ImGuiApp {
         int fullW = 0;
         int fullH = 0;
         auto applyMini = [&]() {
-            int miniW = pixels(MiniPlayer::WIDTH, scale);
-            int miniH = pixels(MiniPlayer::height(), scale);
-            float nextHead = MiniPlayer::headHeight();
+            float miniScale = window.displayScale() * Appearance::zoomFactor(true);
+            int miniW = pixels(MiniPlayer::width(), miniScale);
+            int miniH = pixels(MiniPlayer::windowHeight(), miniScale);
             if (MiniPlayer::active()) {
-                if (!miniShown) {
+                bool up = MiniPlayer::growsUp();
+                bool entering = !miniShown;
+                if (entering) {
                     miniShown = true;
-                    miniHead = nextHead;
                     if (Appearance::rememberWindow() && window.visible() && storeWindow(window, scale)) {
                         Config::save();
                     }
+                    scale = miniScale;
                     fullMaximized = window.maximized();
                     if (fullMaximized) {
                         SDL_RestoreWindow(window.window);
@@ -328,15 +334,34 @@ namespace ImGuiApp {
                     window.resizable = false;
                     SDL_SetWindowBordered(window.window, false);
                     SDL_SetWindowResizable(window.window, false);
-                } else if (nextHead != miniHead) {
-                    int winX = 0;
-                    int winY = 0;
-                    SDL_GetWindowPosition(window.window, &winX, &winY);
-                    int deltaPx = pixels(nextHead - miniHead, scale);
-                    float ratio = window.density();
-                    SDL_SetWindowPosition(window.window, winX, winY - (int) std::lround(deltaPx / ratio));
-                    miniHead = nextHead;
                 }
+                float ratio = window.density();
+                int pointW = (int) std::lround(miniW / ratio);
+                int pointH = (int) std::lround(miniH / ratio);
+                int winX = 0;
+                int winY = 0;
+                int winW = 0;
+                int winH = 0;
+                SDL_GetWindowPosition(window.window, &winX, &winY);
+                SDL_GetWindowSize(window.window, &winW, &winH);
+                if (entering) {
+                    int resting = (int) std::lround(pixels(MiniPlayer::restingHeight(), miniScale) / ratio);
+                    miniAnchor.start(up ? winY + resting : winY);
+                } else {
+                    miniAnchor.follow(winX, winY, winH, up);
+                }
+                int x = winX;
+                int y = miniAnchor.place(pointH, up);
+                SDL_Point inside = {winX + pointW / 2, miniAnchor.inside(up)};
+                SDL_Rect area = {};
+                if (SDL_GetDisplayUsableBounds(SDL_GetDisplayForPoint(&inside), &area)) {
+                    x = std::clamp(x, area.x, std::max(area.x, area.x + area.w - pointW));
+                    y = std::clamp(y, area.y, std::max(area.y, area.y + area.h - pointH));
+                }
+                if (x != winX || y != winY) {
+                    SDL_SetWindowPosition(window.window, x, y);
+                }
+                miniAnchor.settle(x, y);
                 window.setSkipTaskbar(MiniPlayer::canHideFromTaskbar() && MiniPlayer::hideFromTaskbar());
                 SDL_SetWindowAlwaysOnTop(window.window, true);
                 window.setMinimumSize(miniW, miniH);
@@ -347,6 +372,7 @@ namespace ImGuiApp {
                 return;
             }
             miniShown = false;
+            scale = window.displayScale() * Appearance::zoomFactor(false);
             SDL_SetWindowAlwaysOnTop(window.window, false);
             window.setSkipTaskbar(false);
             window.resizable = true;
@@ -367,7 +393,7 @@ namespace ImGuiApp {
             LyricFonts::sync();
             ThemeFonts::sync();
             ThemeSounds::sync();
-            float next = window.displayScale() * Appearance::zoom() / 100.0f;
+            float next = window.displayScale() * Appearance::zoomFactor(miniShown);
             if (next != scale) {
                 float layoutW = window.width / scale;
                 float layoutH = window.height / scale;
@@ -395,6 +421,7 @@ namespace ImGuiApp {
             }
             Services::poll();
             ThemeAssets::poll();
+            Background::poll();
             ThemeImport::poll();
             ThemeCatalog::poll();
             Checkin::poll();
@@ -467,7 +494,7 @@ namespace ImGuiApp {
                 NewUi::middleClick = false;
             }
 #endif
-            if (MiniPlayer::takeChange()) {
+            if (!window.minimized() && MiniPlayer::takeChange()) {
                 applyMini();
             }
             if (Appearance::rememberWindow() && window.visible() && !MiniPlayer::active() &&
@@ -551,6 +578,7 @@ namespace ImGuiApp {
         SvgIcon::shutdown();
         ThemeImport::shutdown();
         ThemeCatalog::shutdown();
+        Background::shutdown();
         ThemeAssets::shutdown();
         ThemeShaders::shutdown();
         MediaControls::stop();

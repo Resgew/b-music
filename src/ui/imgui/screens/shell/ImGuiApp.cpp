@@ -4,12 +4,15 @@
 #include "ui/imgui/screens/lyrics/LyricsPage.h"
 #include "ui/imgui/screens/lyrics/LyricsExport.h"
 #include "ui/imgui/screens/shell/Appearance.h"
+#include "ui/imgui/screens/shell/Background.h"
 #include "ui/imgui/screens/shell/BorderlessWindow.h"
 #include "ui/imgui/screens/shell/Covers.h"
 #include "ui/imgui/screens/shell/Hotkeys.h"
 #include "ui/imgui/screens/shell/Logo.h"
+#include "ui/imgui/screens/shell/MiniAnchor.h"
 #include "ui/imgui/screens/shell/SvgIcon.h"
 #include "ui/imgui/screens/shell/TaskbarControls.h"
+#include "ui/imgui/screens/player/MiniBar.h"
 #include "ui/imgui/screens/player/MiniPlayer.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
 #include "ui/imgui/screens/shell/Page.h"
@@ -582,7 +585,7 @@ namespace ImGuiApp {
         float dpiScale = GetDeviceCaps(screen, LOGPIXELSX) / 96.0f;
         ReleaseDC(nullptr, screen);
 
-        float scale = dpiScale * Appearance::zoom() / 100.0f;
+        float scale = dpiScale * Appearance::zoomFactor(false);
         BorderlessWindow window;
         window.resizable = true;
         window.framed = Appearance::systemFrameRunning();
@@ -704,7 +707,8 @@ namespace ImGuiApp {
         };
 
         bool miniShown = false;
-        float miniHead = MiniPlayer::COMPACT_H;
+        MiniAnchor miniAnchor;
+        MiniPlayer::setWindowFollows(true);
         bool fullFramed = false;
         WINDOWPLACEMENT fullPlacement = {sizeof(fullPlacement)};
         auto setTaskbarHidden = [&](bool hide) {
@@ -719,23 +723,41 @@ namespace ImGuiApp {
                 TaskbarControls::refresh();
             }
         };
+        auto miniSpot = [&](int x, int w, int h, bool up) {
+            MONITORINFO monitor = {sizeof(monitor)};
+            POINT inside = {x + w / 2, miniAnchor.inside(up)};
+            GetMonitorInfoW(MonitorFromPoint(inside, MONITOR_DEFAULTTONEAREST), &monitor);
+            const RECT& area = monitor.rcWork;
+            POINT at;
+            at.x = std::clamp(x, (int) area.left, std::max((int) area.left, (int) area.right - w));
+            at.y = std::clamp(miniAnchor.place(h, up), (int) area.top, std::max((int) area.top, (int) area.bottom - h));
+            return at;
+        };
         auto applyMini = [&]() {
-            int miniW = pixels(MiniPlayer::WIDTH, scale);
-            int miniH = pixels(MiniPlayer::height(), scale);
-            float nextHead = MiniPlayer::headHeight();
+            float miniScale = dpiScale * Appearance::zoomFactor(true);
+            int miniW = pixels(MiniPlayer::width(), miniScale);
+            int miniH = pixels(MiniPlayer::height(), miniScale);
+            int restingH = pixels(MiniPlayer::restingHeight(), miniScale);
+            bool up = MiniPlayer::growsUp();
             RECT bounds = {};
             GetWindowRect(window.hwnd, &bounds);
+            if (miniShown) {
+                miniAnchor.follow(bounds.left, bounds.top, bounds.bottom - bounds.top, up);
+            }
             if (MiniPlayer::active()) {
-                POINT at = {bounds.left, bounds.top};
+                if (miniShown && MiniPlayer::moving()) {
+                    return;
+                }
+                int x = bounds.left;
                 if (!miniShown) {
                     miniShown = true;
-                    miniHead = nextHead;
                     if (Appearance::rememberWindow() && IsWindowVisible(window.hwnd) && storeWindow(window, scale)) {
                         Config::save();
                     }
                     fullPlacement.length = sizeof(fullPlacement);
                     GetWindowPlacement(window.hwnd, &fullPlacement);
                     fullFramed = window.framed;
+                    scale = miniScale;
                     if (IsZoomed(window.hwnd) || IsIconic(window.hwnd)) {
                         ShowWindow(window.hwnd, SW_RESTORE);
                     }
@@ -744,23 +766,18 @@ namespace ImGuiApp {
                     MONITORINFO monitor = {sizeof(monitor)};
                     GetMonitorInfoW(MonitorFromWindow(window.hwnd, MONITOR_DEFAULTTONEAREST), &monitor);
                     const nlohmann::json& doc = Config::data();
-                    int margin = pixels(24.0f, scale);
-                    at.x = Json::integer(doc, "miniX", monitor.rcWork.right - miniW - margin);
-                    int fallbackBottom = Json::integer(doc, "miniY", monitor.rcWork.bottom - miniH - margin) + miniH;
-                    at.y = Json::integer(doc, "miniBottom", fallbackBottom) - miniH;
-                } else if (nextHead != miniHead) {
-                    at.y -= pixels(nextHead - miniHead, scale);
-                    miniHead = nextHead;
+                    int margin = pixels(24.0f, miniScale);
+                    x = Json::integer(doc, "miniX", monitor.rcWork.right - miniW - margin);
+                    int barH = pixels(MiniBar::restingHeight(), miniScale);
+                    int fallback = Json::integer(doc, "miniY", monitor.rcWork.bottom - margin - barH) + barH;
+                    int bottom = Json::integer(doc, "miniBottom", fallback);
+                    miniAnchor.start(up ? bottom : bottom - restingH);
                 }
-                MONITORINFO monitor = {sizeof(monitor)};
-                POINT middle = {at.x + miniW / 2, at.y + miniH / 2};
-                GetMonitorInfoW(MonitorFromPoint(middle, MONITOR_DEFAULTTONEAREST), &monitor);
-                const RECT& area = monitor.rcWork;
-                at.x = std::clamp((int) at.x, (int) area.left, std::max((int) area.left, (int) area.right - miniW));
-                at.y = std::clamp((int) at.y, (int) area.top, std::max((int) area.top, (int) area.bottom - miniH));
+                POINT at = miniSpot(x, miniW, miniH, up);
                 setTaskbarHidden(MiniPlayer::hideFromTaskbar());
                 window.setMinimumSize(miniW, miniH);
                 window.place(at.x, at.y, miniW, miniH);
+                miniAnchor.settle(at.x, at.y);
                 SetWindowPos(window.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 return;
             }
@@ -769,9 +786,9 @@ namespace ImGuiApp {
             }
             miniShown = false;
             Config::data()["miniX"] = (int) bounds.left;
-            Config::data()["miniY"] = (int) bounds.top;
-            Config::data()["miniBottom"] = (int) bounds.bottom;
+            Config::data()["miniBottom"] = miniAnchor.bottom(restingH, up);
             Config::save();
+            scale = dpiScale * Appearance::zoomFactor(false);
             SetWindowPos(window.hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             setTaskbarHidden(false);
             window.resizable = true;
@@ -784,6 +801,44 @@ namespace ImGuiApp {
             SetWindowPlacement(window.hwnd, &fullPlacement);
         };
 
+        auto glideMini = [&]() {
+            bool visible = IsWindowVisible(window.hwnd) && !window.minimized();
+            bool moving = miniShown && visible && MiniPlayer::active() && MiniPlayer::moving();
+            if (!moving && !window.gliding()) {
+                return false;
+            }
+            if (visible && MiniPlayer::active()) {
+                bool up = MiniPlayer::growsUp();
+                RECT bounds = {};
+                GetWindowRect(window.hwnd, &bounds);
+                if (!window.gliding()) {
+                    miniAnchor.follow(bounds.left, bounds.top, bounds.bottom - bounds.top, up);
+                }
+                int w = pixels(MiniPlayer::width(), scale);
+                int h = pixels(MiniPlayer::shownHeight(), scale);
+                POINT at = miniSpot(bounds.left, w, h, up);
+                window.glide(at.x, at.y, w, h);
+                miniAnchor.settle(at.x, at.y);
+            }
+            if (moving) {
+                DwmFlush();
+                return true;
+            }
+            window.land();
+            if (visible && MiniPlayer::takeChange()) {
+                applyMini();
+            }
+            return true;
+        };
+
+        auto minimizeWindow = [&]() {
+            if (window.skipTaskbar()) {
+                setTaskbarHidden(false);
+                MiniPlayer::refresh();
+            }
+            window.minimize();
+        };
+
         bool lyricsCursor = false;
         auto frame = [&]() {
             ThemeRuntime::commit();
@@ -791,7 +846,7 @@ namespace ImGuiApp {
             ThemeFonts::sync();
             ThemeSounds::sync();
             window.setCornerRadius((int) std::lround(ThemeStyle::current().windowRadius));
-            float next = dpiScale * Appearance::zoom() / 100.0f;
+            float next = dpiScale * Appearance::zoomFactor(miniShown);
             if (!window.preparingResize() && next != scale) {
                 float layoutW = window.width / scale;
                 float layoutH = window.height / scale;
@@ -819,6 +874,7 @@ namespace ImGuiApp {
             }
             Services::poll();
             ThemeAssets::poll();
+            Background::poll();
             ThemeImport::poll();
             ThemeCatalog::poll();
             Checkin::poll();
@@ -865,7 +921,7 @@ namespace ImGuiApp {
             }
             if (MainWindow::minimizeRequested) {
                 MainWindow::minimizeRequested = false;
-                window.minimize();
+                minimizeWindow();
             }
             if (MainWindow::maximizeRequested) {
                 MainWindow::maximizeRequested = false;
@@ -896,7 +952,7 @@ namespace ImGuiApp {
                 NewUi::rightClick = false;
                 NewUi::middleClick = false;
             }
-            if (MiniPlayer::takeChange()) {
+            if (!window.minimized() && MiniPlayer::takeChange()) {
                 applyMini();
             }
             if (Appearance::rememberWindow() && IsWindowVisible(window.hwnd) && !window.sizing() &&
@@ -962,11 +1018,7 @@ namespace ImGuiApp {
                 } else if (stowed()) {
                     stow();
                 } else {
-                    if (window.skipTaskbar()) {
-                        setTaskbarHidden(false);
-                        MiniPlayer::refresh();
-                    }
-                    window.minimize();
+                    minimizeWindow();
                 }
             }
             if (Appearance::closeToTray() != trayShown) {
@@ -979,6 +1031,10 @@ namespace ImGuiApp {
                     lastTray = started;
                     showTray(window.hwnd, icons.compact);
                 }
+            }
+            if (glideMini()) {
+                nextMain = std::chrono::steady_clock::now();
+                continue;
             }
             if (window.minimized() || (shown && !IsWindowVisible(window.hwnd))) {
                 if (!released) {
@@ -1065,6 +1121,7 @@ namespace ImGuiApp {
         SvgIcon::shutdown();
         ThemeImport::shutdown();
         ThemeCatalog::shutdown();
+        Background::shutdown();
         ThemeAssets::shutdown();
         ThemeShaders::shutdown();
         MediaControls::stop();

@@ -38,6 +38,7 @@
 #include "app/player/Player.h"
 #include "ui/imgui/screens/shell/Dialog.h"
 #include "ui/imgui/screens/shell/Appearance.h"
+#include "ui/imgui/screens/shell/Background.h"
 #include "ui/imgui/screens/shell/Covers.h"
 #include "ui/imgui/screens/shell/FileDialog.h"
 #include "ui/imgui/screens/shell/Hotkeys.h"
@@ -241,6 +242,7 @@ namespace MainWindow {
         bool returning = false;
         float chrome = 0.0f;
         bool previewing = false;
+        float backdropLevel = 0.0f;
         float previewScale = 1.0f;
 
         uint32_t chromeFill(float response) {
@@ -248,8 +250,29 @@ namespace MainWindow {
             return UiRender::mix(UiTheme::overlay(Ui::round(16 * response)), light, chrome);
         }
 
+        bool titled() {
+            return ThemePaint::custom(ThemePaintSpec::TITLEBAR);
+        }
+
+        uint32_t barInk() {
+            return titled() ? UiTheme::tokenOr(UiTheme::TITLE_TEXT, UiTheme::textPrimary()) : UiTheme::textPrimary();
+        }
+
+        uint32_t barIdle() {
+            return titled() ? UiTheme::tokenOr(UiTheme::TITLE_MUTED, UiTheme::textSecondary())
+                            : UiTheme::textSecondary();
+        }
+
+        uint32_t barFaint() {
+            if (!titled()) {
+                return UiTheme::textFaint();
+            }
+            uint32_t ink = barIdle();
+            return (ink & 0x00FFFFFFu) | ((uint32_t) Ui::round((float) (ink >> 24) * 0.5f) << 24);
+        }
+
         uint32_t chromeInk(uint32_t hover, float response) {
-            uint32_t rest = UiRender::mix(UiTheme::textSecondary(), 0xC8FFFFFFu, chrome);
+            uint32_t rest = UiRender::mix(barIdle(), 0xC8FFFFFFu, chrome);
             return UiRender::mix(rest, hover, response);
         }
 
@@ -389,7 +412,7 @@ namespace MainWindow {
             if (response > 0.001f) {
                 UiRender::roundRect(cell.x, cell.y, cell.box, cell.box, 7.0f, chromeFill(response));
             }
-            uint32_t hover = danger ? UiTheme::danger() : UiRender::mix(UiTheme::textPrimary(), 0xFFFFFFFFu, chrome);
+            uint32_t hover = danger ? UiTheme::danger() : UiRender::mix(barInk(), 0xFFFFFFFFu, chrome);
             uint32_t tint = chromeInk(hover, response);
             SvgIcon::draw(shape, cell.cx, cell.cy, cell.icon, tint, false, TITLE_STROKE);
             bool clicked = NewUi::click(cell.x, cell.y, cell.box, cell.box);
@@ -407,7 +430,7 @@ namespace MainWindow {
             if (response > 0.001f) {
                 UiRender::roundRect(cell.x, cell.y, cell.box, cell.box, 7.0f, chromeFill(response));
             }
-            uint32_t tint = chromeInk(UiRender::mix(UiTheme::textPrimary(), 0xFFFFFFFFu, chrome), response);
+            uint32_t tint = chromeInk(UiRender::mix(barInk(), 0xFFFFFFFFu, chrome), response);
             SvgIcon::draw(layoutMaximized ? SvgIcon::Shape::Restore : SvgIcon::Shape::Square, cell.cx, cell.cy,
                           cell.icon, tint, false, TITLE_STROKE);
             if (NewUi::click(cell.x, cell.y, cell.box, cell.box)) {
@@ -425,8 +448,7 @@ namespace MainWindow {
                 UiRender::roundRect(cell.x, cell.y, cell.box, cell.box, 7.0f,
                                     UiTheme::overlay(Ui::round(16 * response)));
             }
-            uint32_t ink = enabled ? UiRender::mix(UiTheme::textSecondary(), UiTheme::textPrimary(), response)
-                                   : UiTheme::textFaint();
+            uint32_t ink = enabled ? UiRender::mix(barIdle(), barInk(), response) : barFaint();
             SvgIcon::draw(SvgIcon::Shape::ChevronLeft, cell.cx, cell.cy, cell.icon, ink, false, TITLE_STROKE);
             if (hovered) {
                 UiCursor::hand();
@@ -447,8 +469,7 @@ namespace MainWindow {
                                     UiTheme::overlay(Ui::round(16 * response)));
             }
             SvgIcon::draw(SvgIcon::Shape::Search, cell.cx, cell.cy, cell.icon,
-                          UiRender::mix(UiTheme::textSecondary(), UiTheme::textPrimary(), response), false,
-                          TITLE_STROKE);
+                          UiRender::mix(barIdle(), barInk(), response), false, TITLE_STROKE);
             if (NewUi::click(cell.x, cell.y, cell.box, cell.box)) {
                 SearchOverlay::toggle();
             }
@@ -465,8 +486,7 @@ namespace MainWindow {
                                     UiTheme::overlay(Ui::round(16 * response)));
             }
             SvgIcon::draw(SvgIcon::Shape::AudioLines, cell.cx, cell.cy, cell.icon,
-                          UiRender::mix(UiTheme::textSecondary(), UiTheme::textPrimary(), response), false,
-                          TITLE_STROKE);
+                          UiRender::mix(barIdle(), barInk(), response), false, TITLE_STROKE);
             if (hovered) {
                 ::Page::tooltip("听歌识曲", cell.x, cell.y, cell.box, cell.box);
             }
@@ -486,8 +506,7 @@ namespace MainWindow {
                                     UiTheme::overlay(Ui::round(16 * response)));
             }
             SvgIcon::draw(SvgIcon::Shape::Mail, cell.cx, cell.cy, cell.icon,
-                          UiRender::mix(UiTheme::textSecondary(), UiTheme::textPrimary(), response), false,
-                          TITLE_STROKE);
+                          UiRender::mix(barIdle(), barInk(), response), false, TITLE_STROKE);
             int unread = previewing ? 0 : Messages::unread();
             if (unread > 0) {
                 UiRender::circle(cell.cx + cell.icon * 0.5f, cell.cy - cell.icon * 0.5f + 1.0f, 3.0f,
@@ -601,8 +620,7 @@ namespace MainWindow {
             float logoY = (TITLE_HEIGHT - LOGO_SIZE) * 0.5f;
             Logo::draw(ITEM_X + ICON_CENTER - LOGO_SIZE * 0.5f, logoY, LOGO_SIZE);
             std::string title = UiFont::fitEnd(AppInfo::NAME, UiFont::MEDIUM, BRAND_SIZE, itemWidth() - LABEL_X);
-            UiRender::textY(title, ITEM_X + LABEL_X, logoY, LOGO_SIZE, UiTheme::textPrimary(), UiFont::MEDIUM,
-                            BRAND_SIZE);
+            UiRender::textY(title, ITEM_X + LABEL_X, logoY, LOGO_SIZE, barInk(), UiFont::MEDIUM, BRAND_SIZE);
         }
 
         float accountChip(float right, float y) {
@@ -646,7 +664,7 @@ namespace MainWindow {
                                 UiTheme::accentText(), 10.0f);
             }
             UiRender::textLine(name, avatarX + AVATAR_SIZE + 7.0f, y, h,
-                               UiRender::mix(UiTheme::textSecondary(), UiTheme::textPrimary(), response),
+                               UiRender::mix(barIdle(), barInk(), response),
                                UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
             if (badgeW > 0.0f) {
                 AccountPage::badge(avatarX + AVATAR_SIZE + 7.0f + nameW + 6.0f, y + h * 0.5f, true);
@@ -677,8 +695,7 @@ namespace MainWindow {
                                     UiTheme::overlay(Ui::round(16 * response)));
             }
             SvgIcon::draw(SvgIcon::Shape::Settings, cell.cx, cell.cy, cell.icon,
-                          UiRender::mix(UiTheme::textSecondary(), UiTheme::textPrimary(), response), false,
-                          TITLE_STROKE);
+                          UiRender::mix(barIdle(), barInk(), response), false, TITLE_STROKE);
             if (hovered) {
                 ::Page::tooltip("设置", cell.x, cell.y, cell.box, cell.box);
             }
@@ -697,8 +714,7 @@ namespace MainWindow {
                                     UiTheme::overlay(Ui::round(16 * response)));
             }
             SvgIcon::draw(SvgIcon::Shape::PictureInPicture, cell.cx, cell.cy, cell.icon,
-                          UiRender::mix(UiTheme::textSecondary(), UiTheme::textPrimary(), response), false,
-                          TITLE_STROKE);
+                          UiRender::mix(barIdle(), barInk(), response), false, TITLE_STROKE);
             if (hovered) {
                 ::Page::tooltip("迷你模式", cell.x, cell.y, cell.box, cell.box);
             }
@@ -1144,6 +1160,35 @@ namespace MainWindow {
             return {{x, y, w, h}, {topLeft, topRight, bottomLeft, bottomRight}};
         }
 
+        void paneImage(uint32_t texture, const ShaderUtil::Shape& shape) {
+            float span[2] = {1.0f, 1.0f};
+            float pictureAspect = Background::aspect();
+            float window = layoutWidth / std::max(1.0f, layoutHeight);
+            if (pictureAspect > window) {
+                span[0] = window / pictureAspect;
+            } else if (pictureAspect > 0.0f) {
+                span[1] = pictureAspect / window;
+            }
+            ShaderUtil::Paint paint;
+            paint.kind = ShaderUtil::PAINT_IMAGE;
+            paint.texture = texture;
+            paint.frame[0] = UiRender::transformX(0);
+            paint.frame[1] = UiRender::transformY(0);
+            paint.frame[2] = UiRender::transformW(layoutWidth);
+            paint.frame[3] = UiRender::transformW(layoutHeight);
+            paint.uv[0] = span[0];
+            paint.uv[1] = span[1];
+            paint.uv[2] = (1.0f - span[0]) * 0.5f;
+            paint.uv[3] = (1.0f - span[1]) * 0.5f;
+            paint.tint = UiRender::applyAlpha(0xFFFFFFFFu);
+            ShaderUtil::paint(shape, nullptr, nullptr, paint);
+        }
+
+        uint32_t shaded(uint32_t fill, float shade) {
+            float alpha = UiRender::lerp((float) (fill >> 24), 255.0f * shade, backdropLevel);
+            return (fill & 0x00FFFFFFu) | ((uint32_t) std::clamp(Ui::round(alpha), 0, 255) << 24);
+        }
+
         void frame(float outer) {
             float opacity = std::clamp(UiRender::alphaMul, 0.0f, 1.0f);
             if (ThemePaint::custom(ThemePaintSpec::WINDOW)) {
@@ -1155,6 +1200,19 @@ namespace MainWindow {
             Panes shapes = panes(outer);
             const float* plate = shapes.plate.rect;
             const float* pane = shapes.main.rect;
+            uint32_t sidebarFill = UiTheme::sidebar();
+            uint32_t panelFill = UiTheme::panel();
+            if (!previewing) {
+                bool pictured = Background::ready();
+                float eased = UiState::motionFrom("window#backdrop", pictured ? 1.0f : 0.0f, 7.0f, 0.0f);
+                backdropLevel = pictured ? eased : 0.0f;
+                if (pictured) {
+                    paneImage(Background::sidebar(), shapes.plate);
+                    paneImage(Background::panel(), shapes.main);
+                    sidebarFill = shaded(sidebarFill, UiTheme::scalar(UiTheme::SIDEBAR_SHADE));
+                    panelFill = shaded(panelFill, UiTheme::scalar(UiTheme::PANEL_SHADE));
+                }
+            }
             bool docked = dockHeight() > 0.0f;
             float columnW = docked ? plate[2] : pane[0] - plate[0] + shapes.inner;
             const float* rim = shapes.plate.radii;
@@ -1170,6 +1228,12 @@ namespace MainWindow {
                 ShaderUtil::kawaseBlur(shape, hole, amount, UiRender::applyAlpha(0xFFFFFFFFu), recapture);
                 recapture = false;
             };
+            bool titleCustom = titled();
+            ShaderUtil::Shape title = band(plate[0], plate[1], UiRender::transformW(layoutWidth),
+                                           UiRender::transformW(TITLE_HEIGHT), rim[0], rim[0], 0.0f, 0.0f);
+            if (titleCustom) {
+                blurPane(ThemePaintSpec::TITLEBAR, title, nullptr);
+            }
             blurPane(ThemePaintSpec::SIDEBAR, column, &shapes.main);
             blurPane(ThemePaintSpec::CONTENT, shapes.main, nullptr);
 
@@ -1183,10 +1247,10 @@ namespace MainWindow {
                 float paneArea[4] = {pane.x, pane.y, pane.w, pane.h};
                 UiRender::shellPanes(plateArea, SHELL_OUTER | SHELL_OUTER << 2 | SHELL_OUTER << 4 | SHELL_OUTER << 6,
                                      paneArea, SHELL_INNER | SHELL_OUTER << 2, INNER_RADIUS, outer,
-                                     sideCustom ? 0u : UiTheme::sidebar(), contentCustom ? 0u : UiTheme::panel());
+                                     sideCustom ? 0u : sidebarFill, contentCustom ? 0u : panelFill);
             } else {
-                UiRender::shell(0, 0, layoutWidth, layoutHeight, sideW, INNER_RADIUS,
-                                sideCustom ? 0u : UiTheme::sidebar(), contentCustom ? 0u : UiTheme::panel(), outer);
+                UiRender::shell(0, 0, layoutWidth, layoutHeight, sideW, INNER_RADIUS, sideCustom ? 0u : sidebarFill,
+                                contentCustom ? 0u : panelFill, outer);
             }
             if (sideCustom) {
                 ShaderUtil::Shape within =
@@ -1205,6 +1269,9 @@ namespace MainWindow {
                 UiRender::unscissor();
             } else {
                 UiRender::outlineFade(main.x, main.y, main.w, main.h, INNER_RADIUS, edge, 1.0f, 0.5f);
+            }
+            if (titleCustom) {
+                ThemePaint::layers(ThemePaintSpec::TITLEBAR, title, nullptr, nullptr, opacity);
             }
         }
 
@@ -1459,6 +1526,12 @@ namespace MainWindow {
         return TITLE_HEIGHT;
     }
 
+    float backdrop() {
+        bool layered = ThemePaint::custom(ThemePaintSpec::SIDEBAR) ||
+                (ThemePaint::custom(ThemePaintSpec::WINDOW) && (UiTheme::sidebar() >> 24) < 255);
+        return layered ? 1.0f : backdropLevel;
+    }
+
     Rect panel() {
         return {sideW, 0.0f, layoutWidth - sideW, shellHeight()};
     }
@@ -1643,6 +1716,7 @@ namespace MainWindow {
         titleControls.clear();
         if (MiniPlayer::active()) {
             MiniPlayer::draw(layoutWidth, layoutHeight, cornerRadius);
+            NewUi::tooltipGlass = !MiniPlayer::compact() || !UiTheme::isLight();
             Hotkeys::frame();
             return;
         }

@@ -1,6 +1,7 @@
 #include "ui/imgui/screens/shell/Page.h"
 #include "ui/imgui/panel/Icon.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
+#include "ui/imgui/screens/shell/SvgIcon.h"
 
 #include "ui/imgui/gl/ShaderUtil.h"
 #include "ui/imgui/panel/NewUi.h"
@@ -29,10 +30,30 @@ namespace Page {
 
     namespace {
         constexpr float BADGE_PAD = 5.0f;
+        constexpr float PLATE_PAD = 7.0f;
+        constexpr float PLATE_GAP = 3.0f;
+        constexpr float PLATE_H = 16.0f;
+        constexpr float CROWN_PAD = 6.5f;
+        constexpr float CROWN_SIZE = 12.8f;
+        constexpr float CROWN_STROKE = 1.1f;
+        constexpr float CROWN_INK = 22.0f / 24.0f;
+        constexpr float CROWN_GAP = 3.5f;
+        constexpr float CROWN_TEXT = 10.0f;
         float occluder[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 
         float badgeSize(bool compact) {
             return compact ? UiWidgets::TEXT_CAPTION : UiWidgets::TEXT_SMALL;
+        }
+
+        float crownSize() {
+            float k = UiRender::uiScale * UiRender::pixelScale();
+            float plate = std::round(PLATE_H * k);
+            return (plate - 2.0f * std::round((plate - CROWN_SIZE * k) * 0.5f)) / k;
+        }
+
+        float crownContent(const std::string& level) {
+            float levelW = level.empty() ? 0.0f : CROWN_GAP + UiFont::width(level, UiFont::STRONG, CROWN_TEXT);
+            return crownSize() * CROWN_INK + levelW;
         }
     }
 
@@ -199,6 +220,14 @@ namespace Page {
         if (text.empty()) {
             return 0.0f;
         }
+        if (plated && compact) {
+            return UiRender::snapLayout(CROWN_PAD * 2.0f + crownContent(level));
+        }
+        if (plated) {
+            float size = badgeSize(compact);
+            float levelW = level.empty() ? 0.0f : PLATE_GAP + UiFont::width(level, UiFont::STRONG, size);
+            return UiRender::snapLayout(UiFont::width(text, UiFont::STRONG, size) + levelW + PLATE_PAD * 2.0f);
+        }
         return UiFont::width(text, UiFont::BOLD, badgeSize(compact)) + BADGE_PAD * 2.0f;
     }
 
@@ -207,6 +236,32 @@ namespace Page {
             return;
         }
         float w = width(compact);
+        if (plated) {
+            float plateH = compact ? PLATE_H : 18.0f;
+            float left = UiRender::snapLayout(x);
+            float top = UiRender::snapLayout(centerY - plateH * 0.5f);
+            uint32_t dark = UiRender::color(82, 50, 16);
+            UiRender::roundRectGradient(left, top, w, plateH, plateH * 0.5f, UiRender::color(250, 228, 184),
+                                        UiRender::color(218, 172, 106));
+            if (compact) {
+                float crown = crownSize();
+                float cursor = left + (w - crownContent(level)) * 0.5f;
+                SvgIcon::draw(SvgIcon::Shape::Crown, cursor + crown * CROWN_INK * 0.5f, top + plateH * 0.5f, crown, dark,
+                              false, CROWN_STROKE);
+                if (!level.empty()) {
+                    UiRender::textLine(level, cursor + crown * CROWN_INK + CROWN_GAP, top, plateH, dark, UiFont::STRONG,
+                                       CROWN_TEXT);
+                }
+                return;
+            }
+            float size = badgeSize(compact);
+            UiRender::textLine(text, left + PLATE_PAD, top, plateH, dark, UiFont::STRONG, size);
+            if (!level.empty()) {
+                float levelX = left + PLATE_PAD + UiFont::width(text, UiFont::STRONG, size) + PLATE_GAP;
+                UiRender::textLine(level, levelX, top, plateH, dark, UiFont::STRONG, size);
+            }
+            return;
+        }
         float h = compact ? 15.0f : 18.0f;
         float y = centerY - h * 0.5f;
         uint32_t fill = active ? UiRender::color(240, 206, 150) : UiTheme::surfaceRaised();

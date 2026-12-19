@@ -59,6 +59,7 @@ namespace PodcastPages {
         struct About {
             std::int64_t id = 0;
             float width = 0.0f;
+            unsigned fonts = 0;
             std::string text;
             std::vector<std::string> lines;
         };
@@ -157,9 +158,11 @@ namespace PodcastPages {
         }
 
         const std::vector<std::string>& aboutLines(const Podcasts::Radio& radio, float width) {
-            if (about.id != radio.id || about.width != width || about.text != radio.description) {
+            if (about.id != radio.id || about.width != width || about.fonts != UiFont::generation() ||
+                about.text != radio.description) {
                 about.id = radio.id;
                 about.width = width;
+                about.fonts = UiFont::generation();
                 about.text = radio.description;
                 about.lines.clear();
                 std::string clean;

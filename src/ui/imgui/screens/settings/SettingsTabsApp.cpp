@@ -3,6 +3,7 @@
 #include "app/system/Paths.h"
 #include "app/system/Platform.h"
 #include "app/system/ProxyHttp.h"
+#include "app/system/Text.h"
 #include "ui/imgui/overlay/UiOverlays.h"
 #include "ui/imgui/panel/Icon.h"
 #include "ui/imgui/panel/NewUi.h"
@@ -13,11 +14,14 @@
 #include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiTheme.h"
 #include "ui/imgui/panel/UiWidgets.h"
+#include "ui/imgui/screens/player/MiniLyrics.h"
 #include "ui/imgui/screens/player/MiniPlayer.h"
 #include "ui/imgui/screens/player/PlayerBar.h"
 #include "ui/imgui/screens/player/PlayerTools.h"
 #include "ui/imgui/screens/settings/ThemeManager.h"
 #include "ui/imgui/screens/shell/Appearance.h"
+#include "ui/imgui/screens/shell/Background.h"
+#include "ui/imgui/screens/shell/FileDialog.h"
 #include "ui/imgui/screens/shell/Hotkeys.h"
 #include "ui/imgui/screens/shell/SvgIcon.h"
 #include "ui/imgui/screens/theme/ThemeFonts.h"
@@ -313,6 +317,53 @@ namespace SettingsScreen::detail {
             UiRender::alphaMul = savedAlpha;
         }
 
+        void pickBackground() {
+#if defined(_WIN32)
+            const std::vector<std::string> extensions = {"jpg", "jpeg", "png", "webp", "bmp"};
+#else
+            const std::vector<std::string> extensions = {"jpg", "jpeg", "png", "bmp"};
+#endif
+            FileDialog::openFiles("选择背景图片", {{"图片", extensions}}, false,
+                                  [](const std::vector<std::filesystem::path>& files) {
+                                      Background::setPath(Text::fromPath(files.front()));
+                                      Appearance::setBackgroundImage(true);
+                                  });
+        }
+
+        void backgroundRow(float y, bool blocked) {
+            const std::string label = "背景图片";
+            Page::label(label, y);
+            const std::string choose = "选择";
+            float chooseW = Page::buttonWidth(choose, Icon::IMAGE);
+            float right = Page::controlRight() - chooseW;
+            if (Page::button("settings#backgroundPick", choose, right, y + Page::FIELD_Y, chooseW, false, blocked,
+                             Icon::IMAGE, Page::FIELD_H)) {
+                pickBackground();
+            }
+            right -= 8.0f;
+            std::string path = Background::path();
+            if (!path.empty()) {
+                right -= 28.0f;
+                if (Page::iconButton("settings#backgroundClear", Icon::CLOSE, "移除图片", right,
+                                     y + (Page::ROW_H - 28.0f) * 0.5f, blocked)) {
+                    Background::setPath(std::string());
+                }
+                right -= 4.0f;
+            }
+            bool busy = Background::preparing();
+            float room = std::max(0.0f, right - afterLabel(label) - (busy ? 24.0f : 0.0f));
+            std::string name = !path.empty()   ? Text::fromPath(Text::toPath(path).filename())
+                    : Background::themeImage() ? "主题自带的图片"
+                                               : "未选择";
+            name = UiFont::fitEnd(name, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room);
+            float nameW = UiFont::width(name, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
+            UiRender::textY(name, right - nameW, y, Page::ROW_H, UiTheme::textMuted(), UiFont::MEDIUM,
+                            UiWidgets::TEXT_CONTROL);
+            if (busy) {
+                Page::spinner(right - nameW - 16.0f, y + Page::ROW_H * 0.5f, 7.0f, UiTheme::accent());
+            }
+        }
+
         void shaderRow(float y, bool blocked) {
             Page::label("自定义着色器", y);
             if (!ThemeShaders::blocked()) {
@@ -407,6 +458,19 @@ namespace SettingsScreen::detail {
                                                  [](int percent) { Appearance::setZoom(percent); }, std::move(zooms));
                                      },
                                      "缩放 比例 大小 DPI zoom scale"),
+                             Row::select(
+                                     "settings#miniZoom", "迷你模式缩放",
+                                     [] {
+                                         std::vector<std::pair<int, std::string>> zooms = {{0, "跟随界面缩放"}};
+                                         for (int percent : Appearance::zooms()) {
+                                             zooms.emplace_back(percent, std::to_string(percent) + "%");
+                                         }
+                                         return ModeBinding::mapped<int>(
+                                                 "settings#miniZoom", [] { return Appearance::miniZoom(); },
+                                                 [](int percent) { Appearance::setMiniZoom(percent); },
+                                                 std::move(zooms));
+                                     },
+                                     "迷你 缩放 比例 大小 mini player zoom scale"),
                              Row::select(
                                      "settings#themeFontScale", "界面字体大小",
                                      [] {
@@ -527,6 +591,18 @@ namespace SettingsScreen::detail {
                                          [](float y, bool blocked) { shaderRow(y, blocked); }, RowKind::Toggle),
                      };
                  }},
+                {"look.background",
+                 "背景",
+                 [] {
+                     return std::vector<Row>{
+                             Row::custom("settings#backgroundFile", "背景图片", "背景 图片 壁纸 background wallpaper image",
+                                         backgroundRow),
+                             Row::toggle(
+                                     "settings#background", "显示背景图片", [] { return Appearance::backgroundImage(); },
+                                     [](bool on) { Appearance::setBackgroundImage(on); },
+                                     "背景 图片 壁纸 background wallpaper image", Background::available),
+                     };
+                 }},
                 {"look.window",
                  "窗口",
                  [] {
@@ -547,6 +623,14 @@ namespace SettingsScreen::detail {
                  "迷你模式",
                  [] {
                      return std::vector<Row>{
+                             Row::toggle(
+                                     "settings#miniCompact", "紧凑模式", [] { return MiniPlayer::compact(); },
+                                     [](bool on) { MiniPlayer::setCompact(on); },
+                                     "迷你 紧凑 横条 样式 mini player compact"),
+                             Row::toggle(
+                                     "settings#miniLyrics", "显示滚动歌词", [] { return MiniLyrics::enabled(); },
+                                     [](bool on) { MiniLyrics::setEnabled(on); },
+                                     "迷你 歌词 翻译 滚动 mini player lyrics"),
                              Row::custom(
                                      "settings#miniHideTaskbar", MINI_HIDE_LABEL,
                                      "迷你 任务栏 程序坞 隐藏 图标 mini taskbar dock",

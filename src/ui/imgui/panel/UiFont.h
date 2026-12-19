@@ -130,6 +130,7 @@ namespace UiFont {
     float baselineOffset(const std::string& text, int family, float size);
     float lineBaseline(float y, float h, int family, float size);
     void setShift(float logical);
+    void setSlide(float logical);
     void drawOnBaseline(const std::string& text, float x, float base, uint32_t rgba, int family, float size);
     void drawOnBaselineMasked(const std::string& text, float x, float base, uint32_t rgba, int family, float size,
                               const Mask& mask);

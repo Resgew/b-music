@@ -55,7 +55,8 @@ namespace SvgIcon {
         Mail,
         Headphones,
         PictureInPicture,
-        Gauge
+        Gauge,
+        Crown
     };
 
     constexpr float STROKE = 1.6f;

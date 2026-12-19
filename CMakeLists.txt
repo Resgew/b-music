@@ -262,7 +262,7 @@ target_include_directories(b-music PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMA
         ${CMAKE_CURRENT_SOURCE_DIR}/third_party/nanosvg)
 target_link_libraries(b-music PRIVATE app ui imgui duktape qrcodegen)
 if (WIN32)
-    target_link_libraries(b-music PRIVATE opengl32 dwmapi imm32 shell32 ole32)
+    target_link_libraries(b-music PRIVATE opengl32 dwmapi imm32 shell32 ole32 windowscodecs)
 endif ()
 if (MSVC)
     set_target_properties(b-music PROPERTIES LINK_FLAGS "/ENTRY:mainCRTStartup")

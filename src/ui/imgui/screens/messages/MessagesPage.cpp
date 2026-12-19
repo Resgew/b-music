@@ -110,6 +110,7 @@ namespace MessagesPage {
             bool stick = true;
             bool placed = false;
             std::vector<Layout> layouts;
+            unsigned fonts = 0;
         };
 
         View view;
@@ -566,7 +567,7 @@ namespace MessagesPage {
                 view = View();
                 view.user = thread.user;
             }
-            if (view.revision != thread.revision || view.width != bubbleMax ||
+            if (view.revision != thread.revision || view.width != bubbleMax || view.fonts != UiFont::generation() ||
                 view.layouts.size() != thread.messages.size()) {
                 float oldH = view.contentH;
                 bool prepended = view.revision >= 0 && view.firstId != 0 && firstId != view.firstId;
@@ -585,6 +586,7 @@ namespace MessagesPage {
                 }
                 view.revision = thread.revision;
                 view.width = bubbleMax;
+                view.fonts = UiFont::generation();
                 view.firstId = firstId;
             }
             float contentH = view.contentH + 16.0f;

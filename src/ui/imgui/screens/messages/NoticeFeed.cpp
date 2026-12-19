@@ -44,6 +44,7 @@ namespace NoticeFeed {
 
         struct Shape {
             float width = 0.0f;
+            unsigned fonts = 0;
             std::vector<std::string> lines;
             float height = 0.0f;
         };
@@ -110,10 +111,11 @@ namespace NoticeFeed {
 
         const Shape& shapeOf(const Messages::Notice& notice, float w) {
             Shape& shape = shapes[notice.key];
-            if (shape.width == w && shape.height > 0.0f) {
+            if (shape.width == w && shape.fonts == UiFont::generation() && shape.height > 0.0f) {
                 return shape;
             }
             shape.width = w;
+            shape.fonts = UiFont::generation();
             shape.lines.clear();
             if (!notice.text.empty()) {
                 shape.lines = UiFont::wrap(notice.text, UiFont::MEDIUM, UiWidgets::TEXT_BODY, textWidth(w));

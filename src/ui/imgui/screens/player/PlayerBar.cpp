@@ -58,6 +58,7 @@ namespace PlayerBar {
         constexpr float BLUR = 28.0f;
         constexpr float TINT_MIX = 0.42f;
         constexpr float DOCK_MIX = 0.3f;
+        constexpr float DOCK_PICTURE_ALPHA = 112.0f;
         constexpr float TOOL_STEP = HIT + 8.0f;
         constexpr float BADGE_SPACE = 6.0f;
         constexpr float OVERFLOW_PAD = 6.0f;
@@ -1105,8 +1106,10 @@ namespace PlayerBar {
                 idle(x, w, y, cy);
                 return;
             }
+            float picture = coverTint() ? DOCK_PICTURE_ALPHA : 0.0f;
+            int dockAlpha = Ui::round(UiRender::lerp(255.0f, picture, MainWindow::backdrop()));
             UiRender::roundRect(x, y, w, DOCK_HEIGHT, MainWindow::cornerRadius + 1.0f,
-                                tinted(*song, UiTheme::sidebar(), DOCK_MIX, 255), 0xC);
+                                tinted(*song, UiTheme::sidebar(), DOCK_MIX, dockAlpha), 0xC);
             float cx = x + w * 0.5f;
             left(*song, x + PAD + 6.0f, cy, cx - CONTROLS_HALF - ZONE_GAP, blocked);
             center(cx, cy, blocked);
