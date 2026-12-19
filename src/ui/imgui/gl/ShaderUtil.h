@@ -155,6 +155,7 @@ namespace ShaderUtil {
         float mouse[2] = {-1.0e6f, -1.0e6f};
         uint32_t tokens[8] = {};
         uint32_t textures[4] = {};
+        float params[16] = {};
         bool backdrop = false;
         bool halfRes = false;
         float opacity = 1.0f;

@@ -1115,7 +1115,6 @@ namespace ImGuiApp {
         LyricsExport::shutdown();
         DesktopLyrics::shutdown();
         UiImages::shutdown();
-        LyricsPage::shutdown();
         Covers::shutdown();
         Logo::shutdown();
         SvgIcon::shutdown();

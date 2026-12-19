@@ -1,0 +1,237 @@
+#include "ui/imgui/screens/lyrics/FluidBackground.h"
+#include "ui/imgui/gl/ShaderUtil.h"
+#include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/screens/shell/Covers.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+
+namespace FluidBackground {
+
+    namespace {
+        constexpr const char* SOURCE = R"GLSL(
+uniform vec4 u_params[3];
+
+vec2 rand2(vec2 p) {
+    vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.xx + q.yz) * q.zy);
+}
+
+float strand(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = p - i;
+    f = f * f * (3.0 - 2.0 * f);
+    float top = mod(i.y, 256.0);
+    float bottom = mod(i.y + 1.0, 256.0);
+    float a = rand2(vec2(i.x, top)).x;
+    float b = rand2(vec2(i.x + 1.0, top)).x;
+    float c = rand2(vec2(i.x, bottom)).x;
+    float d = rand2(vec2(i.x + 1.0, bottom)).x;
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y) - 0.5;
+}
+
+vec2 fold(vec2 p, float t, float amount) {
+    p += amount * 0.34 * vec2(sin(1.7 * p.y + 0.31 * t + 0.6), cos(1.5 * p.x - 0.26 * t + 1.9));
+    p += amount * 0.21 * vec2(sin(3.1 * p.y - 0.37 * t + 2.4), cos(2.8 * p.x + 0.33 * t + 0.3));
+    p += amount * 0.11 * vec2(sin(5.9 * p.y + 0.46 * t + 4.1), cos(5.3 * p.x - 0.43 * t + 5.2));
+    return p;
+}
+
+vec3 mesh(vec2 q, float t) {
+    const vec2 home[6] = vec2[6](vec2(-1.25, -0.62), vec2(0.05, -0.78), vec2(1.28, -0.5),
+                                 vec2(-1.1, 0.7), vec2(0.15, 0.6), vec2(1.2, 0.74));
+    vec3 sum = vec3(0.0);
+    float total = 0.0;
+    for (int i = 0; i < 6; i++) {
+        float k = float(i);
+        vec2 at = home[i] + 0.3 * vec2(sin(0.21 * t + k * 2.1), cos(0.18 * t + k * 1.7));
+        vec2 d = q - at;
+        float w = exp(-3.6 * dot(d, d));
+        vec3 c = u_tokens[i].rgb;
+        sum += c * c * w;
+        total += w;
+    }
+    return sum / max(total, 1e-5);
+}
+
+vec4 effect(vec2 uv, vec2 pos) {
+    float t = u_params[0].x;
+    float hit = u_params[0].y;
+    float gather = u_params[0].z;
+    float size = u_params[0].w;
+    float slip = u_params[1].x;
+    float phase = u_params[2].x;
+    float travel = u_params[2].w;
+    vec2 p = (uv - 0.5) * 2.0;
+    p.x *= u_size.x / max(u_size.y, 1.0);
+    p *= 1.0 - 0.05 * hit + 0.02 * gather;
+
+    vec2 drift = vec2(1.0, 0.35) + 0.8 * vec2(sin(1.3 * p.y + 0.2 * t), cos(1.1 * p.x - 0.17 * t));
+    float later = fract(phase + 0.5);
+    float blend = abs(phase * 2.0 - 1.0);
+    vec2 one = rand2(floor((pos - drift * travel * (phase - 0.5)) / size));
+    vec2 two = rand2(floor((pos - drift * travel * (later - 0.5)) / size) + 37.0);
+    vec2 grain = (mix(one, two, blend) - 0.5) / sqrt(blend * blend + (1.0 - blend) * (1.0 - blend));
+
+    float scatter = 0.06 + 0.035 * hit;
+    vec2 q = fold(p + grain * scatter, t, 1.0 + 0.22 * hit);
+    float bend = 2.2 * q.y + 1.1 * sin(1.9 * q.y - 0.2 * t);
+    float layers = sin(3.1 * (3.2 * q.x + bend) + 1.3 * sin(1.3 * q.x - 2.1 * q.y));
+    layers /= sqrt(0.3 + layers * layers);
+    q += vec2(0.567, -0.824) * layers * slip * 0.2;
+    vec3 color = mesh(q, t);
+
+    float across = 3.2 * q.x + 2.2 * q.y + 1.1 * sin(1.9 * q.y - 0.2 * t);
+    float along = 2.2 * q.x - 3.2 * q.y;
+    float dune = sin(across);
+    float layer = strand(vec2(across * 6.5, along * 0.55 - u_params[2].y));
+    layer += 0.5 * strand(vec2(across * 15.0 + 9.0, along * 0.9 - u_params[2].z));
+    float light = 0.36 * smoothstep(0.3, 1.0, dune) - 0.32 * smoothstep(0.2, 1.0, -dune);
+    light += layer * (0.26 + 0.2 * hit);
+    light += 0.24 * hit - 0.08 * gather + 0.3 * layers * slip;
+    light += 0.3 * grain.x;
+    color *= max(0.05, 1.0 + light);
+    float gray = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    color = max(vec3(0.0), mix(vec3(gray), color, 1.12 + 0.1 * hit));
+    return vec4(sqrt(min(color, vec3(1.0))), 1.0);
+}
+)GLSL";
+
+        constexpr CoverPalette::Colors PLAIN = {0xFF3B4A5Au, 0xFF6A5670u, 0xFF4C6560u,
+                                                0xFF8A7F86u, 0xFF2B3038u, 0xFF75605Au};
+        constexpr float COLOR_FADE = 0.8f;
+        constexpr double FLOW_TURN = 628.318530717958648;
+        constexpr double FLOW_LOOP = 256.0;
+        constexpr double GRAIN_RATE = 0.4;
+        constexpr double SLOW_LAYER = 0.5;
+        constexpr double FAST_LAYER = 0.9;
+        constexpr float GRAIN_PIXELS = 0.9f;
+        constexpr float GRAIN_MIN = 1.25f;
+        constexpr float GRAIN_MAX = 2.4f;
+        constexpr float GRAIN_TRAVEL = 44.0f;
+        constexpr float RUSH = 5.0f;
+        constexpr float ATTACK = 38.0f;
+        constexpr float RELEASE = 12.0f;
+        constexpr float LEAD_IN = 14.0f;
+        constexpr float LEAD_OUT = 32.0f;
+        constexpr float SWING_DAMPING = 0.38f;
+        constexpr float SWING_PEAK = 0.62f;
+        constexpr float SWING_PULL = 0.16f;
+        constexpr float STEP = 1.0f / 240.0f;
+        constexpr float BUDGET_MS = 4.0f;
+        constexpr int OVER_FRAMES = 30;
+
+        CoverPalette::Colors previous = PLAIN;
+        CoverPalette::Colors target = PLAIN;
+        float colorMix = 1.0f;
+        double flow = 20.0;
+        float kick = 0.0f;
+        float hit = 0.0f;
+        float gather = 0.0f;
+        float fall = 0.3f;
+        float swing = 0.0f;
+        float swingSpeed = 0.0f;
+        float swingRate = 11.0f;
+        float side = 1.0f;
+        int seenSamples = 0;
+        int overBudget = 0;
+        bool halfRes = false;
+
+        float ease(float t) {
+            t = std::clamp(t, 0.0f, 1.0f);
+            return t * t * (3.0f - 2.0f * t);
+        }
+
+        float follow(float value, float goal, float speed, float dt) {
+            return goal + (value - goal) * std::exp(-speed * dt);
+        }
+
+        CoverPalette::Colors blended() {
+            CoverPalette::Colors out{};
+            for (size_t i = 0; i < out.size(); i++) {
+                out[i] = UiRender::mix(previous[i], target[i], ease(colorMix));
+            }
+            return out;
+        }
+
+        void recolor(const std::string& url, float dt) {
+            CoverPalette::Colors wanted = url.empty() ? PLAIN : Covers::ambient(url).palette;
+            if (wanted[0] != 0 && wanted != target) {
+                previous = blended();
+                target = wanted;
+                colorMix = 0.0f;
+            }
+            colorMix = std::min(1.0f, colorMix + dt / COLOR_FADE);
+        }
+
+        void advance(float dt, bool flowing, const Beat& beat) {
+            if (beat.hit) {
+                float strength = std::clamp(beat.strength, 0.0f, 1.0f);
+                kick = std::max(kick, strength);
+                fall = std::clamp(beat.bar * 0.2f, 0.2f, 0.45f);
+                swingRate = std::clamp(22.0f / std::max(0.1f, beat.bar), 9.0f, 15.0f);
+                swingSpeed += side * strength * swingRate / SWING_PEAK;
+                side = -side;
+            }
+            kick *= std::exp(-dt / fall);
+            hit = follow(hit, kick, kick > hit ? ATTACK : RELEASE, dt);
+            float lead = std::clamp(beat.bar * 0.2f, 0.15f, 0.36f);
+            float pull = beat.ahead >= 0.0f ? ease(1.0f - beat.ahead / lead) : 0.0f;
+            gather = follow(gather, pull, pull > gather ? LEAD_IN : LEAD_OUT, dt);
+            for (float rest = dt; rest > 0.0f; rest -= STEP) {
+                float slice = std::min(rest, STEP);
+                swingSpeed -= (swingRate * swingRate * swing + 2.0f * SWING_DAMPING * swingRate * swingSpeed) * slice;
+                swing += swingSpeed * slice;
+            }
+            if (flowing) {
+                flow += (double) dt * (1.0 + (double) (RUSH * hit));
+            }
+        }
+
+        void watchCost(const ShaderUtil::CustomInfo& info) {
+            if (halfRes || info.samples == seenSamples) {
+                return;
+            }
+            seenSamples = info.samples;
+            overBudget = info.gpuMs > BUDGET_MS ? overBudget + 1 : 0;
+            halfRes = overBudget >= OVER_FRAMES;
+        }
+    }
+
+    void draw(const std::string& url, float w, float h, float radius, int corners, float dt, bool flowing,
+              const Beat& beat) {
+        static const int slot = ShaderUtil::customSlot("builtin#fluid", SOURCE);
+        recolor(url, dt);
+        advance(dt, flowing, beat);
+        CoverPalette::Colors colors = blended();
+        UiRender::roundRect(0.0f, 0.0f, w, h, radius, colors[4], corners);
+        const ShaderUtil::CustomInfo& info = ShaderUtil::customInfo(slot);
+        if (info.failed) {
+            UiRender::roundRectGradientV(0.0f, 0.0f, w, h, radius, colors[1], colors[4]);
+            return;
+        }
+        watchCost(info);
+        ShaderUtil::Custom paint;
+        paint.slot = slot;
+        paint.halfRes = halfRes;
+        paint.opacity = std::clamp(UiRender::alphaMul, 0.0f, 1.0f);
+        std::copy(colors.begin(), colors.end(), paint.tokens);
+        float pixels = (float) std::max(1, UiRender::guiScale());
+        paint.params[0] = (float) std::fmod(flow, FLOW_TURN);
+        paint.params[1] = hit;
+        paint.params[2] = gather;
+        paint.params[3] = std::clamp(GRAIN_PIXELS * UiRender::uiScale * pixels, GRAIN_MIN, GRAIN_MAX) / pixels;
+        paint.params[4] = std::clamp(swing - side * SWING_PULL * gather, -1.3f, 1.3f);
+        paint.params[8] = (float) std::fmod(flow * GRAIN_RATE, 1.0);
+        paint.params[9] = (float) std::fmod(flow * SLOW_LAYER, FLOW_LOOP);
+        paint.params[10] = (float) std::fmod(flow * FAST_LAYER, FLOW_LOOP);
+        paint.params[11] = GRAIN_TRAVEL * UiRender::uiScale;
+        ShaderUtil::Shape shape =
+                ShaderUtil::roundShape(UiRender::transformX(0.0f), UiRender::transformY(0.0f), UiRender::transformW(w),
+                                       UiRender::transformW(h), UiRender::transformW(radius), corners);
+        ShaderUtil::custom(shape, nullptr, paint);
+    }
+}

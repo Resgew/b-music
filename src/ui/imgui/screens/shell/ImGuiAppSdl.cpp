@@ -572,7 +572,6 @@ namespace ImGuiApp {
 
         window.makeCurrent();
         UiImages::shutdown();
-        LyricsPage::shutdown();
         Covers::shutdown();
         Logo::shutdown();
         SvgIcon::shutdown();

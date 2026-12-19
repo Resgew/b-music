@@ -36,6 +36,7 @@ namespace Covers {
             long long seen = 0;
             uint32_t tint = 0;
             std::array<uint32_t, 4> colors{};
+            CoverPalette::Colors palette{};
             bool ambient = false;
             int tall = 0;
             std::vector<uint32_t> extra;
@@ -218,9 +219,13 @@ namespace Covers {
                         std::vector<std::shared_ptr<Pixels>> images;
                         uint32_t tint = 0;
                         std::array<uint32_t, 4> colors{};
+                        CoverPalette::Colors palette{};
                         if (auto source = CoverCache::load(url, stop, pixels, tall)) {
                             if (ambient) {
                                 images = ambientImages(source->pixels, colors);
+                                if (!images.empty()) {
+                                    palette = CoverPalette::extract(*images.front());
+                                }
                             } else if (std::shared_ptr<Pixels> image = shrink(source->pixels, pixels, tall)) {
                                 images.push_back(image);
                             }
@@ -228,7 +233,7 @@ namespace Covers {
                                 tint = dominant(*images.front());
                             }
                         }
-                        return [key, images, tint, colors] {
+                        return [key, images, tint, colors, palette] {
                             active--;
                             auto entry = entries.find(key);
                             if (entry == entries.end()) {
@@ -248,6 +253,7 @@ namespace Covers {
                             entry->second.tint = tint;
                             entry->second.retry = std::chrono::steady_clock::now() + std::chrono::seconds(30);
                             entry->second.colors = colors;
+                            entry->second.palette = palette;
                             entry->second.state = id != 0 ? State::Ready : State::Failed;
                         };
                     },
@@ -335,6 +341,7 @@ namespace Covers {
         }
         out.base = found->second.id;
         out.colors = found->second.colors;
+        out.palette = found->second.palette;
         for (int i = 0; i < BLOB_COUNT && i < (int) found->second.extra.size(); i++) {
             out.blobs[i] = found->second.extra[(size_t) i];
         }
