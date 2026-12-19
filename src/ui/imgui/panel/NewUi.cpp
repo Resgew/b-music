@@ -94,6 +94,7 @@ namespace NewUi {
     float nextOverlayW;
     float nextOverlayH;
     std::string tooltipText;
+    std::string tooltipKey;
     bool tooltipGlass = false;
     float tooltipX;
     float tooltipY;
@@ -460,6 +461,7 @@ namespace NewUi {
         s.draggingPicker = draggingPicker;
         s.scrollDragOwner = scrollDragOwner;
         s.tooltipText = tooltipText;
+        s.tooltipKey = tooltipKey;
         s.tooltipGlass = tooltipGlass;
         s.tooltipX = tooltipX;
         s.tooltipY = tooltipY;
@@ -504,6 +506,7 @@ namespace NewUi {
         draggingPicker = s.draggingPicker;
         scrollDragOwner = s.scrollDragOwner;
         tooltipText = s.tooltipText;
+        tooltipKey = s.tooltipKey;
         tooltipGlass = s.tooltipGlass;
         tooltipX = s.tooltipX;
         tooltipY = s.tooltipY;
@@ -1013,24 +1016,41 @@ namespace NewUi {
             tooltipWaiting = text;
             tooltipWaited = TOOLTIP_DELAY;
         }
+        tooltipKey.clear();
         tooltipText = text;
         tooltipX = x;
         tooltipY = y;
     }
 
+    void tooltipImmediate(const std::string& key) {
+        if (!key.empty()) {
+            tooltipKey = key;
+        }
+        const std::string& identity = tooltipKey.empty() ? tooltipText : tooltipKey;
+        if (tooltipWaiting != identity) {
+            tooltipWaiting = identity;
+        }
+        if (tooltipWaited < TOOLTIP_DELAY) {
+            tooltipWaited = TOOLTIP_DELAY;
+        }
+    }
+
     void tooltipLayer() {
         if (tooltipText.empty()) {
+            tooltipKey.clear();
             tooltipWaiting.clear();
             tooltipWaited = 0.0f;
             return;
         }
-        if (tooltipText != tooltipWaiting) {
-            tooltipWaiting = tooltipText;
+        const std::string& identity = tooltipKey.empty() ? tooltipText : tooltipKey;
+        if (identity != tooltipWaiting) {
+            tooltipWaiting = identity;
             tooltipWaited = 0.0f;
         }
         tooltipWaited += UiRender::deltaTime();
         if (tooltipWaited < TOOLTIP_DELAY) {
             tooltipText.clear();
+            tooltipKey.clear();
             return;
         }
         float fadeIn = UiRender::saturate((tooltipWaited - TOOLTIP_DELAY) / 0.12f);
@@ -1063,6 +1083,7 @@ namespace NewUi {
         float lift = !chars.empty() && chars.front() >= 0x2E80 ? m.fontSize * 0.06f : 0.0f;
         UiRender::textY(m.shown, tx + m.padX, ty - lift, m.h, ink, UiFont::MEDIUM, m.fontSize);
         tooltipText.clear();
+        tooltipKey.clear();
     }
 
     void popupLayer() {

@@ -21,6 +21,7 @@ namespace NewUi {
     extern const std::string INPUT_POPUP;
     void endPopupSearch();
     void tooltipNow(const std::string& text, float x, float y);
+    void tooltipImmediate(const std::string& key = std::string());
     extern const std::string INPUT_SLIDER;
 
     extern float mouseX;
@@ -59,6 +60,7 @@ namespace NewUi {
     extern float nextOverlayW;
     extern float nextOverlayH;
     extern std::string tooltipText;
+    extern std::string tooltipKey;
     extern bool tooltipGlass;
     extern float tooltipX;
     extern float tooltipY;
@@ -219,6 +221,7 @@ namespace NewUi {
         std::string draggingPicker;
         std::string scrollDragOwner;
         std::string tooltipText;
+        std::string tooltipKey;
         bool tooltipGlass = false;
         float tooltipX = 0, tooltipY = 0;
         std::string tooltipWaiting;
