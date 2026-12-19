@@ -21,6 +21,7 @@ namespace Services {
         Player::start();
         Downloads::start();
         LocalIndex::start();
+        LocalMusic::start();
     }
 
     void poll() {

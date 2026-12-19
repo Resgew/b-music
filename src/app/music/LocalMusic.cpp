@@ -6,6 +6,7 @@
 #include "app/music/LocalTags.h"
 #include "app/music/OfficialNeteaseImporter.h"
 #include "app/system/Config.h"
+#include "app/system/Notices.h"
 #include "app/system/Platform.h"
 #include "app/system/Text.h"
 
@@ -37,6 +38,7 @@ namespace LocalMusic {
         constexpr const char* ITUNES = "<itunes>";
         constexpr const char* NETEASE = "<netease>";
         constexpr const char* CONFIG_KEY = "localFolders";
+        constexpr const char* AUTO_SYNC_OFFICIAL_KEY = "localAutoSyncOfficial";
         constexpr const char* EXTENSIONS[] = {".mp3", ".flac", ".m4a", ".ncm"};
 
         struct Track {
@@ -75,6 +77,11 @@ namespace LocalMusic {
         int changes = 0;
         int lastIndexRevision = 0;
         int scanBaseRevision = 0;
+        int autoSyncOfficialState = -1;
+        bool pendingForceOfficial = false;
+        bool activeOfficialSync = false;
+        bool pendingCloudSyncForce = false;
+        std::string officialSyncNoticeId;
 
         std::string lower(std::string text) {
             std::transform(text.begin(), text.end(), text.begin(),
@@ -376,18 +383,24 @@ namespace LocalMusic {
         }
 
         Outcome scan(const std::vector<std::string>& keys,
-                     const std::unordered_map<std::string, LocalIndex::IndexedFile>& dbSnapshot) {
+                     const std::unordered_map<std::string, LocalIndex::IndexedFile>& dbSnapshot, bool includeOfficial,
+                     bool forceOfficial) {
             Outcome out;
             auto t0 = std::chrono::steady_clock::now();
 
-            if (keys.empty()) {
+            if (keys.empty() && !forceOfficial) {
                 auto t1 = std::chrono::steady_clock::now();
                 out.stats.elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
                 return out;
             }
 
-            bool neteaseChecked = std::find(keys.begin(), keys.end(), NETEASE) != keys.end();
-            OfficialNeteaseImporter::ImportResult official = OfficialNeteaseImporter::load();
+            bool neteaseChecked = forceOfficial || std::find(keys.begin(), keys.end(), NETEASE) != keys.end();
+            OfficialNeteaseImporter::ImportResult official;
+            if (includeOfficial) {
+                official = OfficialNeteaseImporter::load();
+                out.stats.officialAvailable = official.available;
+                out.stats.officialError = official.error;
+            }
             if (cancel) {
                 return out;
             }
@@ -401,8 +414,17 @@ namespace LocalMusic {
             }
 
             std::vector<std::filesystem::path> rawRoots;
+            bool hasNeteaseKey = false;
             for (const std::string& key : keys) {
+                if (key == NETEASE) {
+                    hasNeteaseKey = true;
+                }
                 for (std::filesystem::path& root : resolve(key, &official.downloadDirs)) {
+                    rawRoots.push_back(std::move(root));
+                }
+            }
+            if (forceOfficial && !hasNeteaseKey) {
+                for (std::filesystem::path& root : resolve(NETEASE, &official.downloadDirs)) {
                     rawRoots.push_back(std::move(root));
                 }
             }
@@ -506,7 +528,11 @@ namespace LocalMusic {
                             out.stats.plainLocalFiles++;
                             break;
                         case LocalDatabase::SourceKind::OwnDownload:
+                            out.stats.ownDownloadFiles++;
                             break;
+                    }
+                    if (dbIt->second.bound()) {
+                        out.stats.boundFiles++;
                     }
 
                     Track track;
@@ -701,7 +727,11 @@ namespace LocalMusic {
                         out.stats.plainLocalFiles++;
                         break;
                     case LocalDatabase::SourceKind::OwnDownload:
+                        out.stats.ownDownloadFiles++;
                         break;
+                }
+                if ((cloudToSave && cloudToSave->songId > 0) || (keepOwn && dbIt->second.bound())) {
+                    out.stats.boundFiles++;
                 }
 
                 Track track;
@@ -780,18 +810,58 @@ namespace LocalMusic {
             return updated;
         }
 
-        void start() {
+        bool appendMissingOwnDownloads() {
+            std::unordered_set<std::string> present;
+            present.reserve(shownPathKeys.size());
+            for (const std::string& key : shownPathKeys) {
+                present.insert(key);
+            }
+            bool added = false;
+            for (const LocalIndex::IndexedFile& item : LocalIndex::allFiles()) {
+                if (!item.file.available || item.file.sourceKind != LocalDatabase::SourceKind::OwnDownload ||
+                    item.file.path.empty()) {
+                    continue;
+                }
+                std::string key = item.file.pathKey.empty() ? LocalDatabase::normalizePathKey(item.file.path)
+                                                            : item.file.pathKey;
+                if (key.empty() || present.find(key) != present.end()) {
+                    continue;
+                }
+                MusicSearch::Song song;
+                if (item.cloud && item.cloud->songId > 0) {
+                    song = item.cloud->toSong();
+                    song.file = item.file.path;
+                    if (song.durationMs <= 0) {
+                        song.durationMs = item.file.durationMs;
+                    }
+                } else {
+                    song = songFromFileRecord(item.file, item.songId());
+                }
+                present.insert(key);
+                shownSongs.push_back(std::move(song));
+                shownSizes.push_back(item.file.fileSize);
+                shownPathKeys.push_back(std::move(key));
+                added = true;
+            }
+            return added;
+        }
+
+        void startScan(bool forceOfficial) {
             if (worker.joinable()) {
                 worker.join();
             }
             cancel = false;
             busy = true;
             counted = 0;
+            bool includeOfficial = forceOfficial || autoSyncOfficial();
+            activeOfficialSync = forceOfficial;
+            pendingForceOfficial = false;
             std::vector<std::string> keys = checkedKeys();
             scanBaseRevision = LocalIndex::revision();
             std::unordered_map<std::string, LocalIndex::IndexedFile> snapshot = LocalIndex::snapshotByPath();
-            worker = std::thread([keys = std::move(keys), snapshot = std::move(snapshot)]() mutable {
-                Outcome result = scan(keys, snapshot);
+            worker = std::thread([keys = std::move(keys), snapshot = std::move(snapshot), includeOfficial,
+                                  forceOfficial]() mutable {
+                Outcome result = scan(keys, snapshot, includeOfficial, forceOfficial);
                 std::lock_guard<std::mutex> guard(lock);
                 outcome = std::move(result);
                 busy = false;
@@ -799,10 +869,16 @@ namespace LocalMusic {
         }
     }
 
+    void start() {
+        if (autoSyncOfficial()) {
+            refresh();
+        }
+    }
+
     void poll() {
         if (waitingIndex && LocalIndex::ready() && !busy) {
             waitingIndex = false;
-            start();
+            startScan(pendingForceOfficial);
         }
 
         std::optional<Outcome> result;
@@ -814,8 +890,14 @@ namespace LocalMusic {
             }
         }
         if (!result) {
+            if (pendingCloudSyncForce && LocalIndex::ready() && LocalIndex::revision() != scanBaseRevision) {
+                pendingCloudSyncForce = false;
+                LocalIndex::syncCloudDetails(true);
+            }
             if (done && !busy && LocalIndex::ready() && LocalIndex::revision() != lastIndexRevision) {
-                if (applyIndexOverlay()) {
+                bool updated = applyIndexOverlay();
+                bool added = appendMissingOwnDownloads();
+                if (updated || added) {
                     changes++;
                 }
             }
@@ -828,6 +910,11 @@ namespace LocalMusic {
             return;
         }
 
+        bool wasOfficialSync = activeOfficialSync;
+        activeOfficialSync = false;
+        bool commitHasChanges = !result->commit.files.empty() || !result->commit.clouds.empty() ||
+                !result->commit.bindings.empty() || result->commit.reconcileMissing;
+
         LocalIndex::commitScan(std::move(result->commit));
         lastIndexRevision = scanBaseRevision;
         currentStats = result->stats;
@@ -838,8 +925,12 @@ namespace LocalMusic {
                 recorded[LocalDatabase::normalizePathKey(task.path)] = &task.song;
             }
         }
-        std::vector<Track> merged;
-        std::unordered_map<std::string, std::vector<size_t>> groups;
+        shownSongs.clear();
+        shownSizes.clear();
+        shownPathKeys.clear();
+        shownSongs.reserve(result->tracks.size());
+        shownSizes.reserve(result->tracks.size());
+        shownPathKeys.reserve(result->tracks.size());
         for (Track& track : result->tracks) {
             if (track.song.id <= 0) {
                 const LocalIndex::IndexedFile* indexed = LocalIndex::findByPathKey(track.pathKey);
@@ -852,38 +943,48 @@ namespace LocalMusic {
                     }
                 }
             }
-            std::vector<size_t>& group = groups[sameKey(track.song)];
-            auto twin = std::find_if(group.begin(), group.end(),
-                                     [&](size_t index) { return sameSong(merged[index].song, track.song); });
-            if (twin == group.end()) {
-                group.push_back(merged.size());
-                merged.push_back(std::move(track));
-            } else if (rank(track.song) > rank(merged[*twin].song)) {
-                merged[*twin] = std::move(track);
-            }
-        }
-        shownSongs.clear();
-        shownSizes.clear();
-        shownPathKeys.clear();
-        shownSongs.reserve(merged.size());
-        shownSizes.reserve(merged.size());
-        shownPathKeys.reserve(merged.size());
-        for (Track& track : merged) {
             shownSongs.push_back(std::move(track.song));
             shownSizes.push_back(track.size);
             shownPathKeys.push_back(std::move(track.pathKey));
         }
+        (void) appendMissingOwnDownloads();
         if (LocalIndex::ready() && LocalIndex::revision() != lastIndexRevision) {
             (void) applyIndexOverlay();
+            (void) appendMissingOwnDownloads();
         }
         done = true;
         changes++;
+
+        if (wasOfficialSync && !again) {
+            if (commitHasChanges && LocalIndex::available()) {
+                pendingCloudSyncForce = true;
+            } else {
+                LocalIndex::syncCloudDetails(true);
+            }
+            if (!officialSyncNoticeId.empty()) {
+                int officialTotal = currentStats.officialFiles + currentStats.embedded163Files;
+                if (officialTotal > 0) {
+                    std::string message = "已识别 " + std::to_string(officialTotal) + " 首官方下载，绑定 " +
+                            std::to_string(currentStats.boundFiles) + " 首云端数据";
+                    Notices::finish(officialSyncNoticeId, Notices::Kind::Done, message, 4000);
+                } else if (!currentStats.officialAvailable && !currentStats.officialError.empty()) {
+                    std::string message = "未检测到网易云官方下载库，已扫描 " +
+                            std::to_string(currentStats.totalFiles) + " 首本地音乐";
+                    Notices::finish(officialSyncNoticeId, Notices::Kind::Info, message, 4000);
+                } else {
+                    std::string message = "同步完成，共 " + std::to_string(currentStats.totalFiles) +
+                            " 首本地音乐，绑定 " + std::to_string(currentStats.boundFiles) + " 首云端数据";
+                    Notices::finish(officialSyncNoticeId, Notices::Kind::Done, message, 4000);
+                }
+                officialSyncNoticeId.clear();
+            }
+        }
         if (again) {
             again = false;
             if (!LocalIndex::ready()) {
                 waitingIndex = true;
             } else {
-                start();
+                startScan(pendingForceOfficial);
             }
         }
     }
@@ -892,6 +993,10 @@ namespace LocalMusic {
         cancel = true;
         waitingIndex = false;
         again = false;
+        pendingForceOfficial = false;
+        activeOfficialSync = false;
+        pendingCloudSyncForce = false;
+        officialSyncNoticeId.clear();
         lastIndexRevision = 0;
         scanBaseRevision = 0;
         if (worker.joinable()) {
@@ -908,7 +1013,40 @@ namespace LocalMusic {
             again = true;
             return;
         }
-        start();
+        startScan(false);
+    }
+
+    void syncOfficial() {
+        if (officialSyncNoticeId.empty()) {
+            officialSyncNoticeId = Notices::live(Notices::Kind::Info, "正在同步网易云官方下载...");
+        }
+        pendingForceOfficial = true;
+        if (!LocalIndex::ready()) {
+            waitingIndex = true;
+            return;
+        }
+        if (busy) {
+            again = true;
+            return;
+        }
+        startScan(true);
+    }
+
+    bool syncingOfficial() {
+        return activeOfficialSync || pendingForceOfficial;
+    }
+
+    bool autoSyncOfficial() {
+        if (autoSyncOfficialState < 0) {
+            autoSyncOfficialState = Config::data().value(AUTO_SYNC_OFFICIAL_KEY, true) ? 1 : 0;
+        }
+        return autoSyncOfficialState == 1;
+    }
+
+    void setAutoSyncOfficial(bool enabled) {
+        autoSyncOfficialState = enabled ? 1 : 0;
+        Config::data()[AUTO_SYNC_OFFICIAL_KEY] = enabled;
+        Config::save();
     }
 
     bool scanning() {

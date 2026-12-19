@@ -4,6 +4,7 @@
 #include "app/music/Account.h"
 #include "app/music/Comments.h"
 #include "app/music/Library.h"
+#include "app/music/LocalIndex.h"
 #include "app/music/Together.h"
 #include "app/player/Player.h"
 #include "app/system/Config.h"
@@ -399,6 +400,102 @@ namespace PlayerBar {
         std::vector<Tool> overflowItems;
         RectBox overflowVolumeCell{};
 
+        std::string qualityLabel() {
+            return Player::level().empty() ? Player::qualityName(Player::quality()) : Player::level();
+        }
+
+        std::string upperAscii(std::string text) {
+            for (char& c : text) {
+                if (c >= 'a' && c <= 'z') {
+                    c = (char) (c - ('a' - 'A'));
+                }
+            }
+            return text;
+        }
+
+        std::string formatSampleRate(int hz) {
+            if (hz <= 0) {
+                return std::string();
+            }
+            char text[32];
+            if (hz % 1000 == 0) {
+                std::snprintf(text, sizeof(text), "%d kHz", hz / 1000);
+            } else {
+                std::snprintf(text, sizeof(text), "%.1f kHz", (double) hz / 1000.0);
+            }
+            return text;
+        }
+
+        std::string qualitySourceLabel(const LocalIndex::IndexedFile& entry) {
+            std::string base;
+            switch (entry.file.sourceKind) {
+                case LocalDatabase::SourceKind::OfficialDb:
+                case LocalDatabase::SourceKind::Ncm163Key:
+                    base = "网易云官方下载";
+                    break;
+                case LocalDatabase::SourceKind::OwnDownload:
+                    base = "本软件下载";
+                    break;
+                case LocalDatabase::SourceKind::PlainLocal:
+                    base = "本地下载";
+                    break;
+            }
+            if (entry.binding && entry.binding->bindSource == LocalDatabase::BindSource::Manual) {
+                return base + "（手动绑定）";
+            }
+            return base;
+        }
+
+        std::string qualityTooltip() {
+            std::string label = qualityLabel();
+            if (!Player::hijacked()) {
+                return "音质：" + label;
+            }
+            std::string path = Player::hijackPath();
+            std::optional<LocalIndex::IndexedFile> indexed =
+                    path.empty() ? std::nullopt : LocalIndex::findByPath(path);
+            std::string out = "音质：" + label;
+            if (indexed) {
+                out += "\n来源：" + qualitySourceLabel(*indexed);
+                std::string formatInfo;
+                if (!indexed->file.format.empty()) {
+                    formatInfo = upperAscii(indexed->file.format);
+                } else if (indexed->file.ext.size() > 1) {
+                    formatInfo = upperAscii(indexed->file.ext.substr(1));
+                }
+                if (indexed->file.isNcm && formatInfo != "NCM") {
+                    formatInfo = formatInfo.empty() ? "NCM" : formatInfo + " (NCM)";
+                }
+                std::string sr = formatSampleRate(indexed->file.sampleRate);
+                if (!sr.empty()) {
+                    if (indexed->file.bitDepth > 0) {
+                        sr = std::to_string(indexed->file.bitDepth) + "-bit / " + sr;
+                    }
+                    formatInfo = formatInfo.empty() ? sr : formatInfo + " · " + sr;
+                }
+                if (indexed->file.bitrateKbps > 0) {
+                    std::string br = std::to_string(indexed->file.bitrateKbps) + " kbps";
+                    formatInfo = formatInfo.empty() ? br : formatInfo + " · " + br;
+                }
+                if (!formatInfo.empty()) {
+                    out += "\n格式：" + formatInfo;
+                }
+            } else {
+                out += "\n来源：本地下载";
+            }
+            if (!path.empty()) {
+                out += "\n路径：" + path;
+            }
+            return out;
+        }
+
+        float qualityPillWidth() {
+            if (!Player::hijacked()) {
+                return HIT;
+            }
+            return std::ceil(UiFont::width(qualityLabel(), UiFont::MEDIUM, UiWidgets::TEXT_SMALL) + 14.0f);
+        }
+
         std::string toolBadge(Tool tool, const MusicSearch::Song& song) {
             switch (tool) {
                 case Tool::Like: return Player::likes();
@@ -409,19 +506,43 @@ namespace PlayerBar {
             }
         }
 
-        float rightExtent(const std::string& count) {
-            return std::max(HIT * 0.5f, std::ceil(MusicRows::badgeReach(count, ICON_SIZE)));
+        std::string overflowBadge(Tool tool, const MusicSearch::Song& song) {
+            if (tool == Tool::Quality && Player::hijacked()) {
+                return "本地";
+            }
+            return toolBadge(tool, song);
+        }
+
+        float leftExtent(Tool tool) {
+            if (tool == Tool::Quality && Player::hijacked()) {
+                return qualityPillWidth() * 0.5f;
+            }
+            return HIT * 0.5f;
+        }
+
+        float rightExtent(Tool tool, const MusicSearch::Song& song) {
+            if (tool == Tool::Quality && Player::hijacked()) {
+                return qualityPillWidth() * 0.5f;
+            }
+            return std::max(HIT * 0.5f, std::ceil(MusicRows::badgeReach(toolBadge(tool, song), ICON_SIZE)));
+        }
+
+        float gapBetweenTools(Tool leftTool, Tool rightTool, const MusicSearch::Song& song) {
+            if ((leftTool == Tool::Quality || rightTool == Tool::Quality) && Player::hijacked()) {
+                return rightExtent(leftTool, song) + leftExtent(rightTool) + 8.0f;
+            }
+            return stepFor(toolBadge(leftTool, song));
         }
 
         float rowWidth(const std::vector<Tool>& items, const MusicSearch::Song& song, bool withToggle) {
             if (items.empty()) {
                 return withToggle ? HIT : 0.0f;
             }
-            float total = HIT * 0.5f + (withToggle ? TOOL_STEP : 0.0f);
+            float total = withToggle ? HIT * 0.5f + 8.0f + leftExtent(items.front()) : leftExtent(items.front());
             for (size_t i = 0; i + 1 < items.size(); i++) {
-                total += stepFor(toolBadge(items[i], song));
+                total += gapBetweenTools(items[i], items[i + 1], song);
             }
-            total += rightExtent(toolBadge(items.back(), song));
+            total += rightExtent(items.back(), song);
             return total;
         }
 
@@ -493,10 +614,36 @@ namespace PlayerBar {
                     break;
                 }
                 case Tool::Quality: {
-                    std::string label =
-                            Player::level().empty() ? Player::qualityName(Player::quality()) : Player::level();
+                    std::string label = qualityLabel();
+                    std::string hint = qualityTooltip();
                     bool menuOpen = NewUi::menuOwner == QUALITY_MENU;
-                    if (MusicRows::shapeButton("player#quality", (int) SvgIcon::Shape::Quality, "音质：" + label, x, cy,
+                    if (Player::hijacked()) {
+                        float pillW = qualityPillWidth();
+                        float pillH = 20.0f;
+                        float px = x - pillW * 0.5f;
+                        float py = cy - pillH * 0.5f;
+                        bool hovered = !blocked && NewUi::hit(px, py, pillW, pillH);
+                        float lit = UiState::motion("player#quality#pill", menuOpen ? 1.0f : (hovered ? 0.8f : 0.0f),
+                                                    20.0f);
+                        uint32_t fill = UiTheme::accentSoft(36 + Ui::round(28.0f * lit));
+                        UiRender::roundRect(px, py, pillW, pillH, 6.0f, fill);
+                        if (menuOpen) {
+                            UiRender::outline(px, py, pillW, pillH, 6.0f, UiTheme::accentSoft(110));
+                        }
+                        float textW = UiFont::width(label, UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
+                        UiRender::textLine(label, x - textW * 0.5f, py, pillH, UiTheme::accentText(), UiFont::MEDIUM,
+                                           UiWidgets::TEXT_SMALL);
+                        if (hovered) {
+                            UiCursor::hand();
+                            Page::tooltip(hint, px, py, pillW, pillH);
+                        }
+                        if (!blocked && NewUi::click(px, py, pillW, pillH)) {
+                            UiSound::request(UiSound::TICK);
+                            qualityMenu(px + pillW, cy - HIT * 0.5f - 4.0f);
+                        }
+                        break;
+                    }
+                    if (MusicRows::shapeButton("player#quality", (int) SvgIcon::Shape::Quality, hint, x, cy,
                                                ICON_SIZE, menuOpen ? UiTheme::textPrimary() : UiTheme::textMuted(),
                                                UiTheme::textPrimary(), blocked)) {
                         qualityMenu(x + HIT * 0.5f, cy - HIT * 0.5f - 4.0f);
@@ -631,11 +778,7 @@ namespace PlayerBar {
         std::string toolHint(Tool tool, const MusicSearch::Song& song) {
             switch (tool) {
                 case Tool::Volume: return "音量";
-                case Tool::Quality: {
-                    std::string label =
-                            Player::level().empty() ? Player::qualityName(Player::quality()) : Player::level();
-                    return "音质：" + label;
-                }
+                case Tool::Quality: return qualityTooltip();
                 case Tool::Speed: return "倍速播放";
                 case Tool::Together: return Together::active() ? "一起听中" : "一起听";
                 case Tool::DesktopLyrics: return DesktopLyrics::enabled() ? "关闭桌面歌词" : "打开桌面歌词";
@@ -679,16 +822,22 @@ namespace PlayerBar {
                 UiRender::roundRect(cellX, cellY, cellW, cellH, OVERFLOW_CELL_RADIUS,
                                     UiTheme::overlay(Ui::round(28.0f * lit)));
             }
-            std::string badge = toolBadge(tool, overflowSong);
+            std::string badge = overflowBadge(tool, overflowSong);
             float reach = MusicRows::badgeReach(badge, ICON_SIZE);
             float shift = std::max(0.0f, reach - ICON_SIZE * 1.15f * 0.5f) * 0.5f;
             float cx = cellX + cellW * 0.5f - shift;
             float cy = cellY + cellH * 0.5f;
             bool liked = tool == Tool::Like && Library::likes(overflowSong.id);
-            uint32_t rest = active ? UiTheme::textPrimary() : UiTheme::textMuted();
+            bool hijackedQuality = tool == Tool::Quality && Player::hijacked();
+            uint32_t rest = hijackedQuality ? UiTheme::accentText()
+                    : active                ? UiTheme::textPrimary()
+                                            : UiTheme::textMuted();
             uint32_t ink = liked ? UiRender::mix(UiTheme::danger(), 0xFFFFFFFFu, 0.12f * lit)
-                                 : UiRender::mix(rest, UiTheme::textPrimary(), lit);
-            uint32_t label = liked ? ink : UiRender::mix(UiTheme::textSecondary(), UiTheme::textPrimary(), lit);
+                                 : UiRender::mix(rest, hijackedQuality ? UiTheme::accentText() : UiTheme::textPrimary(),
+                                                 lit);
+            uint32_t label = liked ? ink
+                    : hijackedQuality ? UiTheme::accentText()
+                                      : UiRender::mix(UiTheme::textSecondary(), UiTheme::textPrimary(), lit);
             MusicRows::badgeIcon((int) toolShape(tool), cx, cy, ICON_SIZE, ink, liked, badge, label);
             if (tool == Tool::Together && Together::room().stage == Together::Stage::Live) {
                 UiRender::circle(cx + ICON_SIZE * 0.55f, cy - ICON_SIZE * 0.55f, 3.0f, UiTheme::textPrimary());
@@ -764,7 +913,7 @@ namespace PlayerBar {
             int rows = (n + cols - 1) / cols;
             float cellW = OVERFLOW_CELL_W;
             for (Tool tool : overflowItems) {
-                float reach = MusicRows::badgeReach(toolBadge(tool, overflowSong), ICON_SIZE);
+                float reach = MusicRows::badgeReach(overflowBadge(tool, overflowSong), ICON_SIZE);
                 float neededW = std::ceil(ICON_SIZE * 1.15f * 0.5f + std::max(ICON_SIZE * 1.15f * 0.5f, reach) + 14.0f);
                 cellW = std::max(cellW, neededW);
             }
@@ -831,12 +980,12 @@ namespace PlayerBar {
             }
             float firstVisibleX = end;
             if (!visible.empty()) {
-                float x = end - rightExtent(toolBadge(visible.back(), song));
+                float x = end - rightExtent(visible.back(), song);
                 for (int i = (int) visible.size() - 1; i >= 0; i--) {
                     drawInlineTool(visible[(size_t) i], song, x, cy, blocked);
                     firstVisibleX = x;
                     if (i > 0) {
-                        x -= stepFor(toolBadge(visible[(size_t) (i - 1)], song));
+                        x -= gapBetweenTools(visible[(size_t) (i - 1)], visible[(size_t) i], song);
                     }
                 }
             }
@@ -845,7 +994,8 @@ namespace PlayerBar {
                 closeOverflow();
                 return;
             }
-            float toggleX = visible.empty() ? end - HIT * 0.5f : firstVisibleX - TOOL_STEP;
+            float toggleX = visible.empty() ? end - HIT * 0.5f
+                                            : firstVisibleX - leftExtent(visible.front()) - 8.0f - HIT * 0.5f;
             if (containsTool(folded, Tool::Volume)) {
                 VolumePopup::setAnchor(toggleX, cy - HIT * 0.5f - 4.0f);
             }

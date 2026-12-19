@@ -19,15 +19,24 @@ namespace LocalMusic {
         int totalFiles = 0;
         int officialFiles = 0;
         int embedded163Files = 0;
+        int ownDownloadFiles = 0;
         int plainLocalFiles = 0;
+        int boundFiles = 0;
         int probedFiles = 0;
         int cachedHits = 0;
         std::int64_t elapsedMs = 0;
+        bool officialAvailable = false;
+        std::string officialError;
     };
 
+    void start();
     void poll();
     void stop();
     void refresh();
+    void syncOfficial();
+    bool syncingOfficial();
+    bool autoSyncOfficial();
+    void setAutoSyncOfficial(bool enabled);
     bool scanning();
     bool scanned();
     int found();

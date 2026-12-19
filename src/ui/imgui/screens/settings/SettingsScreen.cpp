@@ -1,6 +1,7 @@
 #include "ui/imgui/screens/settings/SettingsScreen.h"
 #include "app/music/Account.h"
 #include "app/music/Downloads.h"
+#include "app/music/LocalMusic.h"
 #include "app/music/Lyrics.h"
 #include "app/player/Player.h"
 #include "app/system/Config.h"
@@ -335,6 +336,35 @@ namespace SettingsScreen {
             Page::label("允许播放试听片段", y);
             toggle("settings#allowTrial", [] { return Player::allowTrial(); },
                    [](bool on) { Player::setAllowTrial(on); }, y, blocked);
+        }
+
+        void localPlaybackRows(float y, bool blocked) {
+            Page::label("本地文件播放劫持", y);
+            select("settings#localHijackMode",
+                   ModeBinding::mapped<Player::LocalHijackMode>(
+                           "settings#localHijackMode", [] { return Player::localHijackMode(); },
+                           [](Player::LocalHijackMode value) { Player::setLocalHijackMode(value); },
+                           {{Player::LocalHijackMode::Always,
+                             Player::localHijackModeName(Player::LocalHijackMode::Always)},
+                            {Player::LocalHijackMode::QualityMatch,
+                             Player::localHijackModeName(Player::LocalHijackMode::QualityMatch)},
+                            {Player::LocalHijackMode::FallbackOnly,
+                             Player::localHijackModeName(Player::LocalHijackMode::FallbackOnly)},
+                            {Player::LocalHijackMode::Off,
+                             Player::localHijackModeName(Player::LocalHijackMode::Off)}}),
+                   y, blocked, DEVICE_W);
+            y += Page::ROW_H;
+
+            Page::label("本地劫持时上报听歌记录", y);
+            toggle(
+                    "settings#localHijackReport", [] { return Player::localHijackReport(); },
+                    [](bool on) { Player::setLocalHijackReport(on); }, y, blocked);
+            y += Page::ROW_H;
+
+            Page::label("自动同步网易云官方下载库", y);
+            toggle(
+                    "settings#localAutoSyncOfficial", [] { return LocalMusic::autoSyncOfficial(); },
+                    [](bool on) { LocalMusic::setAutoSyncOfficial(on); }, y, blocked);
         }
 
         void roamRows(float y, bool blocked) {
@@ -1078,6 +1108,7 @@ namespace SettingsScreen {
                                {"效果", 3, effectRows},
                                {"播放控制", 1, controlRows},
                                {"音源", 2, sourceRows},
+                               {"本地播放", 3, localPlaybackRows},
                                {"桌面", 1, progressRows},
                                {"漫游", 1, roamRows}});
                     break;

@@ -998,13 +998,47 @@ namespace NewUi {
     }
 
     void drawTooltip() {
-        float w = UiFont::width(tooltipText, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) + 22;
-        UiRender::shadow(tooltipX, tooltipY, w, 28, 9.0f, 8.0f, 3.0f, UiTheme::shadow());
-        UiWidgets::overlayPanel(tooltipX, tooltipY, w, 28, 9.0f, UiTheme::surfaceRaised(), 0xF);
-        std::u32string chars = Ui::decode(tooltipText);
-        float lift = !chars.empty() && chars.front() >= 0x2E80 ? UiWidgets::TEXT_CONTROL * 0.06f : 0.0f;
-        UiRender::textY(tooltipText, tooltipX + 11, tooltipY - lift, 28, UiTheme::textPrimary(), UiFont::MEDIUM,
-                        UiWidgets::TEXT_CONTROL);
+        if (tooltipText.find('\n') == std::string::npos) {
+            float w = UiFont::width(tooltipText, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) + 22;
+            UiRender::shadow(tooltipX, tooltipY, w, 28, 9.0f, 8.0f, 3.0f, UiTheme::shadow());
+            UiWidgets::overlayPanel(tooltipX, tooltipY, w, 28, 9.0f, UiTheme::surfaceRaised(), 0xF);
+            std::u32string chars = Ui::decode(tooltipText);
+            float lift = !chars.empty() && chars.front() >= 0x2E80 ? UiWidgets::TEXT_CONTROL * 0.06f : 0.0f;
+            UiRender::textY(tooltipText, tooltipX + 11, tooltipY - lift, 28, UiTheme::textPrimary(), UiFont::MEDIUM,
+                            UiWidgets::TEXT_CONTROL);
+            tooltipText.clear();
+            return;
+        }
+        float maxTextW = std::min(460.0f, std::max(180.0f, limitX() - 34.0f));
+        std::vector<std::string> lines;
+        float widest = 0.0f;
+        size_t pos = 0;
+        while (pos <= tooltipText.size()) {
+            size_t nl = tooltipText.find('\n', pos);
+            std::string line = nl == std::string::npos ? tooltipText.substr(pos) : tooltipText.substr(pos, nl - pos);
+            std::string fitted = UiFont::fitEnd(line, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, maxTextW);
+            widest = std::max(widest, UiFont::width(fitted, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL));
+            lines.push_back(std::move(fitted));
+            if (nl == std::string::npos) {
+                break;
+            }
+            pos = nl + 1;
+        }
+        constexpr float lineH = 19.0f;
+        constexpr float padY = 7.0f;
+        float w = widest + 22.0f;
+        float h = padY * 2.0f + (float) lines.size() * lineH;
+        float px = UiRender::clamp(tooltipX, 6.0f, std::max(6.0f, limitX() - w - 6.0f));
+        float py = UiRender::clamp(tooltipY, 6.0f, std::max(6.0f, limitY() - h - 6.0f));
+        UiRender::shadow(px, py, w, h, 9.0f, 8.0f, 3.0f, UiTheme::shadow());
+        UiWidgets::overlayPanel(px, py, w, h, 9.0f, UiTheme::surfaceRaised(), 0xF);
+        for (size_t i = 0; i < lines.size(); i++) {
+            std::u32string chars = Ui::decode(lines[i]);
+            float lift = !chars.empty() && chars.front() >= 0x2E80 ? UiWidgets::TEXT_CONTROL * 0.06f : 0.0f;
+            UiRender::textY(lines[i], px + 11.0f, py + padY + (float) i * lineH - lift, lineH,
+                            i == 0 ? UiTheme::textPrimary() : UiTheme::textSecondary(), UiFont::MEDIUM,
+                            UiWidgets::TEXT_CONTROL);
+        }
         tooltipText.clear();
     }
 
