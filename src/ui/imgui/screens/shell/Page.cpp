@@ -159,10 +159,10 @@ namespace Page {
         collected = sink;
     }
 
-    void label(const std::string& text, float y) {
+    bool revealRow(const std::string& text, float y) {
         if (collected != nullptr) {
             collected->push_back(text);
-            return;
+            return true;
         }
         if (!revealText.empty() && text == revealText) {
             if (!revealScrolled && scrollActive) {
@@ -183,6 +183,13 @@ namespace Page {
                 UiRender::roundRect(columnLeft(), y, columnWidth(), ROW_H, CARD_RADIUS,
                                     (UiTheme::accent() & 0x00FFFFFFu) | (alpha << 24), corners);
             }
+        }
+        return false;
+    }
+
+    void label(const std::string& text, float y) {
+        if (revealRow(text, y)) {
+            return;
         }
         UiRender::textY(text, columnLeft() + 16.0f, y, ROW_H, UiTheme::textPrimary(), UiFont::MEDIUM,
                         UiWidgets::TEXT_CONTROL);

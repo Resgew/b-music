@@ -511,6 +511,9 @@ namespace MainWindow {
             if (listPage && !SearchOverlay::isOpen() && PlaylistPage::find()) {
                 return;
             }
+            if (pages.page == PAGE_SETTINGS && !SearchOverlay::isOpen() && SettingsScreen::find()) {
+                return;
+            }
             SearchOverlay::toggle();
         }
 
@@ -1002,6 +1005,9 @@ namespace MainWindow {
             if (shownPage == PAGE_MV && pages.page != PAGE_MV) {
                 MvPlayer::close();
                 MvPage::release();
+            }
+            if (shownPage == PAGE_SETTINGS && pages.page != PAGE_SETTINGS) {
+                SettingsScreen::reset();
             }
             pages.begin();
             if (pages.page == PAGE_RECOMMEND) {

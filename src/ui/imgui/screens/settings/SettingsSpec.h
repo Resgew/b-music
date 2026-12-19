@@ -1,0 +1,73 @@
+#pragma once
+
+#include "ui/imgui/value/Values.h"
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace SettingsScreen::spec {
+
+    enum class RowKind { Toggle, Select, Color, Text, Font, Action, Custom };
+
+    struct Row {
+        std::string id;
+        std::string label;
+        std::string keywords;
+        RowKind kind = RowKind::Custom;
+        std::function<bool()> visible;
+        std::function<void(float y, bool blocked)> draw;
+
+        static Row toggle(std::string id, std::string label, std::function<bool()> read,
+                          std::function<void(bool)> write, std::string keywords = {},
+                          std::function<bool()> visible = {});
+        static Row select(std::string id, std::string label, std::function<std::shared_ptr<Choice>()> choice,
+                          std::string keywords = {}, float width = 180.0f, std::function<bool()> visible = {});
+        static Row font(std::string id, std::string label, int slot, std::string keywords = {},
+                        std::function<bool()> visible = {});
+        static Row action(std::string id, std::string label, std::string buttonText, int glyph,
+                          std::function<void()> onPress, std::string keywords = {},
+                          std::function<bool()> visible = {});
+        static Row custom(std::string id, std::string label, std::string keywords,
+                          std::function<void(float y, bool blocked)> draw, RowKind kind = RowKind::Custom,
+                          std::function<bool()> visible = {});
+    };
+
+    struct Group {
+        std::string id;
+        std::string caption;
+        std::function<std::vector<Row>()> rows;
+        std::function<void(float y, bool blocked)> custom;
+        std::function<int()> customCount;
+        std::function<std::vector<Row>()> searchMeta;
+    };
+
+    struct Page {
+        int section = 0;
+        std::string pageId;
+        std::string title;
+        int glyph = 0;
+        std::string group;
+        std::function<bool()> visible;
+        std::string keywords;
+        std::function<std::vector<Group>()> groups;
+        std::function<void(bool covered)> custom;
+        std::function<void(const std::vector<std::pair<std::string, float>>& offsets)> beforeRender;
+    };
+
+    struct SearchRow {
+        const Page* page = nullptr;
+        std::string label;
+        std::string keywords;
+        bool row = true;
+    };
+
+    bool pageVisible(const Page& page);
+    std::vector<Row> visibleRows(const Group& group);
+    int rowCount(const Group& group);
+    std::vector<SearchRow> searchRows(const std::vector<Page>& pages);
+    void renderGroup(const Group& group, float y, bool blocked);
+    void renderPage(const Page& page, bool covered);
+}
