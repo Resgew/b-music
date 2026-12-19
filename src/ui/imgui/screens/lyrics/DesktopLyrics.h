@@ -17,7 +17,7 @@ namespace DesktopLyrics {
     bool hiddenOnFullscreen();
     void setHiddenOnFullscreen(bool on);
     bool busy();
-    bool handleCursor();
+    bool claimCursor();
     void frame(float scale);
     void shutdown();
 }
