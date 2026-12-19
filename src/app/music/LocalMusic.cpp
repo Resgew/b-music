@@ -39,6 +39,7 @@ namespace LocalMusic {
         constexpr const char* NETEASE = "<netease>";
         constexpr const char* CONFIG_KEY = "localFolders";
         constexpr const char* AUTO_SYNC_OFFICIAL_KEY = "localAutoSyncOfficial";
+        constexpr const char* OFFICIAL_DIRS_KEY = "localOfficialDirs";
         constexpr const char* EXTENSIONS[] = {".mp3", ".flac", ".m4a", ".ncm"};
 
         struct Track {
@@ -59,6 +60,7 @@ namespace LocalMusic {
             std::vector<Track> tracks;
             LocalIndex::ScanCommit commit;
             SyncStats stats;
+            std::vector<std::filesystem::path> detectedOfficialDirs;
         };
 
         std::vector<MusicSearch::Song> shownSongs;
@@ -80,7 +82,6 @@ namespace LocalMusic {
         int autoSyncOfficialState = -1;
         bool pendingForceOfficial = false;
         bool activeOfficialSync = false;
-        bool pendingCloudSyncForce = false;
         std::string officialSyncNoticeId;
 
         std::string lower(std::string text) {
@@ -116,6 +117,21 @@ namespace LocalMusic {
 
         std::vector<std::filesystem::path> neteaseDirectoriesCachedOnly() {
             std::vector<std::filesystem::path> dirs = OfficialNeteaseImporter::cachedDownloadDirectories();
+            if (dirs.empty()) {
+                const nlohmann::json& data = Config::data();
+                auto stored = data.find(OFFICIAL_DIRS_KEY);
+                if (stored != data.end() && stored->is_array()) {
+                    for (const nlohmann::json& item : *stored) {
+                        if (!item.is_string()) {
+                            continue;
+                        }
+                        std::filesystem::path path = Text::toPath(item.get<std::string>());
+                        if (directory(path)) {
+                            dirs.push_back(std::move(path));
+                        }
+                    }
+                }
+            }
             if (dirs.empty()) {
                 dirs = fallbackNeteaseDirectories();
             }
@@ -396,11 +412,16 @@ namespace LocalMusic {
 
             bool neteaseChecked = forceOfficial || std::find(keys.begin(), keys.end(), NETEASE) != keys.end();
             OfficialNeteaseImporter::ImportResult official;
+            std::vector<std::filesystem::path> officialDirs;
             if (includeOfficial) {
                 official = OfficialNeteaseImporter::load();
                 out.stats.officialAvailable = official.available;
                 out.stats.officialError = official.error;
+                officialDirs = official.downloadDirs;
+            } else if (neteaseChecked) {
+                officialDirs = OfficialNeteaseImporter::detectDownloadDirectories();
             }
+            out.detectedOfficialDirs = officialDirs;
             if (cancel) {
                 return out;
             }
@@ -419,12 +440,12 @@ namespace LocalMusic {
                 if (key == NETEASE) {
                     hasNeteaseKey = true;
                 }
-                for (std::filesystem::path& root : resolve(key, &official.downloadDirs)) {
+                for (std::filesystem::path& root : resolve(key, &officialDirs)) {
                     rawRoots.push_back(std::move(root));
                 }
             }
             if (forceOfficial && !hasNeteaseKey) {
-                for (std::filesystem::path& root : resolve(NETEASE, &official.downloadDirs)) {
+                for (std::filesystem::path& root : resolve(NETEASE, &officialDirs)) {
                     rawRoots.push_back(std::move(root));
                 }
             }
@@ -890,10 +911,6 @@ namespace LocalMusic {
             }
         }
         if (!result) {
-            if (pendingCloudSyncForce && LocalIndex::ready() && LocalIndex::revision() != scanBaseRevision) {
-                pendingCloudSyncForce = false;
-                LocalIndex::syncCloudDetails(true);
-            }
             if (done && !busy && LocalIndex::ready() && LocalIndex::revision() != lastIndexRevision) {
                 bool updated = applyIndexOverlay();
                 bool added = appendMissingOwnDownloads();
@@ -910,10 +927,22 @@ namespace LocalMusic {
             return;
         }
 
+        if (!result->detectedOfficialDirs.empty()) {
+            nlohmann::json savedDirs = nlohmann::json::array();
+            for (const std::filesystem::path& dir : result->detectedOfficialDirs) {
+                std::filesystem::path preferred = dir;
+                savedDirs.push_back(Text::fromPath(preferred.make_preferred()));
+            }
+            auto existing = Config::data().find(OFFICIAL_DIRS_KEY);
+            if (existing == Config::data().end() || *existing != savedDirs) {
+                Config::data()[OFFICIAL_DIRS_KEY] = std::move(savedDirs);
+                Config::save();
+            }
+        }
+
         bool wasOfficialSync = activeOfficialSync;
         activeOfficialSync = false;
-        bool commitHasChanges = !result->commit.files.empty() || !result->commit.clouds.empty() ||
-                !result->commit.bindings.empty() || result->commit.reconcileMissing;
+        result->commit.forceCloudSync = wasOfficialSync;
 
         LocalIndex::commitScan(std::move(result->commit));
         lastIndexRevision = scanBaseRevision;
@@ -955,12 +984,7 @@ namespace LocalMusic {
         done = true;
         changes++;
 
-        if (wasOfficialSync && !again) {
-            if (commitHasChanges && LocalIndex::available()) {
-                pendingCloudSyncForce = true;
-            } else {
-                LocalIndex::syncCloudDetails(true);
-            }
+        if (wasOfficialSync && (!again || !pendingForceOfficial)) {
             if (!officialSyncNoticeId.empty()) {
                 int officialTotal = currentStats.officialFiles + currentStats.embedded163Files;
                 if (officialTotal > 0) {
@@ -995,7 +1019,6 @@ namespace LocalMusic {
         again = false;
         pendingForceOfficial = false;
         activeOfficialSync = false;
-        pendingCloudSyncForce = false;
         officialSyncNoticeId.clear();
         lastIndexRevision = 0;
         scanBaseRevision = 0;

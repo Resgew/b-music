@@ -208,29 +208,23 @@ namespace Page {
     }
 
     void tooltip(const std::string& text, float x, float y, float w, float h) {
-        if (text.find('\n') == std::string::npos) {
+        float maxTextW = std::min(460.0f, std::max(180.0f, MainWindow::width() - 34.0f));
+        if (text.find('\n') == std::string::npos &&
+            UiFont::width(text, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) <= maxTextW) {
             float tipW = UiFont::width(text, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) + 22;
             NewUi::tooltipText = text;
-            NewUi::tooltipX = UiRender::clamp(x + (w - tipW) * 0.5f, 6.0f, MainWindow::width() - tipW - 6.0f);
+            NewUi::tooltipX =
+                    UiRender::clamp(x + (w - tipW) * 0.5f, 6.0f, std::max(6.0f, MainWindow::width() - tipW - 6.0f));
             float below = y + h + 6.0f;
             NewUi::tooltipY = below + TOOLTIP_H > MainWindow::height() - 6.0f ? y - 6.0f - TOOLTIP_H : below;
             return;
         }
-        float maxTextW = std::min(460.0f, std::max(180.0f, MainWindow::width() - 34.0f));
+        std::vector<std::string> wrapped = UiFont::wrap(text, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, maxTextW);
         float widest = 0.0f;
-        int lineCount = 0;
-        size_t pos = 0;
-        while (pos <= text.size()) {
-            size_t nl = text.find('\n', pos);
-            std::string line = nl == std::string::npos ? text.substr(pos) : text.substr(pos, nl - pos);
-            std::string fitted = UiFont::fitEnd(line, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, maxTextW);
-            widest = std::max(widest, UiFont::width(fitted, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL));
-            lineCount++;
-            if (nl == std::string::npos) {
-                break;
-            }
-            pos = nl + 1;
+        for (const std::string& line : wrapped) {
+            widest = std::max(widest, UiFont::width(line, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL));
         }
+        int lineCount = std::max(1, (int) wrapped.size());
         constexpr float lineH = 19.0f;
         constexpr float padY = 7.0f;
         float tipW = widest + 22.0f;

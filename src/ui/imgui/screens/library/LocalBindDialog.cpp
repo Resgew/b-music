@@ -156,6 +156,10 @@ namespace LocalBindDialog {
             }
             searching = true;
             searched = true;
+            results.clear();
+            chosenIndex = -1;
+            targetScroll = 0.0f;
+            shownScroll = 0.0f;
             problem.clear();
             int serial = ++ticket;
             MusicApi::request<b_music_base_ncm::MusicSearchResult>(
@@ -316,7 +320,7 @@ namespace LocalBindDialog {
             drawResults(left - 8.0f, cy, width + 16.0f);
             cy += LIST_H;
             Dialog::fit(cy);
-            bool canConfirm = chosenIndex >= 0 && chosenIndex < (int) results.size();
+            bool canConfirm = !searching && chosenIndex >= 0 && chosenIndex < (int) results.size();
             int pressed = Dialog::footer(
                     x, y, w, h,
                     {{"local#bind#cancel", "取消"}, {"local#bind#ok", "确认绑定", true, !canConfirm, false}});

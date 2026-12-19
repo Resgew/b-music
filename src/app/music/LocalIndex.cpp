@@ -29,6 +29,7 @@ namespace LocalIndex {
             std::unordered_map<std::int64_t, std::string> pathKeyByFileId;
             std::int64_t loadMs = 0;
             std::uint64_t appliedMutationSeq = 0;
+            std::uint64_t appliedCommitSeq = 0;
             bool initialLoad = false;
             bool failed = false;
             std::string error;
@@ -60,10 +61,17 @@ namespace LocalIndex {
         std::int64_t lastLoadMs_ = 0;
         std::uint64_t mutationSeq_ = 0;
         std::uint64_t workerAppliedMutationSeq_ = 0;
+        std::uint64_t commitSeq_ = 0;
+        std::uint64_t appliedCommitSeq_ = 0;
+        std::uint64_t pendingForceCloudSyncSeq_ = 0;
+        bool droppedSnapshot_ = false;
+        std::uint64_t workerAppliedCommitSeq_ = 0;
+        std::uint64_t completedCommitSeq_ = 0;
         DownloadsDigest lastDownloadsDigest_;
         bool downloadsSyncedOnce_ = false;
 
         bool cloudSyncActive_ = false;
+        bool cloudSyncPendingForce_ = false;
         std::uint64_t cloudSyncGen_ = 0;
         std::vector<std::int64_t> cloudSyncQueue_;
         size_t cloudSyncCursor_ = 0;
@@ -174,10 +182,11 @@ namespace LocalIndex {
         }
 
         Snapshot buildSnapshot(std::vector<LocalDatabase::LoadedEntry> entries, std::int64_t loadMs, bool initialLoad,
-                               std::uint64_t appliedMutationSeq) {
+                               std::uint64_t appliedMutationSeq, std::uint64_t appliedCommitSeq) {
             Snapshot snap;
             snap.loadMs = loadMs;
             snap.appliedMutationSeq = appliedMutationSeq;
+            snap.appliedCommitSeq = appliedCommitSeq;
             snap.initialLoad = initialLoad;
             snap.byPathKey.reserve(entries.size());
             snap.pathKeyByFileId.reserve(entries.size());
@@ -207,9 +216,21 @@ namespace LocalIndex {
             std::vector<LocalDatabase::LoadedEntry> entries = db.loadAll();
             auto t1 = std::chrono::steady_clock::now();
             std::int64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
-            Snapshot snap = buildSnapshot(std::move(entries), ms, initialLoad, workerAppliedMutationSeq_);
+            Snapshot snap = buildSnapshot(std::move(entries), ms, initialLoad, workerAppliedMutationSeq_,
+                                          workerAppliedCommitSeq_);
             std::lock_guard<std::mutex> guard(snapshotLock_);
+            completedCommitSeq_ = std::max(completedCommitSeq_, workerAppliedCommitSeq_);
             pendingSnapshot_ = std::move(snap);
+        }
+
+        void completeCommitWithoutSnapshot(std::uint64_t seq) {
+            workerAppliedCommitSeq_ = std::max(workerAppliedCommitSeq_, seq);
+            std::lock_guard<std::mutex> guard(snapshotLock_);
+            completedCommitSeq_ = std::max(completedCommitSeq_, workerAppliedCommitSeq_);
+            if (pendingSnapshot_) {
+                pendingSnapshot_->appliedCommitSeq =
+                        std::max(pendingSnapshot_->appliedCommitSeq, workerAppliedCommitSeq_);
+            }
         }
 
         void enqueue(std::function<void(LocalDatabase::Db&)> task) {
@@ -522,6 +543,8 @@ namespace LocalIndex {
         void resetCloudSyncState() {
             cloudSyncGen_++;
             cloudSyncActive_ = false;
+            cloudSyncPendingForce_ = false;
+            pendingForceCloudSyncSeq_ = 0;
             cloudSyncQueue_.clear();
             cloudSyncCursor_ = 0;
             cloudSyncTotal_ = 0;
@@ -595,17 +618,29 @@ namespace LocalIndex {
                         cloudSyncBatches_++;
                         cloudSyncCursor_ += batch.size();
                         cloudSyncPending_ = (int) (cloudSyncQueue_.size() - cloudSyncCursor_);
+                        bool hasMore = cloudSyncCursor_ < cloudSyncQueue_.size();
                         if (!records.empty()) {
-                            enqueue([records = std::move(records)](LocalDatabase::Db& db) {
-                                if (!db.isOpen()) {
-                                    return;
-                                }
-                                if (db.upsertCloudTracksBatch(records)) {
+                            std::uint64_t commitSeq = 0;
+                            if (!hasMore && cloudSyncPendingForce_) {
+                                commitSeq = ++commitSeq_;
+                                pendingForceCloudSyncSeq_ = commitSeq;
+                                cloudSyncPendingForce_ = false;
+                            }
+                            enqueue([records = std::move(records), commitSeq](LocalDatabase::Db& db) {
+                                bool published = false;
+                                if (db.isOpen() && db.upsertCloudTracksBatch(records)) {
+                                    if (commitSeq > 0) {
+                                        workerAppliedCommitSeq_ = std::max(workerAppliedCommitSeq_, commitSeq);
+                                    }
                                     publishSnapshot(db, false);
+                                    published = true;
+                                }
+                                if (commitSeq > 0 && !published) {
+                                    completeCommitWithoutSnapshot(commitSeq);
                                 }
                             });
                         }
-                        if (cloudSyncCursor_ < cloudSyncQueue_.size()) {
+                        if (hasMore) {
                             dispatchNextCloudBatch(gen);
                         } else {
                             cloudSyncActive_ = false;
@@ -685,6 +720,12 @@ namespace LocalIndex {
         lastLoadMs_ = 0;
         mutationSeq_ = 0;
         workerAppliedMutationSeq_ = 0;
+        commitSeq_ = 0;
+        appliedCommitSeq_ = 0;
+        pendingForceCloudSyncSeq_ = 0;
+        droppedSnapshot_ = false;
+        workerAppliedCommitSeq_ = 0;
+        completedCommitSeq_ = 0;
         lastDownloadsDigest_ = {};
         downloadsSyncedOnce_ = false;
         resetCloudSyncState();
@@ -735,27 +776,37 @@ namespace LocalIndex {
 
     void poll() {
         std::optional<Snapshot> snap;
+        std::uint64_t doneCommit = 0;
         {
             std::lock_guard<std::mutex> guard(snapshotLock_);
+            doneCommit = completedCommitSeq_;
             if (pendingSnapshot_) {
                 snap = std::move(pendingSnapshot_);
                 pendingSnapshot_.reset();
             }
         }
-        if (snap && snap->appliedMutationSeq >= mutationSeq_) {
-            byPathKey_ = std::move(snap->byPathKey);
-            bySongId_ = std::move(snap->bySongId);
-            pathKeyByFileId_ = std::move(snap->pathKeyByFileId);
-            if (snap->initialLoad) {
-                lastLoadMs_ = snap->loadMs;
-                failed_ = snap->failed;
-                openError_ = std::move(snap->error);
+        if (snap) {
+            if (snap->appliedMutationSeq >= mutationSeq_) {
+                byPathKey_ = std::move(snap->byPathKey);
+                bySongId_ = std::move(snap->bySongId);
+                pathKeyByFileId_ = std::move(snap->pathKeyByFileId);
+                if (snap->initialLoad) {
+                    lastLoadMs_ = snap->loadMs;
+                    failed_ = snap->failed;
+                    openError_ = std::move(snap->error);
+                }
+                appliedCommitSeq_ = std::max(appliedCommitSeq_, snap->appliedCommitSeq);
+                droppedSnapshot_ = false;
+                ready_ = true;
+                revision_++;
+                if (!cloudSyncActive_ && !failed_) {
+                    cloudSyncPending_ = countPendingCloudSync();
+                }
+            } else {
+                droppedSnapshot_ = true;
             }
-            ready_ = true;
-            revision_++;
-            if (!cloudSyncActive_ && !failed_) {
-                cloudSyncPending_ = countPendingCloudSync();
-            }
+        } else if (!droppedSnapshot_) {
+            appliedCommitSeq_ = std::max(appliedCommitSeq_, doneCommit);
         }
         checkOwnDownloadsSync();
 
@@ -776,6 +827,14 @@ namespace LocalIndex {
                 cloudSyncFailures_ = 0;
                 cloudSyncRetryAt_ = {};
             }
+        }
+        if (pendingForceCloudSyncSeq_ > 0 && appliedCommitSeq_ >= pendingForceCloudSyncSeq_) {
+            pendingForceCloudSyncSeq_ = 0;
+            syncCloudDetails(true);
+        }
+        if (cloudSyncPendingForce_ && ready_ && !failed_ && apiReady && !cloudSyncActive_) {
+            cloudSyncPendingForce_ = false;
+            syncCloudDetails(true);
         }
         if (ready_ && !failed_ && hasSession && !cloudSyncActive_) {
             auto now = std::chrono::steady_clock::now();
@@ -821,6 +880,12 @@ namespace LocalIndex {
         lastLoadMs_ = 0;
         mutationSeq_ = 0;
         workerAppliedMutationSeq_ = 0;
+        commitSeq_ = 0;
+        appliedCommitSeq_ = 0;
+        pendingForceCloudSyncSeq_ = 0;
+        droppedSnapshot_ = false;
+        workerAppliedCommitSeq_ = 0;
+        completedCommitSeq_ = 0;
         lastDownloadsDigest_ = {};
         downloadsSyncedOnce_ = false;
         resetCloudSyncState();
@@ -924,6 +989,28 @@ namespace LocalIndex {
         }
         auto found = bySongId_.find(songId);
         return found != bySongId_.end() ? found->second : std::vector<IndexedFile>{};
+    }
+
+    bool canHijackDirectly(std::int64_t songId, Player::Quality targetQuality, HijackPolicy policy) {
+        if (songId <= 0 || policy == HijackPolicy::Off || policy == HijackPolicy::FallbackOnly) {
+            return false;
+        }
+        auto found = bySongId_.find(songId);
+        if (found == bySongId_.end()) {
+            return false;
+        }
+        for (const IndexedFile& item : found->second) {
+            if (!item.file.available || item.file.path.empty()) {
+                continue;
+            }
+            if (policy == HijackPolicy::Always) {
+                return true;
+            }
+            if (policy == HijackPolicy::QualityMatch && item.file.qualityLevel >= (int) targetQuality) {
+                return true;
+            }
+        }
+        return false;
     }
 
     std::optional<HijackMatch> resolveForPlayback(std::int64_t songId, Player::Quality targetQuality,
@@ -1188,12 +1275,13 @@ namespace LocalIndex {
     }
 
     void syncCloudDetails(bool force) {
-        if (force) {
-            syncedAttemptedInSession_.clear();
-            cloudSyncFailures_ = 0;
-            cloudSyncRetryAt_ = {};
+        if (failed_) {
+            return;
         }
-        if (!ready_ || failed_ || !MusicApi::ready() || cloudSyncActive_) {
+        if (!ready_ || !MusicApi::ready() || cloudSyncActive_) {
+            if (force) {
+                cloudSyncPendingForce_ = true;
+            }
             return;
         }
         if (!force && !MusicApi::hasSession()) {
@@ -1202,6 +1290,13 @@ namespace LocalIndex {
         if (!force && cloudSyncFailures_ > 0 && cloudSyncRetryAt_ != std::chrono::steady_clock::time_point{} &&
             std::chrono::steady_clock::now() < cloudSyncRetryAt_) {
             return;
+        }
+
+        cloudSyncPendingForce_ = false;
+        if (force) {
+            syncedAttemptedInSession_.clear();
+            cloudSyncFailures_ = 0;
+            cloudSyncRetryAt_ = {};
         }
 
         bool resumingAfterFailure = !force && cloudSyncFailures_ > 0;
@@ -1286,120 +1381,130 @@ namespace LocalIndex {
     }
 
     void commitScan(ScanCommit commit) {
-        enqueue([commit = std::move(commit)](LocalDatabase::Db& db) mutable {
-            if (!db.isOpen()) {
-                return;
-            }
-            if (commit.files.empty() && commit.clouds.empty() && commit.bindings.empty() &&
-                !commit.reconcileMissing) {
-                return;
-            }
-
-            std::unordered_map<std::string, std::int64_t> upsertedIds;
+        if (!available()) {
+            return;
+        }
+        std::uint64_t seq = ++commitSeq_;
+        if (commit.forceCloudSync) {
+            pendingForceCloudSyncSeq_ = seq;
+        }
+        enqueue([commit = std::move(commit), seq](LocalDatabase::Db& db) mutable {
             bool changed = false;
-            if (!commit.files.empty()) {
-                if (!db.upsertFilesBatch(commit.files)) {
-                    return;
-                }
-                changed = true;
-                upsertedIds.reserve(commit.files.size());
-                for (const LocalDatabase::FileRecord& file : commit.files) {
-                    if (file.id > 0 && !file.pathKey.empty()) {
-                        upsertedIds[file.pathKey] = file.id;
-                    }
-                }
-            }
-
-            std::unordered_map<std::string, LocalDatabase::LoadedEntry> existingByPath;
-            if (!commit.bindings.empty() || commit.reconcileMissing) {
-                std::vector<LocalDatabase::LoadedEntry> existing = db.loadAll();
-                existingByPath.reserve(existing.size());
-                for (LocalDatabase::LoadedEntry& entry : existing) {
-                    std::string key = entry.file.pathKey.empty()
-                            ? LocalDatabase::normalizePathKey(entry.file.path)
-                            : entry.file.pathKey;
-                    existingByPath.try_emplace(std::move(key), std::move(entry));
-                }
-            }
-
-            std::vector<LocalDatabase::BindingRecord> bindingsToWrite;
-            if (!commit.bindings.empty()) {
-                bindingsToWrite.reserve(commit.bindings.size());
-                for (PendingBinding& pb : commit.bindings) {
-                    std::int64_t fileId = pb.binding.fileId;
-                    if (fileId <= 0) {
-                        auto upIt = upsertedIds.find(pb.pathKey);
-                        if (upIt != upsertedIds.end()) {
-                            fileId = upIt->second;
+            if (db.isOpen() &&
+                (!commit.files.empty() || !commit.clouds.empty() || !commit.bindings.empty() ||
+                 commit.reconcileMissing)) {
+                std::unordered_map<std::string, std::int64_t> upsertedIds;
+                bool fileBatchOk = true;
+                if (!commit.files.empty()) {
+                    if (!db.upsertFilesBatch(commit.files)) {
+                        fileBatchOk = false;
+                    } else {
+                        changed = true;
+                        upsertedIds.reserve(commit.files.size());
+                        for (const LocalDatabase::FileRecord& file : commit.files) {
+                            if (file.id > 0 && !file.pathKey.empty()) {
+                                upsertedIds[file.pathKey] = file.id;
+                            }
                         }
                     }
-                    auto exIt = existingByPath.find(pb.pathKey);
-                    if (exIt != existingByPath.end()) {
-                        if (fileId <= 0) {
-                            fileId = exIt->second.file.id;
+                }
+
+                if (fileBatchOk) {
+                    std::unordered_map<std::string, LocalDatabase::LoadedEntry> existingByPath;
+                    if (!commit.bindings.empty() || commit.reconcileMissing) {
+                        std::vector<LocalDatabase::LoadedEntry> existing = db.loadAll();
+                        existingByPath.reserve(existing.size());
+                        for (LocalDatabase::LoadedEntry& entry : existing) {
+                            std::string key = entry.file.pathKey.empty()
+                                    ? LocalDatabase::normalizePathKey(entry.file.path)
+                                    : entry.file.pathKey;
+                            existingByPath.try_emplace(std::move(key), std::move(entry));
                         }
-                        if (exIt->second.binding) {
-                            if (exIt->second.binding->locked &&
-                                pb.binding.bindSource != LocalDatabase::BindSource::Manual) {
+                    }
+
+                    std::vector<LocalDatabase::BindingRecord> bindingsToWrite;
+                    if (!commit.bindings.empty()) {
+                        bindingsToWrite.reserve(commit.bindings.size());
+                        for (PendingBinding& pb : commit.bindings) {
+                            std::int64_t fileId = pb.binding.fileId;
+                            if (fileId <= 0) {
+                                auto upIt = upsertedIds.find(pb.pathKey);
+                                if (upIt != upsertedIds.end()) {
+                                    fileId = upIt->second;
+                                }
+                            }
+                            auto exIt = existingByPath.find(pb.pathKey);
+                            if (exIt != existingByPath.end()) {
+                                if (fileId <= 0) {
+                                    fileId = exIt->second.file.id;
+                                }
+                                if (exIt->second.binding) {
+                                    if (exIt->second.binding->locked &&
+                                        pb.binding.bindSource != LocalDatabase::BindSource::Manual) {
+                                        continue;
+                                    }
+                                    if (!pb.binding.preferred && exIt->second.binding->preferred) {
+                                        pb.binding.preferred = true;
+                                    }
+                                }
+                            }
+                            if (fileId <= 0) {
                                 continue;
                             }
-                            if (!pb.binding.preferred && exIt->second.binding->preferred) {
-                                pb.binding.preferred = true;
-                            }
+                            pb.binding.fileId = fileId;
+                            bindingsToWrite.push_back(pb.binding);
                         }
                     }
-                    if (fileId <= 0) {
-                        continue;
-                    }
-                    pb.binding.fileId = fileId;
-                    bindingsToWrite.push_back(pb.binding);
-                }
-            }
 
-            if (!commit.clouds.empty()) {
-                if (db.upsertCloudTracksBatch(commit.clouds)) {
-                    changed = true;
-                }
-            }
-            if (!bindingsToWrite.empty()) {
-                if (db.upsertBindingsBatch(bindingsToWrite)) {
-                    changed = true;
-                }
-            }
-
-            if (commit.reconcileMissing) {
-                std::vector<std::int64_t> missingIds;
-                for (const auto& [key, entry] : existingByPath) {
-                    if (!entry.file.available) {
-                        continue;
-                    }
-                    if (commit.presentPathKeys.find(key) != commit.presentPathKeys.end()) {
-                        continue;
-                    }
-                    std::error_code ec;
-                    if (!std::filesystem::exists(Text::toPath(entry.file.path), ec)) {
-                        missingIds.push_back(entry.file.id);
-                    }
-                }
-                if (!missingIds.empty()) {
-                    LocalDatabase::Transaction tx(db);
-                    if (tx.active()) {
-                        bool ok = true;
-                        for (std::int64_t id : missingIds) {
-                            if (!db.markFileAvailable(id, false)) {
-                                ok = false;
-                                break;
-                            }
-                        }
-                        if (ok && tx.commit()) {
+                    if (!commit.clouds.empty()) {
+                        if (db.upsertCloudTracksBatch(commit.clouds)) {
                             changed = true;
                         }
                     }
+                    if (!bindingsToWrite.empty()) {
+                        if (db.upsertBindingsBatch(bindingsToWrite)) {
+                            changed = true;
+                        }
+                    }
+
+                    if (commit.reconcileMissing) {
+                        std::vector<std::int64_t> missingIds;
+                        for (const auto& [key, entry] : existingByPath) {
+                            if (!entry.file.available) {
+                                continue;
+                            }
+                            if (commit.presentPathKeys.find(key) != commit.presentPathKeys.end()) {
+                                continue;
+                            }
+                            std::error_code ec;
+                            if (!std::filesystem::exists(Text::toPath(entry.file.path), ec)) {
+                                missingIds.push_back(entry.file.id);
+                            }
+                        }
+                        if (!missingIds.empty()) {
+                            LocalDatabase::Transaction tx(db);
+                            if (tx.active()) {
+                                bool ok = true;
+                                for (std::int64_t id : missingIds) {
+                                    if (!db.markFileAvailable(id, false)) {
+                                        ok = false;
+                                        break;
+                                    }
+                                }
+                                if (ok && tx.commit()) {
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
-            if (changed) {
+            if (changed && db.isOpen()) {
+                workerAppliedCommitSeq_ = std::max(workerAppliedCommitSeq_, seq);
                 publishSnapshot(db, false);
+            } else {
+                completeCommitWithoutSnapshot(seq);
             }
         });
     }

@@ -538,7 +538,7 @@ namespace PlayerBar {
             if (items.empty()) {
                 return withToggle ? HIT : 0.0f;
             }
-            float total = withToggle ? HIT * 0.5f + 8.0f + leftExtent(items.front()) : leftExtent(items.front());
+            float total = withToggle ? HIT + 8.0f + leftExtent(items.front()) : leftExtent(items.front());
             for (size_t i = 0; i + 1 < items.size(); i++) {
                 total += gapBetweenTools(items[i], items[i + 1], song);
             }

@@ -770,12 +770,6 @@ namespace OfficialNeteaseImporter {
     }
 
     std::vector<std::filesystem::path> detectDownloadDirectories() {
-        {
-            std::lock_guard<std::mutex> guard(cacheLock_);
-            if (cachePopulated_) {
-                return cachedDirs_;
-            }
-        }
         return load().downloadDirs;
     }
 

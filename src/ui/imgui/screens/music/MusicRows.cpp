@@ -32,10 +32,40 @@
 #include <cmath>
 #include <cstdio>
 #include <ctime>
+#include <string_view>
 
 namespace MusicRows {
 
     namespace {
+        bool sameLocalPath(std::string_view a, std::string_view b) {
+            if (a.empty() || b.empty()) {
+                return false;
+            }
+            if (a == b) {
+                return true;
+            }
+#ifdef _WIN32
+            if (a.size() != b.size()) {
+                return false;
+            }
+            for (size_t i = 0; i < a.size(); i++) {
+                char ca = a[i] == '/' ? '\\' : a[i];
+                char cb = b[i] == '/' ? '\\' : b[i];
+                if (ca >= 'A' && ca <= 'Z') {
+                    ca = (char) (ca + ('a' - 'A'));
+                }
+                if (cb >= 'A' && cb <= 'Z') {
+                    cb = (char) (cb + ('a' - 'A'));
+                }
+                if (ca != cb) {
+                    return false;
+                }
+            }
+            return true;
+#else
+            return false;
+#endif
+        }
         constexpr float BADGE_GRID = 24.0f;
         constexpr float BADGE_FONT = 9.0f;
         constexpr float BADGE_LEFT = 17.6f;
@@ -472,10 +502,12 @@ namespace MusicRows {
                                 Page::rowCorners(index, count));
         }
         const MusicSearch::Song* playing = Player::current();
+        const std::string& playingFile = Player::activeLocalPath();
         bool active = playing != nullptr &&
-                ((item.song > 0 && playing->id == item.song && (!item.local || playing->file == item.track->file)) ||
+                ((item.song > 0 && playing->id == item.song &&
+                  (!item.local || (item.track && sameLocalPath(playingFile, item.track->file)))) ||
                  (item.voice > 0 && playing->id == item.voice) ||
-                 (item.local && item.track && !item.track->file.empty() && playing->file == item.track->file));
+                 (item.local && item.track && sameLocalPath(playingFile, item.track->file)));
         if (active) {
             float flash = playingFlash();
             if (flash > 0.001f) {
@@ -808,10 +840,7 @@ namespace MusicRows {
             return false;
         }
         if (local) {
-            if (!song.file.empty() && playing->file == song.file) {
-                return true;
-            }
-            return song.id > 0 && playing->id == song.id && playing->file == song.file;
+            return sameLocalPath(Player::activeLocalPath(), song.file);
         }
         return song.id > 0 && playing->id == song.id;
     }

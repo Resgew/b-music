@@ -152,11 +152,59 @@ namespace Player {
             return LocalIndex::HijackPolicy::Off;
         }
 
+        std::optional<LocalIndex::HijackMatch> resolveDownloadFallback(std::int64_t songId, Quality targetQuality,
+                                                                       LocalHijackMode mode,
+                                                                       bool cloudUnavailableOrTrial, bool verifyDisk) {
+            if (songId <= 0 || mode == LocalHijackMode::Off) {
+                return std::nullopt;
+            }
+            if (mode == LocalHijackMode::FallbackOnly && !cloudUnavailableOrTrial) {
+                return std::nullopt;
+            }
+            if (LocalIndex::available() && LocalIndex::hasLocal(songId)) {
+                return std::nullopt;
+            }
+            std::error_code ec;
+            for (const Downloads::Task& task : Downloads::tasks()) {
+                if (task.state != Downloads::State::Done || task.song.id != songId || task.path.empty()) {
+                    continue;
+                }
+                if (LocalIndex::available() && LocalIndex::findByPath(task.path).has_value()) {
+                    continue;
+                }
+                if (mode == LocalHijackMode::QualityMatch && !cloudUnavailableOrTrial &&
+                    task.quality < (int) targetQuality) {
+                    continue;
+                }
+                if (verifyDisk && !std::filesystem::is_regular_file(Text::toPath(task.path), ec)) {
+                    continue;
+                }
+                LocalIndex::HijackMatch match;
+                match.songId = songId;
+                match.path = task.path;
+                match.qualityLevel = std::clamp(task.quality, 0, QUALITY_COUNT - 1);
+                match.qualityLabel = LocalIndex::formatQualityLabel(match.qualityLevel);
+                match.sourceKind = LocalDatabase::SourceKind::OwnDownload;
+                match.bindSource = LocalDatabase::BindSource::OwnDownload;
+                match.durationMs = task.song.durationMs;
+                return match;
+            }
+            return std::nullopt;
+        }
+
+        bool hasLocalFallback(const MusicSearch::Song& song) {
+            if (hijackMode == LocalHijackMode::Off || song.id <= 0) {
+                return false;
+            }
+            return LocalIndex::hasLocal(song.id) ||
+                    resolveDownloadFallback(song.id, preferred, LocalHijackMode::Always, true, false).has_value();
+        }
+
         bool canPlayLocallyNow(const MusicSearch::Song& song) {
             if (!song.file.empty()) {
                 return true;
             }
-            return hijackMode != LocalHijackMode::Off && song.id > 0 && LocalIndex::hasLocal(song.id);
+            return hasLocalFallback(song);
         }
 
         void resetBlendLocal() {
@@ -250,6 +298,12 @@ namespace Player {
 
         void release() {
             checkingCopyright = false;
+            hijackedNow = false;
+            hijackedPath.clear();
+            heardLocal = false;
+            delivered.clear();
+            trialClip = false;
+            official = false;
             if (session) {
                 AudioOutput::detach(session.get());
             }
@@ -581,12 +635,18 @@ namespace Player {
                 std::optional<LocalIndex::HijackMatch> match =
                         LocalIndex::resolveForPlayback(songId, preferred, policy, cloudUnavailableOrTrial);
                 if (!match) {
-                    return false;
+                    break;
                 }
                 if (openHijacked(*match, startAt)) {
                     return true;
                 }
             }
+            std::optional<LocalIndex::HijackMatch> fallback =
+                    resolveDownloadFallback(songId, preferred, hijackMode, cloudUnavailableOrTrial, true);
+            if (fallback && openHijacked(*fallback, startAt)) {
+                return true;
+            }
+            return false;
         }
 
         bool handleCopyright(int serial, double startAt) {
@@ -983,6 +1043,9 @@ namespace Player {
                 bool cloudMissing = SongRights::missing(to);
                 std::optional<LocalIndex::HijackMatch> match = LocalIndex::resolveForPlayback(
                         toId, quality, toHijackPolicy(hijackMode), cloudMissing);
+                if (!match) {
+                    match = resolveDownloadFallback(toId, quality, hijackMode, cloudMissing, true);
+                }
                 if (match) {
                     useLocal = true;
                     localHijack = true;
@@ -1012,7 +1075,7 @@ namespace Player {
                         auto urls = client.get_songs_play_url(ids, (AudioLevel) quality,
                                                               quality <= Quality::Exhigh ? "mp3" : "flac");
                         if (!urls) {
-                            return urls.error();
+                            return BlendMaterial{std::move(*features), {}};
                         }
                         return BlendMaterial{std::move(*features), std::move(*urls)};
                     },
@@ -1038,6 +1101,9 @@ namespace Player {
                                 }
                                 std::optional<LocalIndex::HijackMatch> fallback = LocalIndex::resolveForPlayback(
                                         toId, quality, toHijackPolicy(hijackMode), true);
+                                if (!fallback) {
+                                    fallback = resolveDownloadFallback(toId, quality, hijackMode, true, true);
+                                }
                                 if (!fallback) {
                                     return;
                                 }
@@ -1101,6 +1167,7 @@ namespace Player {
                     if (!blend.localPath.empty()) {
                         LocalIndex::markPathMissing(blend.localPath);
                     }
+                    resetBlendLocal();
                     blend.stage = Blend::Stage::Off;
                     return;
                 }
@@ -1182,9 +1249,10 @@ namespace Player {
             std::optional<size_t> target = upcoming();
             if (target) {
                 const MusicSearch::Song& nextSong = list[*target];
-                bool nextAlwaysLocal = !nextSong.file.empty() ||
-                        (hijackMode == LocalHijackMode::Always && LocalIndex::hasLocal(nextSong.id));
-                if (!nextAlwaysLocal && (SongRights::pending(nextSong) || copyrightLocked(nextSong))) {
+                bool nextDirectLocal = !nextSong.file.empty() ||
+                        LocalIndex::canHijackDirectly(nextSong.id, preferred, toHijackPolicy(hijackMode)) ||
+                        resolveDownloadFallback(nextSong.id, preferred, hijackMode, false, false).has_value();
+                if (!nextDirectLocal && (SongRights::pending(nextSong) || copyrightLocked(nextSong))) {
                     target.reset();
                 }
             }
@@ -1330,8 +1398,7 @@ namespace Player {
     }
 
     bool copyrightLocked(const MusicSearch::Song& song) {
-        bool hasLocalFallback = hijackMode != LocalHijackMode::Off && LocalIndex::hasLocal(song.id);
-        return SongRights::missing(song) && !hasLocalFallback;
+        return SongRights::missing(song) && !hasLocalFallback(song);
     }
 
     void playAll(const std::vector<MusicSearch::Song>& songs) {
@@ -1440,8 +1507,14 @@ namespace Player {
         if (songs.empty()) {
             return;
         }
-        if (SongRights::pending(songs)) {
-            SongRights::whenReady(songs, [songs] { playNext(songs); });
+        std::vector<MusicSearch::Song> needRights;
+        for (const MusicSearch::Song& song : songs) {
+            if (!canPlayLocallyNow(song)) {
+                needRights.push_back(song);
+            }
+        }
+        if (!needRights.empty() && SongRights::pending(needRights)) {
+            SongRights::whenReady(needRights, [songs] { playNext(songs); });
             return;
         }
         auto keyOf = [](const MusicSearch::Song& song) {
@@ -2046,5 +2119,16 @@ namespace Player {
 
     std::string hijackPath() {
         return hijackedPath;
+    }
+
+    const std::string& activeLocalPath() {
+        static const std::string EMPTY;
+        if (hijackedNow && !hijackedPath.empty()) {
+            return hijackedPath;
+        }
+        if (at < list.size()) {
+            return list[at].file;
+        }
+        return EMPTY;
     }
 }

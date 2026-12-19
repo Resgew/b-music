@@ -998,27 +998,40 @@ namespace NewUi {
     }
 
     void drawTooltip() {
-        if (tooltipText.find('\n') == std::string::npos) {
+        float maxTextW = std::min(460.0f, std::max(180.0f, limitX() - 34.0f));
+        if (tooltipText.find('\n') == std::string::npos &&
+            UiFont::width(tooltipText, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) <= maxTextW) {
             float w = UiFont::width(tooltipText, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) + 22;
-            UiRender::shadow(tooltipX, tooltipY, w, 28, 9.0f, 8.0f, 3.0f, UiTheme::shadow());
-            UiWidgets::overlayPanel(tooltipX, tooltipY, w, 28, 9.0f, UiTheme::surfaceRaised(), 0xF);
+            float px = UiRender::clamp(tooltipX, 6.0f, std::max(6.0f, limitX() - w - 6.0f));
+            float py = UiRender::clamp(tooltipY, 6.0f, std::max(6.0f, limitY() - 28.0f - 6.0f));
+            UiRender::shadow(px, py, w, 28, 9.0f, 8.0f, 3.0f, UiTheme::shadow());
+            UiWidgets::overlayPanel(px, py, w, 28, 9.0f, UiTheme::surfaceRaised(), 0xF);
             std::u32string chars = Ui::decode(tooltipText);
             float lift = !chars.empty() && chars.front() >= 0x2E80 ? UiWidgets::TEXT_CONTROL * 0.06f : 0.0f;
-            UiRender::textY(tooltipText, tooltipX + 11, tooltipY - lift, 28, UiTheme::textPrimary(), UiFont::MEDIUM,
+            UiRender::textY(tooltipText, px + 11, py - lift, 28, UiTheme::textPrimary(), UiFont::MEDIUM,
                             UiWidgets::TEXT_CONTROL);
             tooltipText.clear();
             return;
         }
-        float maxTextW = std::min(460.0f, std::max(180.0f, limitX() - 34.0f));
-        std::vector<std::string> lines;
+        std::vector<std::pair<std::string, bool>> lines;
         float widest = 0.0f;
         size_t pos = 0;
+        bool firstParagraph = true;
         while (pos <= tooltipText.size()) {
             size_t nl = tooltipText.find('\n', pos);
-            std::string line = nl == std::string::npos ? tooltipText.substr(pos) : tooltipText.substr(pos, nl - pos);
-            std::string fitted = UiFont::fitEnd(line, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, maxTextW);
-            widest = std::max(widest, UiFont::width(fitted, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL));
-            lines.push_back(std::move(fitted));
+            std::string paragraph =
+                    nl == std::string::npos ? tooltipText.substr(pos) : tooltipText.substr(pos, nl - pos);
+            std::vector<std::string> wrapped =
+                    UiFont::wrap(paragraph, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, maxTextW);
+            if (wrapped.empty()) {
+                lines.emplace_back(std::string(), firstParagraph);
+            } else {
+                for (std::string& line : wrapped) {
+                    widest = std::max(widest, UiFont::width(line, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL));
+                    lines.emplace_back(std::move(line), firstParagraph);
+                }
+            }
+            firstParagraph = false;
             if (nl == std::string::npos) {
                 break;
             }
@@ -1033,10 +1046,10 @@ namespace NewUi {
         UiRender::shadow(px, py, w, h, 9.0f, 8.0f, 3.0f, UiTheme::shadow());
         UiWidgets::overlayPanel(px, py, w, h, 9.0f, UiTheme::surfaceRaised(), 0xF);
         for (size_t i = 0; i < lines.size(); i++) {
-            std::u32string chars = Ui::decode(lines[i]);
+            std::u32string chars = Ui::decode(lines[i].first);
             float lift = !chars.empty() && chars.front() >= 0x2E80 ? UiWidgets::TEXT_CONTROL * 0.06f : 0.0f;
-            UiRender::textY(lines[i], px + 11.0f, py + padY + (float) i * lineH - lift, lineH,
-                            i == 0 ? UiTheme::textPrimary() : UiTheme::textSecondary(), UiFont::MEDIUM,
+            UiRender::textY(lines[i].first, px + 11.0f, py + padY + (float) i * lineH - lift, lineH,
+                            lines[i].second ? UiTheme::textPrimary() : UiTheme::textSecondary(), UiFont::MEDIUM,
                             UiWidgets::TEXT_CONTROL);
         }
         tooltipText.clear();

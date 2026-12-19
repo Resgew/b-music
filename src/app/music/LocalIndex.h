@@ -72,6 +72,7 @@ namespace LocalIndex {
         std::vector<PendingBinding> bindings;
         std::unordered_set<std::string> presentPathKeys;
         bool reconcileMissing = false;
+        bool forceCloudSync = false;
     };
 
     std::filesystem::path defaultDatabasePath();
@@ -94,6 +95,7 @@ namespace LocalIndex {
     std::optional<IndexedFile> findByPath(std::string_view utf8Path);
     const IndexedFile* findByPathKey(const std::string& pathKey);
     std::vector<IndexedFile> findBySongId(std::int64_t songId);
+    bool canHijackDirectly(std::int64_t songId, Player::Quality targetQuality, HijackPolicy policy);
     std::optional<HijackMatch> resolveForPlayback(std::int64_t songId, Player::Quality targetQuality,
                                                   HijackPolicy policy, bool cloudUnavailableOrTrial = false);
     std::vector<IndexedFile> allFiles();

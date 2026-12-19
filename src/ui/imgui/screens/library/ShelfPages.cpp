@@ -371,7 +371,13 @@ namespace ShelfPages {
         constexpr float FOLDER_W = 420.0f;
         constexpr float CHECK_SIZE = 16.0f;
 
-        enum LocalFilter { LOCAL_ALL, LOCAL_OFFICIAL_BOUND, LOCAL_OWN_DOWNLOAD, LOCAL_UNBOUND };
+        enum LocalFilter {
+            LOCAL_ALL,
+            LOCAL_OFFICIAL_BOUND,
+            LOCAL_OWN_DOWNLOAD,
+            LOCAL_MANUAL_BOUND,
+            LOCAL_UNBOUND
+        };
 
         std::vector<LocalMusic::Folder> pendingFolders;
         std::vector<MusicRows::Row> localRows;
@@ -383,6 +389,7 @@ namespace ShelfPages {
         int localCountAll = 0;
         int localCountOfficial = 0;
         int localCountOwn = 0;
+        int localCountManual = 0;
         int localCountUnbound = 0;
         bool indexErrorNotified = false;
 
@@ -497,6 +504,7 @@ namespace ShelfPages {
             localCountAll = 0;
             localCountOfficial = 0;
             localCountOwn = 0;
+            localCountManual = 0;
             localCountUnbound = 0;
 
             const std::vector<MusicSearch::Song>& songs = LocalMusic::songs();
@@ -510,23 +518,28 @@ namespace ShelfPages {
                         song.file.empty() ? nullptr : LocalIndex::findByPathKey(LocalDatabase::normalizePathKey(song.file));
                 bool isOwn = entry != nullptr && entry->file.sourceKind == LocalDatabase::SourceKind::OwnDownload;
                 bool isBound = entry != nullptr ? entry->bound() : song.id > 0;
-                bool isOfficialBound = isBound && !isOwn;
+                bool isOfficial = entry != nullptr
+                        ? (entry->file.sourceKind == LocalDatabase::SourceKind::OfficialDb ||
+                           entry->file.sourceKind == LocalDatabase::SourceKind::Ncm163Key)
+                        : song.id > 0;
 
-                localCountAll++;
-                if (isOfficialBound) {
-                    localCountOfficial++;
-                }
-                if (isOwn) {
-                    localCountOwn++;
-                }
+                LocalFilter bucket = LOCAL_UNBOUND;
                 if (!isBound) {
+                    bucket = LOCAL_UNBOUND;
                     localCountUnbound++;
+                } else if (isOwn) {
+                    bucket = LOCAL_OWN_DOWNLOAD;
+                    localCountOwn++;
+                } else if (isOfficial) {
+                    bucket = LOCAL_OFFICIAL_BOUND;
+                    localCountOfficial++;
+                } else {
+                    bucket = LOCAL_MANUAL_BOUND;
+                    localCountManual++;
                 }
+                localCountAll++;
 
-                bool matches = localFilter == LOCAL_ALL ||
-                        (localFilter == LOCAL_OFFICIAL_BOUND && isOfficialBound) ||
-                        (localFilter == LOCAL_OWN_DOWNLOAD && isOwn) ||
-                        (localFilter == LOCAL_UNBOUND && !isBound);
+                bool matches = localFilter == LOCAL_ALL || localFilter == bucket;
                 if (!matches) {
                     continue;
                 }
@@ -630,6 +643,7 @@ namespace ShelfPages {
                     {LOCAL_ALL, "全部", 0, 0, countOf(localCountAll, false)},
                     {LOCAL_OFFICIAL_BOUND, "官方已绑定", 0, 0, countOf(localCountOfficial, false)},
                     {LOCAL_OWN_DOWNLOAD, "本软件下载", 0, 0, countOf(localCountOwn, false)},
+                    {LOCAL_MANUAL_BOUND, "手动已绑定", 0, 0, countOf(localCountManual, false)},
                     {LOCAL_UNBOUND, "未绑定", 0, 0, countOf(localCountUnbound, false)}};
             localFilter = Segments::draw("local#filter", localFilter, tabs, left, tabsY, blocked, width);
         }
@@ -641,6 +655,7 @@ namespace ShelfPages {
             switch (localFilter) {
                 case LOCAL_OFFICIAL_BOUND: emptyText = "没有已绑定的官方下载歌曲"; break;
                 case LOCAL_OWN_DOWNLOAD: emptyText = "没有本软件下载的歌曲"; break;
+                case LOCAL_MANUAL_BOUND: emptyText = "没有手动绑定的本地歌曲"; break;
                 case LOCAL_UNBOUND: emptyText = "没有未绑定的本地歌曲"; break;
                 default: emptyText = "没有找到本地音乐"; break;
             }
