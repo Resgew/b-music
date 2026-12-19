@@ -346,7 +346,7 @@ namespace LyricsView {
                 size_t b1 = (vr.item == last.item && vr.extra == last.extra && vr.row == last.row)
                         ? std::min(last.byte, vr.text->size())
                         : vr.text->size();
-                if (b1 < b0) {
+                if (b1 <= b0) {
                     continue;
                 }
                 if (prev != nullptr) {
@@ -902,8 +902,10 @@ namespace LyricsView {
                 reveal = 0.0f;
                 if (!LyricsFeed::offline()) {
                     closeLyricMenu();
-                    clearSelection();
                 }
+            }
+            if (!LyricsFeed::offline()) {
+                clearSelection();
             }
             items = std::move(next);
             builtRevision = revision;
@@ -1759,14 +1761,14 @@ namespace LyricsView {
             UiFont::setShift(0.0f);
             if (!offline && !blocked) {
                 if (selection.dragging || (!onToggle && inside && altHeld) ||
-                    (!onToggle && hasSelRange && hitSelectionBounds(NewUi::mouseX, NewUi::mouseY))) {
+                    (!onToggle && inside && hasSelRange && hitSelectionBounds(NewUi::mouseX, NewUi::mouseY))) {
                     UiCursor::text();
                 } else if (hovered >= 0 && synced && !hasSelRange) {
                     UiCursor::hand();
                 } else if (!onToggle && inside && !synced && hitVisualRow(visualRows, NewUi::mouseX, NewUi::mouseY)) {
                     UiCursor::text();
                 }
-                if (!onToggle && NewUi::rightClick) {
+                if (inside && !onToggle && NewUi::rightClick) {
                     if (hasSelRange && !selection.text.empty() && hitSelectionBounds(NewUi::mouseX, NewUi::mouseY)) {
                         NewUi::rightClick = false;
                         openLyricMenu(hovered, synced, NewUi::mouseX, NewUi::mouseY, selection.text);
@@ -1775,10 +1777,11 @@ namespace LyricsView {
                         clearSelection();
                         NewUi::rightClick = false;
                         openLyricMenu(hovered, synced, NewUi::mouseX, NewUi::mouseY);
-                    } else if (inside) {
+                    } else {
                         clearSelection();
                     }
-                } else if (onToggle && NewUi::rightClick) {
+                } else if (onToggle && NewUi::rightClick && !NewUi::overlayBlocks(NewUi::mouseX, NewUi::mouseY) &&
+                           !UiOverlays::blocks(NewUi::mouseX, NewUi::mouseY)) {
                     NewUi::rightClick = false;
                 }
             }

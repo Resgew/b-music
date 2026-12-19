@@ -765,6 +765,7 @@ namespace LyricsPage {
         float top = std::max(MainWindow::TITLE_HEIGHT + 4.0f, (h - groupH) * 0.5f);
         stage = approach(stage, LyricsView::staged() ? 1.0f : 0.0f, 9.0f, dt);
         float eased = smoothstep(stage);
+        bool transitioning = eased > 0.001f && eased < 0.999f;
         float pageAlpha = UiRender::alphaMul;
         if (eased < 0.999f) {
             UiRender::alphaMul = pageAlpha * (1.0f - eased);
@@ -785,7 +786,7 @@ namespace LyricsPage {
             LyricsView::draw(viewX, viewY, viewW, viewH, split, blocked);
         }
         closeButton(blocked);
-        if (!blocked && !seekDrag.active && NewUi::rightClick &&
+        if (!blocked && !transitioning && !seekDrag.active && NewUi::rightClick &&
             NewUi::hit(0.0f, MainWindow::TITLE_HEIGHT, w, h - MainWindow::TITLE_HEIGHT)) {
             NewUi::rightClick = false;
             NewUi::closeMenu();
