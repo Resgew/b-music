@@ -6,7 +6,11 @@
 #include "app/player/Player.h"
 #include "app/system/Config.h"
 #include "ui/imgui/panel/Icon.h"
+#include "ui/imgui/panel/NewUi.h"
 #include "ui/imgui/panel/UiFont.h"
+#include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiTheme.h"
+#include "ui/imgui/panel/UiWidgets.h"
 #include "ui/imgui/screens/lyrics/DesktopLyrics.h"
 #include "ui/imgui/screens/lyrics/LyricsAppearance.h"
 #include "ui/imgui/screens/lyrics/LyricsView.h"
@@ -120,8 +124,7 @@ namespace SettingsScreen::detail {
             Page::label(label, y);
             auto officialDir = std::make_shared<TextBinding>(
                     "settings#localOfficialDir", [] { return LocalMusic::officialDownloadDir(); },
-                    [](const std::string& text) { LocalMusic::setOfficialDownloadDir(text); },
-                    "未指定，手动选择官方下载目录");
+                    [](const std::string& text) { LocalMusic::setOfficialDownloadDir(text); }, "留空自动识别");
             officialDir->limit = 260;
             const std::string choose = "选择";
             float chooseW = Page::buttonWidth(choose, Icon::FOLDER_OPEN);
@@ -144,6 +147,21 @@ namespace SettingsScreen::detail {
                     .bounds(fieldX, y + Page::FIELD_Y, fieldW, Page::FIELD_H)
                     .block(blocked);
             field.paint();
+        }
+
+        void detectedOfficialDirRow(float y, bool blocked) {
+            const std::string label = "自动识别目录";
+            Page::label(label, y);
+            std::string detected = LocalMusic::detectedOfficialDownloadDir();
+            float room = std::max(40.0f, Page::controlRight() - afterLabel(label));
+            std::string shown = UiFont::fitEnd(detected, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room);
+            float textW = UiFont::width(shown, UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
+            float textX = Page::controlRight() - textW;
+            UiRender::textLine(shown, textX, y, Page::ROW_H, UiTheme::textMuted(), UiFont::MEDIUM,
+                               UiWidgets::TEXT_SMALL);
+            if (!blocked && shown != detected && NewUi::hit(textX, y, textW, Page::ROW_H)) {
+                Page::tooltip(detected, textX, y, textW, Page::ROW_H);
+            }
         }
 
         float fileSelectWidth() {
@@ -264,15 +282,29 @@ namespace SettingsScreen::detail {
                                      [](bool on) { Player::setLocalHijackReport(on); },
                                      "本地 劫持 听歌 记录 上报 打卡 scrobble report"),
                              Row::toggle(
-                                     "settings#localAutoSyncOfficial", "自动同步网易云官方下载库",
+                                     "settings#localAutoSyncOfficial", "网易云官方下载库自动同步",
                                      [] { return LocalMusic::autoSyncOfficial(); },
                                      [](bool on) { LocalMusic::setAutoSyncOfficial(on); },
                                      "本地 同步 官方 下载 库 网易云 sync official"),
+                             Row::toggle(
+                                     "settings#localScanOnStart", "启动时扫描全部本地文件夹",
+                                     [] { return LocalMusic::scanOnStart(); },
+                                     [](bool on) { LocalMusic::setScanOnStart(on); },
+                                     "本地 启动 扫描 文件夹 全量 local scan startup"),
                              Row::custom(
                                      "settings#localOfficialDir", "官方下载目录",
                                      "本地 官方 下载 目录 文件夹 路径 official dir folder",
                                      [](float y, bool blocked) { officialDownloadDirRow(y, blocked); },
                                      RowKind::Text),
+                             Row::custom(
+                                     "settings#localOfficialDirDetected", "自动识别目录",
+                                     "本地 官方 下载 目录 自动 识别 路径 official detected dir",
+                                     [](float y, bool blocked) { detectedOfficialDirRow(y, blocked); },
+                                     RowKind::Custom,
+                                     [] {
+                                         return LocalMusic::officialDownloadDir().empty() &&
+                                                 !LocalMusic::detectedOfficialDownloadDir().empty();
+                                     }),
                      };
                  }},
         };

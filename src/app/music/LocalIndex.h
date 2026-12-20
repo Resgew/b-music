@@ -91,17 +91,16 @@ namespace LocalIndex {
     std::string formatQualityLabel(int qualityLevel);
     bool hasLocal(std::int64_t songId);
     std::string bestPath(std::int64_t songId);
-    std::optional<IndexedFile> findById(std::int64_t fileId);
     std::optional<IndexedFile> findByPath(std::string_view utf8Path);
     const IndexedFile* findByPathKey(const std::string& pathKey);
     std::vector<IndexedFile> findBySongId(std::int64_t songId);
-    bool canHijackDirectly(std::int64_t songId, Player::Quality targetQuality, HijackPolicy policy);
+    bool canHijackDirectly(std::int64_t songId, Player::Quality targetQuality, HijackPolicy policy,
+                           const std::unordered_set<std::string>* excludedPathKeys = nullptr);
     std::optional<HijackMatch> resolveForPlayback(std::int64_t songId, Player::Quality targetQuality,
-                                                  HijackPolicy policy, bool cloudUnavailableOrTrial = false);
+                                                  HijackPolicy policy, bool cloudUnavailableOrTrial = false,
+                                                  const std::unordered_set<std::string>* excludedPathKeys = nullptr);
     std::vector<IndexedFile> allFiles();
     std::unordered_map<std::string, IndexedFile> snapshotByPath();
-    size_t fileCount();
-    size_t boundSongCount();
 
     bool bindManual(std::int64_t fileId, const MusicSearch::Song& song);
     bool unbind(std::int64_t fileId);
@@ -109,9 +108,6 @@ namespace LocalIndex {
     void syncCloudDetails(bool force = false);
     CloudSyncStats cloudSyncStats();
 
-    void upsertBatch(std::vector<LocalDatabase::FileRecord> files,
-                     std::vector<LocalDatabase::CloudTrackRecord> clouds,
-                     std::vector<LocalDatabase::BindingRecord> bindings);
     void commitScan(ScanCommit commit);
     void markPathMissing(std::string_view utf8Path);
 }

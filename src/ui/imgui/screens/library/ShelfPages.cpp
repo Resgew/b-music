@@ -574,6 +574,9 @@ namespace ShelfPages {
     }
 
     void drawLocal() {
+        if (!LocalMusic::scanned() && !LocalMusic::scanning()) {
+            LocalMusic::refresh();
+        }
         if (LocalIndex::available()) {
             indexErrorNotified = false;
         } else if (LocalIndex::ready() && !indexErrorNotified) {

@@ -7,7 +7,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <unordered_set>
 #include <vector>
 
 struct sqlite3;
@@ -178,7 +177,6 @@ namespace LocalDatabase {
         std::optional<std::string> getMeta(std::string_view key);
         bool setMeta(std::string_view key, std::string_view value);
 
-        std::int64_t upsertFile(const FileRecord& record);
         bool upsertFilesBatch(std::vector<FileRecord>& records);
 
         bool upsertCloudTrack(const CloudTrackRecord& track);
@@ -190,8 +188,6 @@ namespace LocalDatabase {
         bool unbindFile(std::int64_t fileId, std::int64_t boundAt = 0);
         bool setPreferredBinding(std::int64_t fileId);
 
-        bool markMissingExcept(const std::unordered_set<std::string>& presentPathKeys,
-                               std::optional<SourceKind> scopeSource = std::nullopt);
         bool markFileAvailable(std::int64_t fileId, bool available);
         bool markPathAvailable(std::string_view pathKey, bool available);
 

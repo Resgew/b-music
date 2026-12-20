@@ -33,6 +33,25 @@ namespace OfficialNeteaseImporter {
         std::string error;
     };
 
+    struct DetectedDir {
+        std::filesystem::path dir;
+        int matchedOffline = 0;
+        int totalOffline = 0;
+        int libraryInDir = 0;
+        std::string error;
+    };
+
+    struct DirValidation {
+        std::filesystem::path effectiveDir;
+        std::filesystem::path detectedDir;
+        bool usedDetectedFallback = false;
+        std::string warning;
+        std::string error;
+    };
+
     std::filesystem::path officialLibraryDirectory();
+    void cleanupStaleTempDirs();
+    DetectedDir detectDownloadDirectory();
+    DirValidation resolveDownloadDirectory(const std::filesystem::path& configuredDir);
     ImportResult load(const std::filesystem::path& downloadDir);
 }

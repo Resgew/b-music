@@ -57,6 +57,7 @@ namespace Downloads {
         std::vector<float> samples;
         std::unique_ptr<TaskThreads> threads;
         std::uint64_t nextId = 1;
+        std::uint64_t tasksRevision = 0;
         int generation = 0;
         double currentSpeed = 0.0;
         std::int64_t windowBytes = 0;
@@ -147,6 +148,7 @@ namespace Downloads {
                 return;
             }
             target->song = found;
+            tasksRevision++;
             save();
         }
 
@@ -287,6 +289,7 @@ namespace Downloads {
             loaded = true;
             readRecord();
             adopt();
+            tasksRevision++;
             for (const Task& task : list) {
                 if (task.state == State::Done && (task.song.id <= 0 || task.song.cover.empty())) {
                     identify(task.id);
@@ -519,16 +522,19 @@ namespace Downloads {
                             task->state = State::Failed;
                             task->error =
                                     !result ? MusicApi::describe(result.error()) : std::string("没有可下载的音源");
+                            tasksRevision++;
                             return;
                         }
                         if (result->free_trial) {
                             task->state = State::Failed;
                             task->error = "只能试听片段，无法下载";
+                            tasksRevision++;
                             return;
                         }
                         task->quality = qualityOf(result->level, task->quality);
                         task->total = result->size;
                         task->state = State::Running;
+                        tasksRevision++;
                         auto progress = std::make_shared<Progress>();
                         progress->total.store(result->size);
                         active[id] = progress;
@@ -574,6 +580,7 @@ namespace Downloads {
             int preferred = Config::data().value("downloadQuality", -1);
             task.quality = preferred >= 0 && preferred < Player::QUALITY_COUNT ? preferred : (int) Player::quality();
             list.push_back(std::move(task));
+            tasksRevision++;
             return true;
         }
     }
@@ -581,6 +588,11 @@ namespace Downloads {
     const std::vector<Task>& tasks() {
         load();
         return list;
+    }
+
+    std::uint64_t revision() {
+        load();
+        return tasksRevision;
     }
 
     void add(const MusicSearch::Song& song) {
@@ -638,6 +650,7 @@ namespace Downloads {
         }
         if (task->state == State::Queued || task->state == State::Resolving) {
             task->state = State::Cancelled;
+            tasksRevision++;
         }
     }
 
@@ -647,26 +660,35 @@ namespace Downloads {
             task->state = State::Queued;
             task->error.clear();
             task->done = 0;
+            tasksRevision++;
         }
     }
 
     void remove(std::uint64_t id) {
         cancel(id);
+        size_t before = list.size();
         list.erase(std::remove_if(list.begin(), list.end(),
                                   [id](const Task& task) {
                                       return task.id == id && task.state != State::Running &&
                                               task.state != State::Tagging;
                                   }),
                    list.end());
+        if (list.size() != before) {
+            tasksRevision++;
+        }
         save();
     }
 
     void clearFinished() {
+        size_t before = list.size();
         list.erase(std::remove_if(list.begin(), list.end(),
                                   [](const Task& task) {
                                       return task.state == State::Failed || task.state == State::Cancelled;
                                   }),
                    list.end());
+        if (list.size() != before) {
+            tasksRevision++;
+        }
     }
 
     bool downloaded(std::int64_t song) {
@@ -799,6 +821,7 @@ namespace Downloads {
                     } else {
                         task->state = State::Cancelled;
                     }
+                    tasksRevision++;
                 }
                 lastBytes.erase(it->first);
                 it = active.erase(it);

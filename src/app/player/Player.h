@@ -107,6 +107,5 @@ namespace Player {
     bool localHijackReport();
     void setLocalHijackReport(bool value);
     bool hijacked();
-    std::string hijackPath();
     const std::string& activeLocalPath();
 }

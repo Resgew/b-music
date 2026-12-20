@@ -27,6 +27,8 @@ namespace LocalMusic {
         std::int64_t elapsedMs = 0;
         bool officialAvailable = false;
         std::string officialError;
+        std::string officialWarning;
+        std::string detectedOfficialDir;
     };
 
     void start();
@@ -36,9 +38,12 @@ namespace LocalMusic {
     void syncOfficial();
     bool syncingOfficial();
     std::string officialDownloadDir();
+    std::string detectedOfficialDownloadDir();
     void setOfficialDownloadDir(const std::string& path);
     bool autoSyncOfficial();
     void setAutoSyncOfficial(bool enabled);
+    bool scanOnStart();
+    void setScanOnStart(bool enabled);
     bool scanning();
     bool scanned();
     int found();

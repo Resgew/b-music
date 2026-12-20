@@ -2,6 +2,7 @@
 #include "app/music/AudioProbe.h"
 #include "app/music/Downloads.h"
 #include "app/music/MusicApi.h"
+#include "app/system/Notices.h"
 #include "app/system/Paths.h"
 #include "app/system/Text.h"
 
@@ -59,8 +60,14 @@ namespace LocalIndex {
         std::string openError_;
         int revision_ = 0;
         std::int64_t lastLoadMs_ = 0;
+        struct MutationFailure {
+            std::string action;
+            std::string error;
+        };
+
         std::uint64_t mutationSeq_ = 0;
         std::uint64_t workerAppliedMutationSeq_ = 0;
+        std::uint64_t completedMutationSeq_ = 0;
         std::uint64_t commitSeq_ = 0;
         std::uint64_t appliedCommitSeq_ = 0;
         std::uint64_t pendingForceCloudSyncSeq_ = 0;
@@ -68,6 +75,7 @@ namespace LocalIndex {
         std::uint64_t workerAppliedCommitSeq_ = 0;
         std::uint64_t completedCommitSeq_ = 0;
         DownloadsDigest lastDownloadsDigest_;
+        std::uint64_t lastDownloadsRevision_ = 0;
         bool downloadsSyncedOnce_ = false;
 
         bool cloudSyncActive_ = false;
@@ -95,6 +103,7 @@ namespace LocalIndex {
 
         std::mutex snapshotLock_;
         std::optional<Snapshot> pendingSnapshot_;
+        std::vector<MutationFailure> pendingMutationErrors_;
 
         std::string lowerAscii(std::string text) {
             for (char& c : text) {
@@ -219,13 +228,31 @@ namespace LocalIndex {
             Snapshot snap = buildSnapshot(std::move(entries), ms, initialLoad, workerAppliedMutationSeq_,
                                           workerAppliedCommitSeq_);
             std::lock_guard<std::mutex> guard(snapshotLock_);
+            completedMutationSeq_ = std::max(completedMutationSeq_, workerAppliedMutationSeq_);
             completedCommitSeq_ = std::max(completedCommitSeq_, workerAppliedCommitSeq_);
             pendingSnapshot_ = std::move(snap);
+        }
+
+        void completeMutationWithoutSnapshot(std::uint64_t seq) {
+            workerAppliedMutationSeq_ = std::max(workerAppliedMutationSeq_, seq);
+            std::lock_guard<std::mutex> guard(snapshotLock_);
+            completedMutationSeq_ = std::max(completedMutationSeq_, workerAppliedMutationSeq_);
+        }
+
+        void reportMutationFailure(std::uint64_t seq, std::string action, std::string error) {
+            workerAppliedMutationSeq_ = std::max(workerAppliedMutationSeq_, seq);
+            std::lock_guard<std::mutex> guard(snapshotLock_);
+            completedMutationSeq_ = std::max(completedMutationSeq_, workerAppliedMutationSeq_);
+            if (pendingSnapshot_ && pendingSnapshot_->appliedMutationSeq < seq) {
+                pendingSnapshot_.reset();
+            }
+            pendingMutationErrors_.push_back({std::move(action), std::move(error)});
         }
 
         void completeCommitWithoutSnapshot(std::uint64_t seq) {
             workerAppliedCommitSeq_ = std::max(workerAppliedCommitSeq_, seq);
             std::lock_guard<std::mutex> guard(snapshotLock_);
+            completedMutationSeq_ = std::max(completedMutationSeq_, workerAppliedMutationSeq_);
             completedCommitSeq_ = std::max(completedCommitSeq_, workerAppliedCommitSeq_);
             if (pendingSnapshot_) {
                 pendingSnapshot_->appliedCommitSeq =
@@ -333,7 +360,8 @@ namespace LocalIndex {
                 if (entry.cloud && entry.cloud->songId > 0) {
                     cloudById.try_emplace(entry.cloud->songId, *entry.cloud);
                 }
-                byPath.try_emplace(entry.file.pathKey, std::move(entry));
+                std::string key = entry.file.pathKey;
+                byPath.try_emplace(std::move(key), std::move(entry));
             }
 
             std::unordered_set<std::string> presentKeys;
@@ -519,6 +547,8 @@ namespace LocalIndex {
                 workerAppliedMutationSeq_ = std::max(workerAppliedMutationSeq_, seq);
                 if (changed) {
                     publishSnapshot(db, false);
+                } else {
+                    completeMutationWithoutSnapshot(seq);
                 }
             });
         }
@@ -653,6 +683,10 @@ namespace LocalIndex {
             if (!ready_ || failed_) {
                 return;
             }
+            std::uint64_t dlRev = Downloads::revision();
+            if (downloadsSyncedOnce_ && dlRev == lastDownloadsRevision_) {
+                return;
+            }
             DownloadsDigest digest;
             digest.h1 = 14695981039346656037ULL;
             digest.h2 = 0xcbf29ce484222325ULL;
@@ -675,6 +709,7 @@ namespace LocalIndex {
                 mixInt64(digest, (std::int64_t) task.song.artistIds.size());
                 mixInt64(digest, task.song.artistIds.empty() ? 0 : task.song.artistIds.front());
             }
+            lastDownloadsRevision_ = dlRev;
             if (downloadsSyncedOnce_ && digest == lastDownloadsDigest_) {
                 return;
             }
@@ -720,6 +755,7 @@ namespace LocalIndex {
         lastLoadMs_ = 0;
         mutationSeq_ = 0;
         workerAppliedMutationSeq_ = 0;
+        completedMutationSeq_ = 0;
         commitSeq_ = 0;
         appliedCommitSeq_ = 0;
         pendingForceCloudSyncSeq_ = 0;
@@ -727,12 +763,14 @@ namespace LocalIndex {
         workerAppliedCommitSeq_ = 0;
         completedCommitSeq_ = 0;
         lastDownloadsDigest_ = {};
+        lastDownloadsRevision_ = 0;
         downloadsSyncedOnce_ = false;
         resetCloudSyncState();
 
         {
             std::lock_guard<std::mutex> guard(snapshotLock_);
             pendingSnapshot_.reset();
+            pendingMutationErrors_.clear();
         }
         {
             std::lock_guard<std::mutex> guard(queueLock_);
@@ -777,13 +815,23 @@ namespace LocalIndex {
     void poll() {
         std::optional<Snapshot> snap;
         std::uint64_t doneCommit = 0;
+        std::uint64_t doneMutation = 0;
+        std::vector<MutationFailure> failures;
         {
             std::lock_guard<std::mutex> guard(snapshotLock_);
             doneCommit = completedCommitSeq_;
+            doneMutation = completedMutationSeq_;
+            if (!pendingMutationErrors_.empty()) {
+                failures.swap(pendingMutationErrors_);
+            }
             if (pendingSnapshot_) {
                 snap = std::move(pendingSnapshot_);
                 pendingSnapshot_.reset();
             }
+        }
+        for (const MutationFailure& failure : failures) {
+            std::string message = failure.error.empty() ? failure.action : (failure.action + "：" + failure.error);
+            Notices::add(Notices::Kind::Failed, message, 4000);
         }
         if (snap) {
             if (snap->appliedMutationSeq >= mutationSeq_) {
@@ -805,8 +853,13 @@ namespace LocalIndex {
             } else {
                 droppedSnapshot_ = true;
             }
-        } else if (!droppedSnapshot_) {
-            appliedCommitSeq_ = std::max(appliedCommitSeq_, doneCommit);
+        } else {
+            if (droppedSnapshot_ && doneMutation >= mutationSeq_) {
+                droppedSnapshot_ = false;
+            }
+            if (!droppedSnapshot_) {
+                appliedCommitSeq_ = std::max(appliedCommitSeq_, doneCommit);
+            }
         }
         checkOwnDownloadsSync();
 
@@ -869,6 +922,7 @@ namespace LocalIndex {
         {
             std::lock_guard<std::mutex> guard(snapshotLock_);
             pendingSnapshot_.reset();
+            pendingMutationErrors_.clear();
         }
         byPathKey_.clear();
         bySongId_.clear();
@@ -880,6 +934,7 @@ namespace LocalIndex {
         lastLoadMs_ = 0;
         mutationSeq_ = 0;
         workerAppliedMutationSeq_ = 0;
+        completedMutationSeq_ = 0;
         commitSeq_ = 0;
         appliedCommitSeq_ = 0;
         pendingForceCloudSyncSeq_ = 0;
@@ -887,6 +942,7 @@ namespace LocalIndex {
         workerAppliedCommitSeq_ = 0;
         completedCommitSeq_ = 0;
         lastDownloadsDigest_ = {};
+        lastDownloadsRevision_ = 0;
         downloadsSyncedOnce_ = false;
         resetCloudSyncState();
     }
@@ -948,21 +1004,6 @@ namespace LocalIndex {
         return {};
     }
 
-    std::optional<IndexedFile> findById(std::int64_t fileId) {
-        if (fileId <= 0) {
-            return std::nullopt;
-        }
-        auto keyIt = pathKeyByFileId_.find(fileId);
-        if (keyIt == pathKeyByFileId_.end()) {
-            return std::nullopt;
-        }
-        auto found = byPathKey_.find(keyIt->second);
-        if (found == byPathKey_.end()) {
-            return std::nullopt;
-        }
-        return found->second;
-    }
-
     std::optional<IndexedFile> findByPath(std::string_view utf8Path) {
         std::string key = LocalDatabase::normalizePathKey(utf8Path);
         if (key.empty()) {
@@ -991,7 +1032,8 @@ namespace LocalIndex {
         return found != bySongId_.end() ? found->second : std::vector<IndexedFile>{};
     }
 
-    bool canHijackDirectly(std::int64_t songId, Player::Quality targetQuality, HijackPolicy policy) {
+    bool canHijackDirectly(std::int64_t songId, Player::Quality targetQuality, HijackPolicy policy,
+                           const std::unordered_set<std::string>* excludedPathKeys) {
         if (songId <= 0 || policy == HijackPolicy::Off || policy == HijackPolicy::FallbackOnly) {
             return false;
         }
@@ -1002,6 +1044,13 @@ namespace LocalIndex {
         for (const IndexedFile& item : found->second) {
             if (!item.file.available || item.file.path.empty()) {
                 continue;
+            }
+            if (excludedPathKeys != nullptr) {
+                std::string key = item.file.pathKey.empty() ? LocalDatabase::normalizePathKey(item.file.path)
+                                                            : item.file.pathKey;
+                if (excludedPathKeys->find(key) != excludedPathKeys->end()) {
+                    continue;
+                }
             }
             if (policy == HijackPolicy::Always) {
                 return true;
@@ -1014,7 +1063,8 @@ namespace LocalIndex {
     }
 
     std::optional<HijackMatch> resolveForPlayback(std::int64_t songId, Player::Quality targetQuality,
-                                                  HijackPolicy policy, bool cloudUnavailableOrTrial) {
+                                                  HijackPolicy policy, bool cloudUnavailableOrTrial,
+                                                  const std::unordered_set<std::string>* excludedPathKeys) {
         if (songId <= 0 || policy == HijackPolicy::Off) {
             return std::nullopt;
         }
@@ -1034,14 +1084,17 @@ namespace LocalIndex {
             if (!item.file.available || item.file.path.empty()) {
                 continue;
             }
+            std::string key = item.file.pathKey.empty() ? LocalDatabase::normalizePathKey(item.file.path)
+                                                        : item.file.pathKey;
+            if (excludedPathKeys != nullptr && excludedPathKeys->find(key) != excludedPathKeys->end()) {
+                continue;
+            }
             if (policy == HijackPolicy::QualityMatch && !cloudUnavailableOrTrial &&
                 item.file.qualityLevel < (int) targetQuality) {
                 continue;
             }
             if (!std::filesystem::is_regular_file(Text::toPath(item.file.path), ec)) {
                 item.file.available = false;
-                std::string key = item.file.pathKey.empty() ? LocalDatabase::normalizePathKey(item.file.path)
-                                                            : item.file.pathKey;
                 auto pathIt = byPathKey_.find(key);
                 if (pathIt != byPathKey_.end()) {
                     pathIt->second.file.available = false;
@@ -1090,16 +1143,8 @@ namespace LocalIndex {
         return byPathKey_;
     }
 
-    size_t fileCount() {
-        return byPathKey_.size();
-    }
-
-    size_t boundSongCount() {
-        return bySongId_.size();
-    }
-
     bool bindManual(std::int64_t fileId, const MusicSearch::Song& song) {
-        if (fileId <= 0 || song.id <= 0) {
+        if (!available() || fileId <= 0 || song.id <= 0) {
             return false;
         }
         auto keyIt = pathKeyByFileId_.find(fileId);
@@ -1136,11 +1181,7 @@ namespace LocalIndex {
         }
         LocalDatabase::CloudTrackRecord memCloud = dbCloud;
 
-        if (oldSongId != song.id) {
-            removeFromSongIndex(oldSongId, fileId);
-        } else {
-            removeFromSongIndex(song.id, fileId);
-        }
+        removeFromSongIndex(oldSongId, fileId);
 
         LocalDatabase::BindingRecord binding;
         binding.fileId = fileId;
@@ -1168,19 +1209,22 @@ namespace LocalIndex {
 
         std::uint64_t seq = ++mutationSeq_;
         enqueue([fileId, dbCloud = std::move(dbCloud), ts, seq](LocalDatabase::Db& db) {
-            if (db.isOpen()) {
-                (void) db.bindFileManual(fileId, dbCloud, ts);
+            if (!db.isOpen()) {
+                reportMutationFailure(seq, "保存绑定失败", db.lastError().empty() ? "本地数据库未打开" : db.lastError());
+                return;
+            }
+            if (!db.bindFileManual(fileId, dbCloud, ts)) {
+                reportMutationFailure(seq, "保存绑定失败", db.lastError());
+                return;
             }
             workerAppliedMutationSeq_ = std::max(workerAppliedMutationSeq_, seq);
-            if (db.isOpen()) {
-                publishSnapshot(db, false);
-            }
+            publishSnapshot(db, false);
         });
         return true;
     }
 
     bool unbind(std::int64_t fileId) {
-        if (fileId <= 0) {
+        if (!available() || fileId <= 0) {
             return false;
         }
         auto keyIt = pathKeyByFileId_.find(fileId);
@@ -1217,19 +1261,23 @@ namespace LocalIndex {
 
         std::uint64_t seq = ++mutationSeq_;
         enqueue([fileId, ts, seq](LocalDatabase::Db& db) {
-            if (db.isOpen()) {
-                (void) db.unbindFile(fileId, ts);
+            if (!db.isOpen()) {
+                reportMutationFailure(seq, "保存解除绑定失败",
+                                      db.lastError().empty() ? "本地数据库未打开" : db.lastError());
+                return;
+            }
+            if (!db.unbindFile(fileId, ts)) {
+                reportMutationFailure(seq, "保存解除绑定失败", db.lastError());
+                return;
             }
             workerAppliedMutationSeq_ = std::max(workerAppliedMutationSeq_, seq);
-            if (db.isOpen()) {
-                publishSnapshot(db, false);
-            }
+            publishSnapshot(db, false);
         });
         return true;
     }
 
     bool setPreferred(std::int64_t fileId) {
-        if (fileId <= 0) {
+        if (!available() || fileId <= 0) {
             return false;
         }
         auto keyIt = pathKeyByFileId_.find(fileId);
@@ -1263,13 +1311,17 @@ namespace LocalIndex {
 
         std::uint64_t seq = ++mutationSeq_;
         enqueue([fileId, seq](LocalDatabase::Db& db) {
-            if (db.isOpen()) {
-                (void) db.setPreferredBinding(fileId);
+            if (!db.isOpen()) {
+                reportMutationFailure(seq, "保存优先本地源失败",
+                                      db.lastError().empty() ? "本地数据库未打开" : db.lastError());
+                return;
+            }
+            if (!db.setPreferredBinding(fileId)) {
+                reportMutationFailure(seq, "保存优先本地源失败", db.lastError());
+                return;
             }
             workerAppliedMutationSeq_ = std::max(workerAppliedMutationSeq_, seq);
-            if (db.isOpen()) {
-                publishSnapshot(db, false);
-            }
+            publishSnapshot(db, false);
         });
         return true;
     }
@@ -1348,36 +1400,6 @@ namespace LocalIndex {
         out.batchesCompleted = cloudSyncBatches_;
         out.lastError = cloudSyncLastError_;
         return out;
-    }
-
-    void upsertBatch(std::vector<LocalDatabase::FileRecord> files,
-                     std::vector<LocalDatabase::CloudTrackRecord> clouds,
-                     std::vector<LocalDatabase::BindingRecord> bindings) {
-        enqueue([files = std::move(files), clouds = std::move(clouds),
-                 bindings = std::move(bindings)](LocalDatabase::Db& db) mutable {
-            if (!db.isOpen()) {
-                return;
-            }
-            if (!files.empty()) {
-                if (!db.upsertFilesBatch(files)) {
-                    return;
-                }
-                if (bindings.size() == files.size()) {
-                    for (size_t i = 0; i < files.size(); i++) {
-                        if (bindings[i].fileId <= 0 && files[i].id > 0) {
-                            bindings[i].fileId = files[i].id;
-                        }
-                    }
-                }
-            }
-            if (!clouds.empty()) {
-                db.upsertCloudTracksBatch(clouds);
-            }
-            if (!bindings.empty()) {
-                db.upsertBindingsBatch(bindings);
-            }
-            publishSnapshot(db, false);
-        });
     }
 
     void commitScan(ScanCommit commit) {
@@ -1515,22 +1537,23 @@ namespace LocalIndex {
             return;
         }
         auto pathIt = byPathKey_.find(key);
-        if (pathIt != byPathKey_.end() && pathIt->second.file.available) {
-            pathIt->second.file.available = false;
-            std::int64_t songId = pathIt->second.songId();
-            if (songId > 0) {
-                auto songIt = bySongId_.find(songId);
-                if (songIt != bySongId_.end()) {
-                    for (IndexedFile& item : songIt->second) {
-                        if (item.file.id == pathIt->second.file.id) {
-                            item.file.available = false;
-                        }
-                    }
-                    std::sort(songIt->second.begin(), songIt->second.end(), betterEntry);
-                }
-            }
-            revision_++;
+        if (pathIt == byPathKey_.end() || !pathIt->second.file.available) {
+            return;
         }
+        pathIt->second.file.available = false;
+        std::int64_t songId = pathIt->second.songId();
+        if (songId > 0) {
+            auto songIt = bySongId_.find(songId);
+            if (songIt != bySongId_.end()) {
+                for (IndexedFile& item : songIt->second) {
+                    if (item.file.id == pathIt->second.file.id) {
+                        item.file.available = false;
+                    }
+                }
+                std::sort(songIt->second.begin(), songIt->second.end(), betterEntry);
+            }
+        }
+        revision_++;
         enqueueMarkPathMissing(std::move(key));
     }
 }

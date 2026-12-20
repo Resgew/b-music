@@ -579,19 +579,6 @@ WHERE track_bindings.locked = 0 OR excluded.bind_source = 4;
         return true;
     }
 
-    std::int64_t Db::upsertFile(const FileRecord& record) {
-        Statement stmt = prepare(UPSERT_FILE_SQL);
-        if (!stmt.valid() || !bindFileRecord(stmt, record, nowMs())) {
-            setErrorFromDb();
-            return 0;
-        }
-        if (stmt.step() != Statement::Step::Row) {
-            setErrorFromDb();
-            return 0;
-        }
-        return stmt.colInt64(0);
-    }
-
     bool Db::upsertFilesBatch(std::vector<FileRecord>& records) {
         if (records.empty()) {
             return true;
@@ -722,7 +709,12 @@ WHERE track_bindings.locked = 0 OR excluded.bind_source = 4;
     }
 
     bool Db::bindFileManual(std::int64_t fileId, const CloudTrackRecord& cloud, std::int64_t boundAt) {
+        if (!isOpen()) {
+            lastError_ = "本地数据库未打开";
+            return false;
+        }
         if (fileId <= 0 || cloud.songId <= 0) {
+            lastError_ = "绑定参数无效";
             return false;
         }
         Transaction tx(*this);
@@ -767,7 +759,12 @@ WHERE track_bindings.locked = 0 OR excluded.bind_source = 4;
     }
 
     bool Db::unbindFile(std::int64_t fileId, std::int64_t boundAt) {
+        if (!isOpen()) {
+            lastError_ = "本地数据库未打开";
+            return false;
+        }
         if (fileId <= 0) {
+            lastError_ = "解绑参数无效";
             return false;
         }
         BindingRecord binding;
@@ -782,7 +779,12 @@ WHERE track_bindings.locked = 0 OR excluded.bind_source = 4;
     }
 
     bool Db::setPreferredBinding(std::int64_t fileId) {
+        if (!isOpen()) {
+            lastError_ = "本地数据库未打开";
+            return false;
+        }
         if (fileId <= 0) {
+            lastError_ = "优先本地源参数无效";
             return false;
         }
         Transaction tx(*this);
@@ -796,11 +798,18 @@ WHERE track_bindings.locked = 0 OR excluded.bind_source = 4;
                 setErrorFromDb();
                 return false;
             }
-            if (q.step() != Statement::Step::Row) {
+            Statement::Step s = q.step();
+            if (s == Statement::Step::Error) {
+                setErrorFromDb();
+                return false;
+            }
+            if (s != Statement::Step::Row) {
+                lastError_ = "未找到有效的歌曲绑定记录";
                 return false;
             }
             songId = q.colInt64(0);
             if (songId <= 0) {
+                lastError_ = "未找到有效的歌曲绑定记录";
                 return false;
             }
         }
@@ -824,62 +833,6 @@ WHERE track_bindings.locked = 0 OR excluded.bind_source = 4;
             if (setStmt.step() != Statement::Step::Done) {
                 setErrorFromDb();
                 return false;
-            }
-        }
-        return tx.commit();
-    }
-
-    bool Db::markMissingExcept(const std::unordered_set<std::string>& presentPathKeys,
-                               std::optional<SourceKind> scopeSource) {
-        Transaction tx(*this);
-        if (!tx.active()) {
-            return false;
-        }
-        Statement query = scopeSource.has_value()
-                ? prepare("SELECT id, path_key FROM local_files WHERE available = 1 AND source_kind = ?1;")
-                : prepare("SELECT id, path_key FROM local_files WHERE available = 1;");
-        if (!query.valid()) {
-            return false;
-        }
-        if (scopeSource.has_value() && !query.bindInt(1, (int) *scopeSource)) {
-            setErrorFromDb();
-            return false;
-        }
-        std::vector<std::int64_t> missingIds;
-        for (;;) {
-            Statement::Step s = query.step();
-            if (s == Statement::Step::Row) {
-                std::int64_t id = query.colInt64(0);
-                std::string key = query.colText(1);
-                if (presentPathKeys.find(key) == presentPathKeys.end()) {
-                    missingIds.push_back(id);
-                }
-            } else if (s == Statement::Step::Done) {
-                break;
-            } else {
-                setErrorFromDb();
-                return false;
-            }
-        }
-        if (!missingIds.empty()) {
-            Statement update = prepare("UPDATE local_files SET available = 0, updated_at = ?1 WHERE id = ?2;");
-            if (!update.valid()) {
-                return false;
-            }
-            std::int64_t ts = nowMs();
-            for (std::int64_t id : missingIds) {
-                if (!update.bindInt64(1, ts) || !update.bindInt64(2, id)) {
-                    setErrorFromDb();
-                    return false;
-                }
-                if (update.step() != Statement::Step::Done) {
-                    setErrorFromDb();
-                    return false;
-                }
-                if (!update.reset()) {
-                    setErrorFromDb();
-                    return false;
-                }
             }
         }
         return tx.commit();
