@@ -1387,10 +1387,14 @@ namespace MainWindow {
         });
     }
 
-    void setSize(float width, float height, bool maximized, bool resizing) {
-        layoutResizing = resizing && (layoutResizing || width != layoutWidth || height != layoutHeight);
-        layoutWidth = MiniPlayer::active() ? width : std::max(MIN_WIDTH, width);
-        layoutHeight = MiniPlayer::active() ? height : std::max(MIN_HEIGHT, height);
+    void setSize(float width, float height, bool maximized, bool inSizeMove) {
+        if (!MiniPlayer::active()) {
+            width = std::max(MIN_WIDTH, width);
+            height = std::max(MIN_HEIGHT, height);
+        }
+        layoutResizing = inSizeMove && (layoutResizing || width != layoutWidth || height != layoutHeight);
+        layoutWidth = width;
+        layoutHeight = height;
         layoutMaximized = maximized;
     }
 

@@ -103,9 +103,9 @@ private:
     std::unique_ptr<ModalTimer> modalTimer;
     UINT_PTR modalSerial = 0;
 
-    void refreshModal();
-    void drawModal();
-    void modalFrame();
+    void tickModal();
+    void renderModal();
+    void presentModal(bool keepLayer);
     void prepareResize(int clientWidth, int clientHeight, bool refresh = false);
     void showResizeLayer(const RECT& position);
     void releaseResize();

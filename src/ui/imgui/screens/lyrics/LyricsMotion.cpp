@@ -258,6 +258,7 @@ namespace LyricsMotion {
             Move move = Move::Push;
             float side = 1.0f;
             float entry = 1.0f;
+            float layoutBase = 0.0f;
             float size = 0.0f;
             float width = 0.0f;
             float height = 0.0f;
@@ -854,6 +855,11 @@ namespace LyricsMotion {
             }
         }
 
+        float baseSize(float w, bool shared) {
+            float base = std::clamp(std::round(w * BASE_RATIO), BASE_MIN, BASE_MAX);
+            return shared ? std::round(base * SHARED_SIZE) : base;
+        }
+
         Shot build(int index, float w, bool translation) {
             Shot shot;
             const std::vector<Lyrics::Line>& lines = LyricsFeed::lines();
@@ -865,17 +871,14 @@ namespace LyricsMotion {
             shot.start = line.start;
             shot.duration = line.duration;
             shot.interlude = line.interlude;
-            float base = std::clamp(std::round(w * BASE_RATIO), BASE_MIN, BASE_MAX);
+            shot.shared = !line.interlude && overlapping(index);
+            float base = baseSize(w, shot.shared);
+            shot.layoutBase = base;
             shot.size = base;
             if (line.interlude) {
                 return shot;
             }
             shot.voice = duetSong() ? (line.duet ? 1 : -1) : 0;
-            shot.shared = overlapping(index);
-            if (shot.shared) {
-                base = std::round(base * SHARED_SIZE);
-                shot.size = base;
-            }
             std::vector<Word> words;
             bool timed = !line.words.empty();
             if (timed) {
@@ -1104,6 +1107,24 @@ namespace LyricsMotion {
             return found;
         }
 
+        int partnerAt(int target) {
+            const auto& lines = LyricsFeed::lines();
+            int found = -1;
+            int distance = SAME_LINE_MS + 1;
+            for (int i = target - 1; i >= 0; i--) {
+                const auto& line = lines[(size_t) i];
+                if (line.start < partner.start - SAME_LINE_MS) {
+                    break;
+                }
+                int delta = std::abs(line.start - partner.start);
+                if (sings(line) && line.duet == (partner.voice > 0) && delta < distance) {
+                    found = i;
+                    distance = delta;
+                }
+            }
+            return found;
+        }
+
         int targetAt(double ms) {
             const std::vector<Lyrics::Line>& lines = LyricsFeed::lines();
             int now = lineAt(ms + LEAD_MS);
@@ -1144,9 +1165,8 @@ namespace LyricsMotion {
             float urgency = 0.0f;
         };
 
-        Aim aimFor(const Shot& shot, double ms, float w, float h) {
+        Aim aimFor(const Shot& shot, double ms, float w, float h, float fit = 1.0f) {
             Aim aim;
-            float fit = 1.0f;
             if (shot.width > 1.0f) {
                 fit = std::min(fit, w * 0.94f / (shot.width * (1.0f + PUSH)));
             }
@@ -1495,10 +1515,15 @@ namespace LyricsMotion {
             float y = 0.0f;
             float w = 0.0f;
             float h = 0.0f;
+            float scale = 1.0f;
         };
 
         Spot spotFor(const Shot& shot, const Shot& other, bool upper, float w, float h) {
             Spot spot;
+            if (reflowPending && shot.layoutBase > 0.0f) {
+                // Both voices use the full viewport to choose the base size, before fitting their own columns.
+                spot.scale = baseSize(w, shot.shared) / shot.layoutBase;
+            }
             spot.x = (float) shot.voice * w * (shot.shared ? VOICE_FAR : VOICE_NEAR);
             spot.w = shot.shared && shot.voice != 0 ? w * SHARED_WIDTH : w;
             spot.h = h;
@@ -1510,7 +1535,7 @@ namespace LyricsMotion {
         }
 
         void steer(Shot& shot, const Spot& spot, double ms, float dt) {
-            Aim aim = aimFor(shot, ms, spot.w, spot.h);
+            Aim aim = aimFor(shot, ms, spot.w, spot.h, spot.scale);
             shot.cx = follow(shot.cx, aim.x, 6.0f + 2.0f * aim.urgency, dt);
             shot.cy = follow(shot.cy, aim.y, 6.0f + 2.0f * aim.urgency, dt);
             shot.zoom = follow(shot.zoom, aim.zoom, 7.0f, dt);
@@ -1731,7 +1756,8 @@ namespace LyricsMotion {
         unsigned fonts = UiFont::lyricGeneration();
         bool resized = std::fabs(w - builtWidth) > 0.5f || std::fabs(h - builtHeight) > 0.5f;
         bool styleChanged = translation != builtTranslation || fonts != builtFonts;
-        bool sameSong = song == builtSong && revision == builtRevision;
+        bool sameSong = song == builtSong;
+        bool revised = revision != builtRevision;
         if (sameSong && !styleChanged && !LyricsFeed::offline()) {
             // steer() already fits the shot to the live viewport. Keep the words
             // and camera in motion until the final line breaks are known.
@@ -1739,10 +1765,11 @@ namespace LyricsMotion {
                 reflowPending = reflowPending || resized;
                 resized = false;
             } else if (reflowPending) {
-                if (current.line >= 0 && current.line == target) {
-                    refit(current, build(target, w, translation));
+                // A line ending on this frame may still move into the other voice.
+                if (!revised && current.line >= 0) {
+                    refit(current, build(current.line, w, translation));
                 }
-                if (partner.line >= 0) {
+                if (!revised && partner.line >= 0) {
                     refit(partner, build(partner.line, w, translation));
                 }
                 builtWidth = w;
@@ -1751,29 +1778,37 @@ namespace LyricsMotion {
                 resized = false;
             }
         }
-        bool stale = !sameSong || resized || styleChanged;
-        bool swapped = stale && !resized && !styleChanged && builtRevision != ~0u && song == builtSong &&
-                current.placed && current.line >= 0;
+        bool stale = !sameSong || revised || resized || styleChanged;
+        bool swapped = revised && sameSong && !resized && !styleChanged && builtRevision != ~0u && current.placed &&
+                current.line >= 0;
         Shot none;
         if (swapped) {
             stale = false;
             builtRevision = revision;
+            builtWidth = w;
+            builtHeight = h;
             Shot rebuilt = build(target, w, translation);
             if (rebuilt.line >= 0 && rebuilt.interlude == current.interlude &&
                 std::abs(rebuilt.start - current.start) <= SAME_LINE_MS) {
                 refit(current, std::move(rebuilt));
                 swapped = false;
-            } else if (partner.line >= 0) {
-                outgoing = std::move(partner);
-                outgoing.gone = 0.0f;
-                partner = Shot();
+            }
+            if (partner.line >= 0) {
+                int index = swapped ? -1 : partnerAt(target);
+                if (index >= 0) {
+                    refit(partner, build(index, w, translation));
+                } else {
+                    outgoing = std::move(partner);
+                    outgoing.gone = 0.0f;
+                    partner = Shot();
+                }
             }
         }
         if (stale) {
             reflowPending = false;
             Shot rebuilt = build(target, w, translation);
             Spot spot = spotFor(rebuilt, none, false, w, h);
-            if (sameSong && current.placed && current.line == target) {
+            if (sameSong && !revised && current.placed && current.line == target) {
                 rebuilt.cx = current.cx;
                 rebuilt.cy = current.cy;
                 rebuilt.zoom = current.zoom;

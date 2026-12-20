@@ -27,7 +27,7 @@ namespace MainWindow {
     };
 
     void init();
-    void setSize(float width, float height, bool maximized, bool resizing = false);
+    void setSize(float width, float height, bool maximized, bool inSizeMove = false);
     bool resizing();
     float width();
     float height();

@@ -24,7 +24,9 @@ namespace {
     constexpr int DWMWCP_DONOTROUND_ = 1;
     constexpr int DWMWCP_ROUND_ = 2;
     constexpr int DWMWCP_ROUNDSMALL_ = 3;
+    // The main window also receives the tray callback at WM_APP + 71.
     constexpr UINT MODAL_TICK = WM_APP + 72;
+    constexpr UINT_PTR MODAL_TIMER = 0x7A02;
     constexpr COLORREF DWMWA_COLOR_NONE_ = 0xFFFFFFFE;
     const wchar_t* const CLASS_NAME = L"b-launcher.window";
 
@@ -84,17 +86,36 @@ namespace {
 struct BorderlessWindow::ModalTimer {
     using Clock = std::chrono::steady_clock;
     using TimerTicks = std::chrono::duration<LONGLONG, std::ratio<1, 10000000>>;
+
+    ModalTimer(HWND window, UINT_PTR serial) : window(window), serial(serial) {
+        timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        if (!timer) {
+            timer = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);
+        }
+        if (timer) {
+            wait = CreateThreadpoolWait(wake, this, nullptr);
+        }
+    }
+
+private:
     const HWND window;
     const UINT_PTR serial;
-    HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-    PTP_WAIT wait = timer ? CreateThreadpoolWait(wake, this, nullptr) : nullptr;
+    HANDLE timer = nullptr;
+    PTP_WAIT wait = nullptr;
     Clock::time_point next = Clock::now();
-    bool pending = false;
+    Clock::time_point armed = Clock::time_point::max();
+    bool fallback = false;
 
-    ModalTimer(HWND window, UINT_PTR serial) : window(window), serial(serial) {}
+    static void CALLBACK wake(PTP_CALLBACK_INSTANCE, void* context, PTP_WAIT, TP_WAIT_RESULT) {
+        auto* self = static_cast<ModalTimer*>(context);
+        PostMessageW(self->window, MODAL_TICK, self->serial, 0);
+    }
 
+public:
     ~ModalTimer() {
-        KillTimer(window, 1);
+        if (fallback) {
+            KillTimer(window, MODAL_TIMER);
+        }
         if (wait) {
             SetThreadpoolWait(wait, nullptr, nullptr);
             WaitForThreadpoolWaitCallbacks(wait, TRUE);
@@ -105,24 +126,54 @@ struct BorderlessWindow::ModalTimer {
         }
     }
 
-    static void CALLBACK wake(PTP_CALLBACK_INSTANCE, void* context, PTP_WAIT, TP_WAIT_RESULT) {
-        auto* self = static_cast<ModalTimer*>(context);
-        PostMessageW(self->window, MODAL_TICK, self->serial, 0);
+    bool consume(UINT message, WPARAM id) {
+        if (armed == Clock::time_point::max() || fallback != (message == WM_TIMER)) {
+            return false;
+        }
+        if (fallback) {
+            KillTimer(window, MODAL_TIMER);
+            fallback = false;
+        } else if (id != serial) {
+            return false;
+        }
+        armed = Clock::time_point::max();
+        return true;
     }
 
-    // Keep a single wakeup outstanding, even when resize messages supply frames first.
+    bool due() const {
+        return Clock::now() >= next;
+    }
+
+    // An active frame can bring an idle wakeup forward. Keep an earlier wakeup
+    // in place and check the current deadline when its message arrives.
     void arm() {
-        if (pending) {
+        if (armed <= next) {
             return;
         }
-        pending = true;
+        auto remaining = next - Clock::now();
         LARGE_INTEGER due;
-        due.QuadPart = -std::max(1LL, std::chrono::duration_cast<TimerTicks>(next - Clock::now()).count());
+        due.QuadPart = -std::max(1LL, std::chrono::duration_cast<TimerTicks>(remaining).count());
         if (wait && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) {
-            SetThreadpoolWait(wait, timer, nullptr);
+            if (fallback) {
+                KillTimer(window, MODAL_TIMER);
+            }
+            if (fallback || armed == Clock::time_point::max()) {
+                SetThreadpoolWait(wait, timer, nullptr);
+            }
+            fallback = false;
         } else {
-            SetTimer(window, 1, USER_TIMER_MINIMUM, nullptr);
+            if (wait) {
+                SetThreadpoolWait(wait, nullptr, nullptr);
+            }
+            auto delay = std::chrono::ceil<std::chrono::milliseconds>(remaining).count();
+            UINT ms = (UINT) std::clamp<LONGLONG>(delay, USER_TIMER_MINIMUM, USER_TIMER_MAXIMUM);
+            fallback = SetTimer(window, MODAL_TIMER, ms, nullptr) != 0;
+            if (!fallback) {
+                armed = Clock::time_point::max();
+                return;
+            }
         }
+        armed = next;
     }
 
     void advance(Clock::time_point started, double interval) {
@@ -273,7 +324,7 @@ void BorderlessWindow::land() {
     }
     glideOn = false;
     inSizeMove = false;
-    modalFrame();
+    presentModal(false);
     releaseResize();
 }
 
@@ -755,7 +806,7 @@ void BorderlessWindow::prepareResize(int clientWidth, int clientHeight, bool ref
             resizeSurface->prepare(clientWidth, clientHeight, [this, clientWidth, clientHeight] {
                 width = clientWidth;
                 height = clientHeight;
-                drawModal();
+                renderModal();
             }, refresh);
         } catch (...) {
             restore();
@@ -792,7 +843,7 @@ void BorderlessWindow::releaseResize() {
     }
 }
 
-void BorderlessWindow::drawModal() {
+void BorderlessWindow::renderModal() {
     auto started = ModalTimer::Clock::now();
     double interval = onModalFrame();
     if (modalTimer) {
@@ -800,11 +851,11 @@ void BorderlessWindow::drawModal() {
     }
 }
 
-void BorderlessWindow::refreshModal() {
+void BorderlessWindow::tickModal() {
     if (!modalTimer || !onModalFrame || IsIconic(hwnd)) {
         return;
     }
-    if (inModalFrame || ModalTimer::Clock::now() < modalTimer->next) {
+    if (inModalFrame || !modalTimer->due()) {
         modalTimer->arm();
         return;
     }
@@ -815,17 +866,17 @@ void BorderlessWindow::refreshModal() {
             showResizeLayer(position);
         }
     }
-    modalFrame();
+    presentModal(true);
 }
 
-void BorderlessWindow::modalFrame() {
+void BorderlessWindow::presentModal(bool keepLayer) {
     if (!onModalFrame || inModalFrame || IsIconic(hwnd)) {
         return;
     }
     {
         ModalFrameGuard guard(inModalFrame);
-        if (!resizeSurface || !resizeSurface->present(width, height, inSizeMove, [this] { cutCorners(); })) {
-            drawModal();
+        if (!resizeSurface || !resizeSurface->present(width, height, keepLayer, [this] { cutCorners(); })) {
+            renderModal();
         }
     }
     if (!inSizeMove) {
@@ -920,7 +971,18 @@ LRESULT BorderlessWindow::handle(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_WINDOWPOSCHANGING: {
             LRESULT result = DefWindowProcW(hwnd, msg, wParam, lParam);
             auto* position = reinterpret_cast<WINDOWPOS*>(lParam);
-            if (inSizeMove && resizable && !framed && !IsZoomed(hwnd) && (position->flags & SWP_NOSIZE) == 0) {
+            bool sizeChanged = (position->flags & SWP_NOSIZE) == 0 && (position->cx != width || position->cy != height);
+            if (inSizeMove && !glideOn && !inModalFrame && resizeSurface && !sizeChanged &&
+                (position->flags & SWP_NOMOVE) == 0) {
+                // A restored window can start moving in the same drag. Hand the
+                // last image back to the host before its position changes.
+                RECT previous;
+                if (GetWindowRect(hwnd, &previous) && (previous.left != position->x || previous.top != position->y)) {
+                    presentModal(false);
+                    releaseResize();
+                }
+            }
+            if (inSizeMove && resizable && !framed && !IsZoomed(hwnd) && sizeChanged) {
                 // Render the next size while the previous position is still on screen.
                 prepareResize(position->cx, position->cy);
                 RECT proposed;
@@ -943,7 +1005,7 @@ LRESULT BorderlessWindow::handle(UINT msg, WPARAM wParam, LPARAM lParam) {
                 // position notifications have completed, before the next resize.
                 UpdateWindow(hwnd);
             } else if (modalTimer && (position->flags & SWP_NOMOVE) == 0) {
-                refreshModal();
+                tickModal();
             }
             syncShadow(nullptr, (position->flags & SWP_HIDEWINDOW) != 0);
             return result;
@@ -1017,7 +1079,7 @@ LRESULT BorderlessWindow::handle(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (inSizeMove && onModalFrame) {
                 PAINTSTRUCT paint;
                 BeginPaint(hwnd, &paint);
-                modalFrame();
+                presentModal(true);
                 EndPaint(hwnd, &paint);
                 return 0;
             }
@@ -1036,21 +1098,19 @@ LRESULT BorderlessWindow::handle(UINT msg, WPARAM wParam, LPARAM lParam) {
                 regionSuspended = false;
                 applyRegion();
             }
-            modalFrame();
+            presentModal(false);
             releaseResize();
             break;
+        case WM_TIMER:
+            if (wParam != MODAL_TIMER) {
+                break;
+            }
+            [[fallthrough]];
         case MODAL_TICK:
-            if (modalTimer && wParam == modalTimer->serial) {
-                modalTimer->pending = false;
-                refreshModal();
+            if (modalTimer && modalTimer->consume(msg, wParam)) {
+                tickModal();
             }
             return 0;
-        case WM_TIMER:
-            if (wParam == 1) {
-                refreshModal();
-                return 0;
-            }
-            break;
         case WM_COPYDATA: {
             const COPYDATASTRUCT* data = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
             if (onCopyData && data != nullptr && data->lpData != nullptr && data->cbData >= sizeof(wchar_t)) {

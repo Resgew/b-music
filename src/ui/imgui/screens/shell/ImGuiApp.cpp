@@ -408,6 +408,14 @@ namespace {
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     }
 
+    bool pageAnimating() {
+        return UiState::animating() || Notifications::active();
+    }
+
+    bool needsLyricsFrame() {
+        return DesktopLyrics::busy() || LyricsExport::running();
+    }
+
     void idleUntil(std::chrono::steady_clock::time_point started, double frameMs) {
         double wait = frameMs - sinceMs(started);
         if (wait >= 1.0) {
@@ -969,7 +977,7 @@ namespace ImGuiApp {
             Hotkeys::poll();
             frame();
             double themeMs = ThemeRuntime::frameInterval(foreground(), true, frameMs);
-            if (UiState::animating() || Notifications::active() || DesktopLyrics::busy() || LyricsExport::running()) {
+            if (pageAnimating() || needsLyricsFrame()) {
                 return frameMs;
             }
             return themeMs > 0.0 ? themeMs : IDLE_FRAME_MS;
@@ -1056,7 +1064,7 @@ namespace ImGuiApp {
                 continue;
             }
             bool waiting = GImGui != nullptr && GImGui->InputEventsQueue.Size > 0;
-            if (!waiting && started < nextMain && (DesktopLyrics::busy() || LyricsExport::running())) {
+            if (!waiting && started < nextMain && needsLyricsFrame()) {
                 if (!lightFrame()) {
                     holdUntil(started, frameMs);
                     continue;
@@ -1085,7 +1093,7 @@ namespace ImGuiApp {
                 lastSight = std::chrono::steady_clock::now();
                 sighted = inSight(window.hwnd);
             }
-            bool lively = UiState::animating() || Notifications::active() || sinceMs(lastInput) < INPUT_GRACE_MS;
+            bool lively = pageAnimating() || sinceMs(lastInput) < INPUT_GRACE_MS;
             bool watched = UiState::live() && sighted;
             double themeMs = ThemeRuntime::frameInterval(focused, sighted, frameMs);
             bool full = watched || (lively && focused);
@@ -1093,7 +1101,7 @@ namespace ImGuiApp {
             nextMain = started +
                     std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                                std::chrono::duration<double, std::milli>(mainGap));
-            if (full || DesktopLyrics::busy() || LyricsExport::running()) {
+            if (full || needsLyricsFrame()) {
                 holdUntil(started, frameMs);
             } else if (themeMs > 0.0) {
                 sleepUntil(started, themeMs);
