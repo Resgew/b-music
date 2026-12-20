@@ -70,6 +70,7 @@ namespace CommentSection {
 
         struct Wrapped {
             float width = 0.0f;
+            unsigned fonts = 0;
             std::string text;
             std::vector<std::string> lines;
         };
@@ -145,8 +146,9 @@ namespace CommentSection {
         const std::vector<std::string>& linesOf(const Comments::Comment& comment, float width) {
             Wrapped& entry = wraps[comment.id];
             std::string text = prefixOf(comment) + comment.content;
-            if (entry.width != width || entry.text != text) {
+            if (entry.width != width || entry.fonts != UiFont::generation() || entry.text != text) {
                 entry.width = width;
+                entry.fonts = UiFont::generation();
                 entry.text = text;
                 entry.lines = wrapped(text, width);
             }

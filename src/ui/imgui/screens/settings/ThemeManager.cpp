@@ -679,7 +679,7 @@ namespace ThemeManager {
             body.end();
         }
 
-        void settingRow(const ThemeSetting& setting, float y, bool blocked) {
+        void paintSettingRow(const ThemeSetting& setting, float y, bool blocked) {
             std::string id = "settings#themes#setting#" + setting.id;
             std::string name = setting.id;
             Page::label(setting.label.empty() ? setting.id : setting.label, y);
@@ -772,23 +772,9 @@ namespace ThemeManager {
         localView(left, width, bodyTop, covered);
     }
 
-    int settingCount(const std::string& type) {
-        int count = 0;
-        for (const ThemeSetting& setting : ThemeRuntime::settings()) {
-            count += setting.type == type ? 1 : 0;
-        }
-        return count;
-    }
-
-    void settingRows(const std::string& type, float left, float width, float y, bool blocked) {
+    void settingRow(const ThemeSetting& setting, float left, float width, float y, bool blocked) {
         sectionLeft = left;
         sectionWidth = width;
-        for (const ThemeSetting& setting : ThemeRuntime::settings()) {
-            if (setting.type != type) {
-                continue;
-            }
-            settingRow(setting, y, blocked);
-            y += Page::ROW_H;
-        }
+        paintSettingRow(setting, y, blocked);
     }
 }

@@ -94,6 +94,8 @@ namespace NewUi {
     float nextOverlayW;
     float nextOverlayH;
     std::string tooltipText;
+    std::string tooltipKey;
+    bool tooltipGlass = false;
     float tooltipX;
     float tooltipY;
 
@@ -459,6 +461,8 @@ namespace NewUi {
         s.draggingPicker = draggingPicker;
         s.scrollDragOwner = scrollDragOwner;
         s.tooltipText = tooltipText;
+        s.tooltipKey = tooltipKey;
+        s.tooltipGlass = tooltipGlass;
         s.tooltipX = tooltipX;
         s.tooltipY = tooltipY;
         s.tooltipWaiting = tooltipWaiting;
@@ -502,6 +506,8 @@ namespace NewUi {
         draggingPicker = s.draggingPicker;
         scrollDragOwner = s.scrollDragOwner;
         tooltipText = s.tooltipText;
+        tooltipKey = s.tooltipKey;
+        tooltipGlass = s.tooltipGlass;
         tooltipX = s.tooltipX;
         tooltipY = s.tooltipY;
         tooltipWaiting = s.tooltipWaiting;
@@ -512,10 +518,13 @@ namespace NewUi {
         drawingWindow = -1;
         drawingOverlay = true;
         if (overlaysEnabled) {
+            std::string below = tooltipText;
             UiOverlays::drawAll();
             docLayer();
+            tooltipGlass = tooltipGlass && tooltipText == below;
         }
         tooltipLayer();
+        tooltipGlass = false;
         UiSelection::endFrame();
         drawingOverlay = false;
         if (overlaysEnabled && pendingClick && (dismissClick || !clickConsumed) &&
@@ -847,7 +856,7 @@ namespace NewUi {
         bool popupSearchFocused = false;
 
         bool searchable(Choice& choice, size_t count) {
-            return count >= POPUP_SEARCH_MIN && !choice.reorderable();
+            return count >= POPUP_SEARCH_MIN && choice.filterable() && !choice.reorderable();
         }
 
         std::string folded(std::string text) {
@@ -913,7 +922,8 @@ namespace NewUi {
 
     float centerScrollFor(const std::shared_ptr<Choice>& choice) {
         std::vector<std::string> options = choice->options();
-        if (options.size() <= 6) {
+        int visible = choice->visibleOptions();
+        if ((int) options.size() <= visible) {
             return 0;
         }
         const std::string active = choice->label();
@@ -927,7 +937,7 @@ namespace NewUi {
         if (index < 0) {
             return 0;
         }
-        float viewH = 6 * 32.0f;
+        float viewH = visible * 32.0f;
         float contentH = options.size() * 32.0f;
         return UiRender::clamp(index * 32.0f + 16.0f - viewH * 0.5f, 0, contentH - viewH);
     }
@@ -965,32 +975,126 @@ namespace NewUi {
     float tooltipWaited = 0.0f;
     constexpr float TOOLTIP_DELAY = 0.5f;
 
+    namespace {
+        struct TooltipMetrics {
+            std::string shown;
+            std::vector<std::pair<std::string, bool>> lines;
+            float fontSize = 0.0f;
+            float padX = 0.0f;
+            float padY = 7.0f;
+            float lineH = 19.0f;
+            float w = 0.0f;
+            float h = 0.0f;
+            float radius = 0.0f;
+            float margin = 0.0f;
+            bool compact = false;
+        };
+
+        TooltipMetrics measureTooltip(const std::string& text) {
+            float lx = limitX();
+            float ly = limitY();
+            TooltipMetrics m;
+            m.compact = ly > 0.0f && ly < 120.0f;
+            m.fontSize = m.compact ? UiWidgets::TEXT_CAPTION : UiWidgets::TEXT_CONTROL;
+            m.padX = m.compact ? 7.0f : 11.0f;
+            m.h = m.compact ? 20.0f : 28.0f;
+            m.radius = m.compact ? 6.0f : 9.0f;
+            m.margin = m.compact ? 4.0f : 6.0f;
+            if (m.compact) {
+                m.shown = lx > 0.0f ? UiFont::fitEnd(text, UiFont::MEDIUM, m.fontSize,
+                                                     std::max(1.0f, lx - m.margin * 2.0f - m.padX * 2.0f))
+                                    : text;
+                m.w = UiFont::width(m.shown, UiFont::MEDIUM, m.fontSize) + m.padX * 2.0f;
+                return m;
+            }
+            float maxTextW = lx > 0.0f ? std::min(460.0f, std::max(180.0f, lx - m.margin * 2.0f - m.padX * 2.0f))
+                                       : 460.0f;
+            if (text.find('\n') == std::string::npos &&
+                UiFont::width(text, UiFont::MEDIUM, m.fontSize) <= maxTextW) {
+                m.shown = text;
+                m.w = UiFont::width(m.shown, UiFont::MEDIUM, m.fontSize) + m.padX * 2.0f;
+                m.h = 28.0f;
+                return m;
+            }
+            float widest = 0.0f;
+            size_t pos = 0;
+            bool firstParagraph = true;
+            while (pos <= text.size()) {
+                size_t nl = text.find('\n', pos);
+                std::string paragraph = nl == std::string::npos ? text.substr(pos) : text.substr(pos, nl - pos);
+                std::vector<std::string> wrapped = UiFont::wrap(paragraph, UiFont::MEDIUM, m.fontSize, maxTextW);
+                if (wrapped.empty()) {
+                    m.lines.emplace_back(std::string(), firstParagraph);
+                } else {
+                    for (std::string& line : wrapped) {
+                        widest = std::max(widest, UiFont::width(line, UiFont::MEDIUM, m.fontSize));
+                        m.lines.emplace_back(std::move(line), firstParagraph);
+                    }
+                }
+                firstParagraph = false;
+                if (nl == std::string::npos) {
+                    break;
+                }
+                pos = nl + 1;
+            }
+            m.w = widest + m.padX * 2.0f;
+            m.h = m.padY * 2.0f + (float) std::max<size_t>(1, m.lines.size()) * m.lineH;
+            return m;
+        }
+    }
+
+    void tooltipSize(const std::string& text, float& w, float& h) {
+        TooltipMetrics m = measureTooltip(text);
+        w = m.w;
+        h = m.h;
+    }
+
     void tooltipNow(const std::string& text, float x, float y) {
         if (tooltipWaiting != text) {
             tooltipWaiting = text;
             tooltipWaited = TOOLTIP_DELAY;
         }
+        tooltipKey.clear();
         tooltipText = text;
         tooltipX = x;
         tooltipY = y;
     }
 
+    void tooltipImmediate(const std::string& key) {
+        if (!key.empty()) {
+            tooltipKey = key;
+        }
+        const std::string& identity = tooltipKey.empty() ? tooltipText : tooltipKey;
+        if (tooltipWaiting != identity) {
+            tooltipWaiting = identity;
+        }
+        if (tooltipWaited < TOOLTIP_DELAY) {
+            tooltipWaited = TOOLTIP_DELAY;
+        }
+    }
+
     void tooltipLayer() {
         if (tooltipText.empty()) {
+            tooltipKey.clear();
             tooltipWaiting.clear();
             tooltipWaited = 0.0f;
             return;
         }
-        if (tooltipText != tooltipWaiting) {
-            tooltipWaiting = tooltipText;
+        const std::string& identity = tooltipKey.empty() ? tooltipText : tooltipKey;
+        if (identity != tooltipWaiting) {
+            tooltipWaiting = identity;
             tooltipWaited = 0.0f;
         }
         tooltipWaited += UiRender::deltaTime();
         if (tooltipWaited < TOOLTIP_DELAY) {
             tooltipText.clear();
+            tooltipKey.clear();
             return;
         }
         float fadeIn = UiRender::saturate((tooltipWaited - TOOLTIP_DELAY) / 0.12f);
+        if (fadeIn < 1.0f) {
+            UiState::keepAnimating();
+        }
         float savedTipAlpha = UiRender::alphaMul;
         UiRender::alphaMul = savedTipAlpha * fadeIn;
         drawTooltip();
@@ -998,61 +1102,36 @@ namespace NewUi {
     }
 
     void drawTooltip() {
-        float maxTextW = std::min(460.0f, std::max(180.0f, limitX() - 34.0f));
-        if (tooltipText.find('\n') == std::string::npos &&
-            UiFont::width(tooltipText, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) <= maxTextW) {
-            float w = UiFont::width(tooltipText, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) + 22;
-            float px = UiRender::clamp(tooltipX, 6.0f, std::max(6.0f, limitX() - w - 6.0f));
-            float py = UiRender::clamp(tooltipY, 6.0f, std::max(6.0f, limitY() - 28.0f - 6.0f));
-            UiRender::shadow(px, py, w, 28, 9.0f, 8.0f, 3.0f, UiTheme::shadow());
-            UiWidgets::overlayPanel(px, py, w, 28, 9.0f, UiTheme::surfaceRaised(), 0xF);
-            std::u32string chars = Ui::decode(tooltipText);
-            float lift = !chars.empty() && chars.front() >= 0x2E80 ? UiWidgets::TEXT_CONTROL * 0.06f : 0.0f;
-            UiRender::textY(tooltipText, px + 11, py - lift, 28, UiTheme::textPrimary(), UiFont::MEDIUM,
-                            UiWidgets::TEXT_CONTROL);
-            tooltipText.clear();
-            return;
+        TooltipMetrics m = measureTooltip(tooltipText);
+        float lx = limitX();
+        float ly = limitY();
+        float tx = lx > 0.0f ? UiRender::clamp(tooltipX, m.margin, std::max(m.margin, lx - m.w - m.margin)) : tooltipX;
+        float ty = ly > 0.0f ? UiRender::clamp(tooltipY, m.margin, std::max(m.margin, ly - m.h - m.margin)) : tooltipY;
+        uint32_t ink = tooltipGlass ? UiRender::color(255, 255, 255, 242) : UiTheme::textPrimary();
+        uint32_t subInk = tooltipGlass ? UiRender::color(255, 255, 255, 190) : UiTheme::textSecondary();
+        if (tooltipGlass) {
+            UiRender::blur(tx, ty, m.w, m.h, m.radius, 8.0f, true);
+            UiRender::roundRect(tx, ty, m.w, m.h, m.radius, UiRender::color(0, 0, 0, 77));
+            UiRender::outline(tx, ty, m.w, m.h, m.radius, UiRender::color(255, 255, 255, 20), 0xF, 0.5f);
+        } else {
+            UiRender::shadow(tx, ty, m.w, m.h, m.radius, m.compact ? 5.0f : 8.0f, m.compact ? 2.0f : 3.0f,
+                             UiTheme::shadow());
+            UiWidgets::overlayPanel(tx, ty, m.w, m.h, m.radius, UiTheme::surfaceRaised(), 0xF);
         }
-        std::vector<std::pair<std::string, bool>> lines;
-        float widest = 0.0f;
-        size_t pos = 0;
-        bool firstParagraph = true;
-        while (pos <= tooltipText.size()) {
-            size_t nl = tooltipText.find('\n', pos);
-            std::string paragraph =
-                    nl == std::string::npos ? tooltipText.substr(pos) : tooltipText.substr(pos, nl - pos);
-            std::vector<std::string> wrapped =
-                    UiFont::wrap(paragraph, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, maxTextW);
-            if (wrapped.empty()) {
-                lines.emplace_back(std::string(), firstParagraph);
-            } else {
-                for (std::string& line : wrapped) {
-                    widest = std::max(widest, UiFont::width(line, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL));
-                    lines.emplace_back(std::move(line), firstParagraph);
-                }
+        if (m.lines.empty()) {
+            std::u32string chars = Ui::decode(m.shown);
+            float lift = !chars.empty() && chars.front() >= 0x2E80 ? m.fontSize * 0.06f : 0.0f;
+            UiRender::textY(m.shown, tx + m.padX, ty - lift, m.h, ink, UiFont::MEDIUM, m.fontSize);
+        } else {
+            for (size_t i = 0; i < m.lines.size(); i++) {
+                std::u32string chars = Ui::decode(m.lines[i].first);
+                float lift = !chars.empty() && chars.front() >= 0x2E80 ? m.fontSize * 0.06f : 0.0f;
+                UiRender::textY(m.lines[i].first, tx + m.padX, ty + m.padY + (float) i * m.lineH - lift, m.lineH,
+                                m.lines[i].second ? ink : subInk, UiFont::MEDIUM, m.fontSize);
             }
-            firstParagraph = false;
-            if (nl == std::string::npos) {
-                break;
-            }
-            pos = nl + 1;
-        }
-        constexpr float lineH = 19.0f;
-        constexpr float padY = 7.0f;
-        float w = widest + 22.0f;
-        float h = padY * 2.0f + (float) lines.size() * lineH;
-        float px = UiRender::clamp(tooltipX, 6.0f, std::max(6.0f, limitX() - w - 6.0f));
-        float py = UiRender::clamp(tooltipY, 6.0f, std::max(6.0f, limitY() - h - 6.0f));
-        UiRender::shadow(px, py, w, h, 9.0f, 8.0f, 3.0f, UiTheme::shadow());
-        UiWidgets::overlayPanel(px, py, w, h, 9.0f, UiTheme::surfaceRaised(), 0xF);
-        for (size_t i = 0; i < lines.size(); i++) {
-            std::u32string chars = Ui::decode(lines[i].first);
-            float lift = !chars.empty() && chars.front() >= 0x2E80 ? UiWidgets::TEXT_CONTROL * 0.06f : 0.0f;
-            UiRender::textY(lines[i].first, px + 11.0f, py + padY + (float) i * lineH - lift, lineH,
-                            lines[i].second ? UiTheme::textPrimary() : UiTheme::textSecondary(), UiFont::MEDIUM,
-                            UiWidgets::TEXT_CONTROL);
         }
         tooltipText.clear();
+        tooltipKey.clear();
     }
 
     void popupLayer() {
@@ -1088,7 +1167,8 @@ namespace NewUi {
             }
         }
         int count = (int) options.size();
-        int maxVisible = 6;
+        int maxVisible = choice->visibleOptions();
+        float controlW = choice->controlWidth();
         bool scrollable = count > maxVisible;
         if (popupOpen && search && popupSearchFocused && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
             UiOverlays::close(UiOverlays::popup);
@@ -1151,7 +1231,8 @@ namespace NewUi {
         float textIndent = 14.0f + 20.0f * checkColumn;
         float sizeX =
                 std::max(popupWidth,
-                         widest + textIndent + 20 + (total > maxVisible ? 12 : 0) + (choice->reorderable() ? 24 : 0));
+                         widest + textIndent + 20 + (total > maxVisible ? 12 : 0) + (choice->reorderable() ? 24 : 0) +
+                                 (controlW > 0.0f ? controlW + 16.0f : 0.0f));
         float searchH = search ? POPUP_SEARCH_H : 0.0f;
         float fullH = std::min(total, maxVisible) * 32.0f + 8.0f + searchH;
         float fitH = std::min(std::max(count, 1), maxVisible) * 32.0f + 8.0f + searchH;
@@ -1225,6 +1306,7 @@ namespace NewUi {
         }
         float rowW = sizeX - 8 - (scrollable ? 14 : 0);
         float listTop = py + 4 + searchH - UiRender::snapLayout(popupScrollSmooth);
+        float controlX = rowW - controlW - (reorderable ? 28.0f : 10.0f);
         int dropIndex = -1;
         if (popupDragFrom >= count || (popupDragFrom >= 0 && !reorderable)) {
             popupDragFrom = -1;
@@ -1269,6 +1351,10 @@ namespace NewUi {
                 UiRender::alphaMul = savedLiftAlpha;
             }
             popupRow(option, rx, ry, rowW, textIndent, checkColumn, enabled ? hover : 0.0f, reorderable);
+            if (controlW > 0.0f) {
+                choice->paintControl(option, rx + controlX, ry, 32.0f,
+                                     !enabled || !accepts || popupDragFrom >= 0 || !inView);
+            }
             if (!enabled) {
                 continue;
             }
@@ -1277,7 +1363,7 @@ namespace NewUi {
                 clickConsumed = true;
                 popupDragFrom = i;
                 popupDragGrab = mouseY - ry;
-            } else if (accepts && popupDragFrom < 0 && click(rx, ry, rowW, 32)) {
+            } else if (controlW <= 0.0f && accepts && popupDragFrom < 0 && click(rx, ry, rowW, 32)) {
                 UiSound::request(UiSound::TICK);
                 choice->choose(option);
                 if (!popupMulti) {
@@ -1292,6 +1378,9 @@ namespace NewUi {
             UiRender::shadow(px + 4, dragY, rowW, 32, 8.0f, 6.0f, 2.0f, UiTheme::shadow());
             UiRender::roundRect(px + 6, dragY + 2, rowW - 4, 28, 8, UiTheme::surfaceRaised());
             popupRow(dragged, px + 4, dragY, rowW, textIndent, checkColumn, 1.0f, true);
+            if (controlW > 0.0f) {
+                choice->paintControl(dragged, px + 4 + controlX, dragY, 32.0f, true);
+            }
             if (!mouseDown) {
                 UiState::put("popup#shift" + dragged, dragY - (listTop + dropIndex * 32));
                 UiState::put("popup#row" + dragged, 1.0f);
@@ -2107,6 +2196,10 @@ namespace NewUi {
 
     void openMenu(const std::string& owner, std::function<MenuItems()> items, float x, float y, float minWidth) {
         ActionMenuItem::resetConfirmation();
+        if (hooks.openMenu && hooks.openMenu(owner, items, x, y)) {
+            closeMenu();
+            return;
+        }
         if (owner == menuOwner) {
             UiOverlays::close(UiOverlays::menu);
             return;

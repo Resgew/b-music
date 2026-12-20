@@ -110,6 +110,7 @@ namespace MessagesPage {
             bool stick = true;
             bool placed = false;
             std::vector<Layout> layouts;
+            unsigned fonts = 0;
         };
 
         View view;
@@ -433,7 +434,13 @@ namespace MessagesPage {
             }
             const Messages::Content& content = message.content;
             float cardW = layout.bubbleW - BUBBLE_PAD * 2.0f;
-            bool link = opens(message);
+            MusicSearch::Song song;
+            song.id = content.resource;
+            bool locked = content.kind == "song" && Player::copyrightLocked(song);
+            if (locked && !blocked && NewUi::hit(textX, lineY, cardW, CARD_H)) {
+                Page::tooltip("无版权", textX, lineY, cardW, CARD_H);
+            }
+            bool link = !locked && opens(message);
             bool hovered = link && !blocked && NewUi::hit(textX, lineY, cardW, CARD_H);
             float lit = UiState::motion(key + "#card", hovered ? 1.0f : 0.0f, 20.0f);
             UiRender::roundRect(textX, lineY, cardW, CARD_H, 8.0f, UiTheme::overlay(Ui::round(10 + 10 * lit)));
@@ -447,9 +454,6 @@ namespace MessagesPage {
                              glyph);
             float infoX = textX + 7.0f + CARD_COVER + 10.0f;
             float room = std::max(0.0f, textX + cardW - 8.0f - infoX);
-            MusicSearch::Song song;
-            song.id = content.resource;
-            bool locked = content.kind == "song" && Player::copyrightLocked(song);
             auto title =
                     MusicRows::songTitle(cardTitle(content), locked, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room);
             auto ink = locked ? UiTheme::textFaint() : UiTheme::textPrimary();
@@ -563,7 +567,7 @@ namespace MessagesPage {
                 view = View();
                 view.user = thread.user;
             }
-            if (view.revision != thread.revision || view.width != bubbleMax ||
+            if (view.revision != thread.revision || view.width != bubbleMax || view.fonts != UiFont::generation() ||
                 view.layouts.size() != thread.messages.size()) {
                 float oldH = view.contentH;
                 bool prepended = view.revision >= 0 && view.firstId != 0 && firstId != view.firstId;
@@ -582,6 +586,7 @@ namespace MessagesPage {
                 }
                 view.revision = thread.revision;
                 view.width = bubbleMax;
+                view.fonts = UiFont::generation();
                 view.firstId = firstId;
             }
             float contentH = view.contentH + 16.0f;

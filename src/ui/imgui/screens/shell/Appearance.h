@@ -24,6 +24,9 @@ namespace Appearance {
     const std::vector<int>& zooms();
     int zoom();
     void setZoom(int percent);
+    int miniZoom();
+    void setMiniZoom(int percent);
+    float zoomFactor(bool mini);
 
     bool uiSounds();
     void setUiSounds(bool on);
@@ -35,11 +38,14 @@ namespace Appearance {
     bool traySupported();
     bool closeToTray();
     void setCloseToTray(bool on);
+    bool backgroundImage();
+    void setBackgroundImage(bool on);
     bool hideCommunity();
     void setHideCommunity(bool on);
     struct SidebarItem {
         const char* key;
         const char* label;
+        int glyph;
     };
     const std::vector<SidebarItem>& sidebarItems();
     bool sidebarVisible(const std::string& key);

@@ -2,9 +2,11 @@
 #include "ui/imgui/screens/lyrics/LyricFonts.h"
 #include "ui/imgui/screens/lyrics/LyricsPage.h"
 #include "ui/imgui/screens/shell/Appearance.h"
+#include "ui/imgui/screens/shell/Background.h"
 #include "ui/imgui/screens/shell/Covers.h"
 #include "ui/imgui/screens/shell/Hotkeys.h"
 #include "ui/imgui/screens/shell/Logo.h"
+#include "ui/imgui/screens/shell/MiniAnchor.h"
 #include "ui/imgui/screens/shell/SvgIcon.h"
 #include "ui/imgui/screens/player/MiniPlayer.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
@@ -28,6 +30,8 @@
 #include "app/system/Services.h"
 
 #include "ui/imgui/gl/UiGL.h"
+#include "ui/imgui/menu/MenuItem.h"
+#include "ui/imgui/menu/MenuItems.h"
 #include "ui/imgui/panel/NewUi.h"
 #include "ui/imgui/panel/Notifications.h"
 #include "ui/imgui/panel/UiFont.h"
@@ -49,7 +53,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <functional>
+#include <memory>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -152,6 +159,75 @@ namespace {
     }
 }
 
+#if defined(__APPLE__)
+#include "ui/imgui/screens/shell/SdlWindowMac.h"
+
+namespace {
+    void buildMacEntries(const MenuItems& items, std::vector<SdlWindowMac::NativeMenuEntry>& out,
+                         std::vector<std::shared_ptr<MenuItem>>& actions) {
+        for (const std::shared_ptr<MenuItem>& item : items) {
+            if (item == nullptr) {
+                continue;
+            }
+            SdlWindowMac::NativeMenuEntry entry;
+            if (item->itemSeparator()) {
+                entry.separator = true;
+                out.push_back(std::move(entry));
+                continue;
+            }
+            entry.text = item->itemText();
+            entry.enabled = item->itemEnabled();
+            MenuItems children = item->itemChildren();
+            if (!children.empty()) {
+                buildMacEntries(children, entry.children, actions);
+            } else {
+                actions.push_back(item);
+                entry.actionId = (int) actions.size();
+            }
+            out.push_back(std::move(entry));
+        }
+    }
+
+    void runNativeMenu(const std::function<MenuItems()>& builder) {
+        if (!builder) {
+            return;
+        }
+        bool hasAnchor = false;
+        double anchorX = 0.0;
+        double anchorY = 0.0;
+        while (true) {
+            MenuItems items = builder();
+            if (items.empty()) {
+                ActionMenuItem::resetConfirmation();
+                break;
+            }
+            std::vector<SdlWindowMac::NativeMenuEntry> entries;
+            std::vector<std::shared_ptr<MenuItem>> actions;
+            buildMacEntries(items, entries, actions);
+            if (actions.empty()) {
+                ActionMenuItem::resetConfirmation();
+                break;
+            }
+            int chosen = SdlWindowMac::popupMenu(entries, hasAnchor, &anchorX, &anchorY);
+            hasAnchor = true;
+            if (chosen <= 0 || (size_t) chosen > actions.size()) {
+                ActionMenuItem::resetConfirmation();
+                break;
+            }
+            std::shared_ptr<MenuItem> picked = actions[(size_t) (chosen - 1)];
+            auto* actionItem = dynamic_cast<ActionMenuItem*>(picked.get());
+            bool needsConfirm = actionItem != nullptr && actionItem->confirm && !actionItem->armed();
+            picked->itemRun();
+            if (needsConfirm && actionItem->armed()) {
+                continue;
+            }
+            ActionMenuItem::resetConfirmation();
+            break;
+        }
+    }
+}
+#endif
+
 namespace ImGuiApp {
 
     int run() {
@@ -162,7 +238,7 @@ namespace ImGuiApp {
             return 1;
         }
         float dpiScale = displayScale();
-        float scale = dpiScale * Appearance::zoom() / 100.0f;
+        float scale = dpiScale * Appearance::zoomFactor(false);
         SdlWindow window;
         window.resizable = true;
         window.framed = Appearance::systemFrameRunning();
@@ -182,13 +258,16 @@ namespace ImGuiApp {
         }
         if (window.displayScale() != dpiScale) {
             dpiScale = window.displayScale();
-            scale = dpiScale * Appearance::zoom() / 100.0f;
+            scale = dpiScale * Appearance::zoomFactor(false);
             window.resize(pixels(startW, scale), pixels(startH, scale));
         }
         window.setIcon(Logo::pixels(ICON_SIZE), ICON_SIZE);
         window.makeCurrent();
         window.setVsync(true);
         window.setMinimumSize(pixels(MainWindow::MIN_WIDTH, scale), pixels(MainWindow::MIN_HEIGHT, scale));
+        MiniPlayer::setCanHideFromTaskbar(window.canSkipTaskbar());
+        const char* driver = SDL_GetCurrentVideoDriver();
+        MiniPlayer::setCanRise(driver == nullptr || std::string(driver) != "wayland");
 
         IMGUI_CHECKVERSION();
         ImGui::CreateContext();
@@ -199,6 +278,16 @@ namespace ImGuiApp {
         Appearance::load();
         ThemeShaders::startup();
         MainWindow::init();
+#if defined(__APPLE__)
+        std::function<MenuItems()> pendingNativeMenu;
+        NewUi::hooks.openMenu = [&](const std::string&, std::function<MenuItems()> items, float, float) {
+            if (!MiniPlayer::active()) {
+                return false;
+            }
+            pendingNativeMenu = std::move(items);
+            return true;
+        };
+#endif
         Services::start();
         MediaControls::start(nullptr);
         window.imguiContext = ImGui::GetCurrentContext();
@@ -211,6 +300,9 @@ namespace ImGuiApp {
         int framesSinceRefresh = 0;
 
         bool miniShown = false;
+        MiniAnchor miniAnchor;
+        bool taskbarLent = false;
+        bool lentMinimized = false;
         bool fullFramed = false;
         bool fullMaximized = false;
         int fullX = 0;
@@ -218,14 +310,18 @@ namespace ImGuiApp {
         int fullW = 0;
         int fullH = 0;
         auto applyMini = [&]() {
-            int miniW = pixels(MiniPlayer::WIDTH, scale);
-            int miniH = pixels(MiniPlayer::height(), scale);
+            float miniScale = window.displayScale() * Appearance::zoomFactor(true);
+            int miniW = pixels(MiniPlayer::width(), miniScale);
+            int miniH = pixels(MiniPlayer::windowHeight(), miniScale);
             if (MiniPlayer::active()) {
-                if (!miniShown) {
+                bool up = MiniPlayer::growsUp();
+                bool entering = !miniShown;
+                if (entering) {
                     miniShown = true;
                     if (Appearance::rememberWindow() && window.visible() && storeWindow(window, scale)) {
                         Config::save();
                     }
+                    scale = miniScale;
                     fullMaximized = window.maximized();
                     if (fullMaximized) {
                         SDL_RestoreWindow(window.window);
@@ -238,8 +334,36 @@ namespace ImGuiApp {
                     window.resizable = false;
                     SDL_SetWindowBordered(window.window, false);
                     SDL_SetWindowResizable(window.window, false);
-                    SDL_SetWindowAlwaysOnTop(window.window, true);
                 }
+                float ratio = window.density();
+                int pointW = (int) std::lround(miniW / ratio);
+                int pointH = (int) std::lround(miniH / ratio);
+                int winX = 0;
+                int winY = 0;
+                int winW = 0;
+                int winH = 0;
+                SDL_GetWindowPosition(window.window, &winX, &winY);
+                SDL_GetWindowSize(window.window, &winW, &winH);
+                if (entering) {
+                    int resting = (int) std::lround(pixels(MiniPlayer::restingHeight(), miniScale) / ratio);
+                    miniAnchor.start(up ? winY + resting : winY);
+                } else {
+                    miniAnchor.follow(winX, winY, winH, up);
+                }
+                int x = winX;
+                int y = miniAnchor.place(pointH, up);
+                SDL_Point inside = {winX + pointW / 2, miniAnchor.inside(up)};
+                SDL_Rect area = {};
+                if (SDL_GetDisplayUsableBounds(SDL_GetDisplayForPoint(&inside), &area)) {
+                    x = std::clamp(x, area.x, std::max(area.x, area.x + area.w - pointW));
+                    y = std::clamp(y, area.y, std::max(area.y, area.y + area.h - pointH));
+                }
+                if (x != winX || y != winY) {
+                    SDL_SetWindowPosition(window.window, x, y);
+                }
+                miniAnchor.settle(x, y);
+                window.setSkipTaskbar(MiniPlayer::canHideFromTaskbar() && MiniPlayer::hideFromTaskbar());
+                SDL_SetWindowAlwaysOnTop(window.window, true);
                 window.setMinimumSize(miniW, miniH);
                 window.resize(miniW, miniH);
                 return;
@@ -248,7 +372,9 @@ namespace ImGuiApp {
                 return;
             }
             miniShown = false;
+            scale = window.displayScale() * Appearance::zoomFactor(false);
             SDL_SetWindowAlwaysOnTop(window.window, false);
+            window.setSkipTaskbar(false);
             window.resizable = true;
             window.framed = fullFramed;
             SDL_SetWindowResizable(window.window, true);
@@ -267,7 +393,7 @@ namespace ImGuiApp {
             LyricFonts::sync();
             ThemeFonts::sync();
             ThemeSounds::sync();
-            float next = window.displayScale() * Appearance::zoom() / 100.0f;
+            float next = window.displayScale() * Appearance::zoomFactor(miniShown);
             if (next != scale) {
                 float layoutW = window.width / scale;
                 float layoutH = window.height / scale;
@@ -295,6 +421,7 @@ namespace ImGuiApp {
             }
             Services::poll();
             ThemeAssets::poll();
+            Background::poll();
             ThemeImport::poll();
             ThemeCatalog::poll();
             Checkin::poll();
@@ -333,6 +460,11 @@ namespace ImGuiApp {
             }
             if (MainWindow::minimizeRequested) {
                 MainWindow::minimizeRequested = false;
+                if (window.skipTaskbar()) {
+                    window.setSkipTaskbar(false);
+                    taskbarLent = true;
+                    lentMinimized = false;
+                }
                 window.minimize();
             }
             if (MainWindow::maximizeRequested) {
@@ -343,7 +475,26 @@ namespace ImGuiApp {
                 MainWindow::closeRequested = false;
                 window.close();
             }
-            if (MiniPlayer::takeChange()) {
+#if defined(__APPLE__)
+            if (!MiniPlayer::active()) {
+                pendingNativeMenu = nullptr;
+            }
+            if (pendingNativeMenu && !ImGui::GetIO().MouseDown[ImGuiMouseButton_Right]) {
+                auto builder = std::move(pendingNativeMenu);
+                pendingNativeMenu = nullptr;
+                runNativeMenu(builder);
+                ImGuiIO& io = ImGui::GetIO();
+                io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+                io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+                io.AddMouseButtonEvent(ImGuiMouseButton_Middle, false);
+                NewUi::mouseDown = false;
+                NewUi::pendingClick = false;
+                NewUi::pendingRelease = false;
+                NewUi::rightClick = false;
+                NewUi::middleClick = false;
+            }
+#endif
+            if (!window.minimized() && MiniPlayer::takeChange()) {
                 applyMini();
             }
             if (Appearance::rememberWindow() && window.visible() && !MiniPlayer::active() &&
@@ -355,6 +506,9 @@ namespace ImGuiApp {
         window.onClose = [&]() {
             if (Appearance::rememberWindow() && window.visible() && !MiniPlayer::active()) {
                 storeWindow(window, scale);
+            }
+            if (window.skipTaskbar()) {
+                window.setSkipTaskbar(false);
             }
             window.hide();
             exiting = true;
@@ -369,9 +523,15 @@ namespace ImGuiApp {
                     released = true;
                     releaseMemory();
                 }
+                lentMinimized = taskbarLent;
                 Services::poll();
                 SDL_Delay(10);
                 continue;
+            }
+            if (lentMinimized) {
+                taskbarLent = false;
+                lentMinimized = false;
+                MiniPlayer::refresh();
             }
             auto started = std::chrono::steady_clock::now();
             frame();
@@ -406,17 +566,18 @@ namespace ImGuiApp {
             }
         }
 
+        NewUi::hooks.openMenu = nullptr;
         window.onClose = nullptr;
         Config::save();
 
         window.makeCurrent();
         UiImages::shutdown();
-        LyricsPage::shutdown();
         Covers::shutdown();
         Logo::shutdown();
         SvgIcon::shutdown();
         ThemeImport::shutdown();
         ThemeCatalog::shutdown();
+        Background::shutdown();
         ThemeAssets::shutdown();
         ThemeShaders::shutdown();
         MediaControls::stop();
@@ -424,6 +585,9 @@ namespace ImGuiApp {
         Services::stop();
         window.shutdownImGui();
         ImGui::DestroyContext();
+        if (window.skipTaskbar()) {
+            window.setSkipTaskbar(false);
+        }
         window.destroy();
         SDL_Quit();
         return 0;

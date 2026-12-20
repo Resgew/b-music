@@ -75,6 +75,7 @@ namespace PlaylistPage {
         struct About {
             std::int64_t id = 0;
             float width = 0.0f;
+            unsigned fonts = 0;
             std::string text;
             std::vector<std::string> lines;
         };
@@ -123,9 +124,11 @@ namespace PlaylistPage {
         }
 
         const std::vector<std::string>& aboutLines(const Playlists::Detail& detail, float width) {
-            if (about.id != detail.id || about.width != width || about.text != detail.description) {
+            if (about.id != detail.id || about.width != width || about.fonts != UiFont::generation() ||
+                about.text != detail.description) {
                 about.id = detail.id;
                 about.width = width;
+                about.fonts = UiFont::generation();
                 about.text = detail.description;
                 about.lines = wrapped(detail.description, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, width);
             }

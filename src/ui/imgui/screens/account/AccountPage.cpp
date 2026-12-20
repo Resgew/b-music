@@ -44,7 +44,6 @@ namespace AccountPage {
         constexpr float SEPARATOR_H = 9.0f;
         constexpr float ACCOUNT_H = 40.0f;
         constexpr float ACCOUNT_AVATAR = 22.0f;
-        constexpr float BADGE_PAD = 5.0f;
         constexpr float SIGN_BUTTON_W = 56.0f;
         constexpr float SIGN_BUTTON_H = 24.0f;
         constexpr int MAX_LEVEL = 10;
@@ -99,17 +98,12 @@ namespace AccountPage {
         Layer layer;
         bool registered = false;
 
-        struct Badge {
-            std::string text;
-            bool active = false;
-        };
-
-        Badge badgeOf(bool compact) {
+        Page::MemberBadge badgeOf(bool compact) {
             const Account::Profile& profile = Account::profile();
             std::string level = profile.vipLevel > 0 ? std::to_string(profile.vipLevel) : std::string();
             switch (profile.membership) {
-                case Account::Membership::Svip: return {"SVIP" + level, true};
-                case Account::Membership::Vip: return {"VIP" + level, true};
+                case Account::Membership::Svip: return {"SVIP", true, level, true};
+                case Account::Membership::Vip: return {"VIP", true, level, true};
                 case Account::Membership::Free:
                 case Account::Membership::Package:
                     if (!compact && !level.empty()) {
@@ -118,10 +112,6 @@ namespace AccountPage {
                     return {};
                 default: return {};
             }
-        }
-
-        float badgeSize(bool compact) {
-            return compact ? UiWidgets::TEXT_CAPTION : UiWidgets::TEXT_SMALL;
         }
 
         std::string dateOf(std::int64_t ms) {
@@ -602,25 +592,11 @@ namespace AccountPage {
     }
 
     float badgeWidth(bool compact) {
-        Badge item = badgeOf(compact);
-        if (item.text.empty()) {
-            return 0.0f;
-        }
-        return UiFont::width(item.text, UiFont::BOLD, badgeSize(compact)) + BADGE_PAD * 2.0f;
+        return badgeOf(compact).width(compact);
     }
 
     void badge(float x, float centerY, bool compact) {
-        Badge item = badgeOf(compact);
-        if (item.text.empty()) {
-            return;
-        }
-        float w = badgeWidth(compact);
-        float h = compact ? 15.0f : 18.0f;
-        float y = centerY - h * 0.5f;
-        uint32_t fill = item.active ? UiRender::color(240, 206, 150) : UiTheme::surfaceRaised();
-        uint32_t ink = item.active ? UiRender::color(96, 62, 22) : UiTheme::textMuted();
-        UiRender::roundRect(x, y, w, h, compact ? 5.0f : 6.0f, fill);
-        UiRender::textY(item.text, x + BADGE_PAD, y, h, ink, UiFont::BOLD, badgeSize(compact));
+        badgeOf(compact).draw(x, centerY, compact);
     }
 
     void anchor(float right, float top) {

@@ -1074,9 +1074,14 @@ namespace UiFont {
     }
 
     static float verticalShift = 0.0f;
+    static float horizontalShift = 0.0f;
 
     void setShift(float logical) {
         verticalShift = logical;
+    }
+
+    void setSlide(float logical) {
+        horizontalShift = logical;
     }
 
     namespace {
@@ -1194,6 +1199,7 @@ namespace UiFont {
             bool snapped = std::fabs(extraScale - 1.0f) < 0.001f;
             float pen = x;
             float shift = verticalShift * UiRender::uiScale;
+            float slide = horizontalShift * UiRender::uiScale;
             float top = snapped ? snapPixel((y - shift) * scale) / scale + shift : y;
             for (char32_t c : text) {
                 const ImFontGlyph* glyph = baked->FindGlyph((ImWchar) (c <= IM_UNICODE_CODEPOINT_MAX ? c : 0xFFFD));
@@ -1201,7 +1207,7 @@ namespace UiFont {
                     continue;
                 }
                 if (glyph->Visible) {
-                    float originX = snapped ? snapPixel(pen * scale) / scale : pen;
+                    float originX = snapped ? snapPixel((pen - slide) * scale) / scale + slide : pen;
                     float x1 = originX + glyph->X0 * glyphScale;
                     float x2 = originX + glyph->X1 * glyphScale;
                     float y1 = top + glyph->Y0 * glyphScale;
@@ -1771,6 +1777,11 @@ namespace UiFont {
             float own = capHeight(entry.font);
             float normal = reference > 0.0f && own > 0.0f ? std::clamp(reference / own, 0.8f, 1.25f) : 1.0f;
             fontScales[entry.font] = normal * user;
+        }
+        for (int family = 0; family < STRONG_FALLBACK; family++) {
+            if (family != ICON && family != STRONG && defaultFonts[family] != nullptr) {
+                fontScales[defaultFonts[family]] = user;
+            }
         }
         for (int role = 0; role < ROLE_COUNT; role++) {
             int family = ROLE_FAMILIES[role];

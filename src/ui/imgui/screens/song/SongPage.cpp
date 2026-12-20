@@ -10,6 +10,7 @@
 #include "app/system/Platform.h"
 #include "app/system/Text.h"
 #include "ui/imgui/panel/Icon.h"
+#include "ui/imgui/panel/NewUi.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiRender.h"
 #include "ui/imgui/panel/UiSelection.h"
@@ -219,13 +220,30 @@ namespace SongPage {
                 }
             }
             float actionsY = y + COVER - BUTTON_H;
+            auto action = [&](const std::string& id, const std::string& label, float left, float width, int glyph,
+                              bool primary, bool disabled) {
+                if (!disabled) {
+                    return Page::button(id, label, left, actionsY, width, primary, blocked, glyph, BUTTON_H);
+                }
+                float savedAlpha = UiRender::alphaMul;
+                UiRender::alphaMul = savedAlpha * 0.45f;
+                Page::button(id, label, left, actionsY, width, false, true, glyph, BUTTON_H);
+                UiRender::alphaMul = savedAlpha;
+                // Pass blocked=true to suppress hover and click feedback on disabled buttons.
+                // Gate the tooltip by the page-level blocked flag so it still shows unless covered.
+                if (!blocked && NewUi::hit(left, actionsY, width, BUTTON_H)) {
+                    Page::tooltip("无版权", left, actionsY, width, BUTTON_H);
+                }
+                return false;
+            };
             const MusicSearch::Song* current = Player::current();
             bool isCurrent = current != nullptr && current->id == song.id;
             bool playing = isCurrent && Player::state() == Player::State::Playing;
+            bool disabled = isCurrent ? Player::toggleLocked(locked) : locked;
             std::string play = playing ? "暂停" : "播放";
             int playGlyph = playing ? Icon::PAUSE : Icon::PLAY;
             float playW = std::max(Page::buttonWidth("播放", Icon::PLAY), Page::buttonWidth("暂停", Icon::PAUSE));
-            if (Page::button("song#play", play, x, actionsY, playW, true, blocked, playGlyph, BUTTON_H)) {
+            if (action("song#play", play, x, playW, playGlyph, true, disabled)) {
                 if (isCurrent) {
                     Player::toggle();
                 } else {
@@ -250,8 +268,8 @@ namespace SongPage {
             std::string download = downloaded ? "已下载" : saved ? "本地已有" : pending ? "下载中" : "下载";
             float downloadW =
                     std::max(Page::buttonWidth("已下载", Icon::CHECK), Page::buttonWidth("本地已有", Icon::CHECK));
-            if (Page::button("song#download", download, extraX, actionsY, downloadW, false,
-                             blocked || (locked && !saved), saved ? Icon::CHECK : Icon::DOWNLOAD, BUTTON_H)) {
+            if (action("song#download", download, extraX, downloadW, saved ? Icon::CHECK : Icon::DOWNLOAD, false,
+                       locked && !saved)) {
                 if (saved && !downloaded) {
                     std::string path = LocalIndex::bestPath(song.id);
                     if (!path.empty()) {

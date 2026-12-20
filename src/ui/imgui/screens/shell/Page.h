@@ -37,6 +37,16 @@ namespace Page {
     float columnLeft();
     float columnWidth();
 
+    struct MemberBadge {
+        std::string text;
+        bool active = false;
+        std::string level;
+        bool plated = false;
+
+        float width(bool compact) const;
+        void draw(float x, float centerY, bool compact) const;
+    };
+
     void centredText(const std::string& text, float cx, float y, float h, uint32_t color, float size);
     void title(const std::string& text, float x, float y);
     void caption(const std::string& text, float y);
@@ -44,6 +54,7 @@ namespace Page {
     void listCard(float x, float y, float w, float rowHeight, int rows);
     void card(float y, int rows);
     void label(const std::string& text, float y);
+    bool revealRow(const std::string& text, float y);
     void reveal(const std::string& text);
     void collect(std::vector<std::string>* sink);
     float tag(const std::string& text, float x, float rowY, uint32_t fill, uint32_t ink, float padding = 6.0f);

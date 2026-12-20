@@ -9,6 +9,7 @@
 #include "../gl/ShaderUtil.h"
 #include "../overlay/UiOverlays.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <limits>
@@ -35,6 +36,7 @@ namespace Notifications {
         constexpr float LABEL_PAD = 6.0f;
         constexpr float LABEL_INSET = 4.0f;
         constexpr long long AFTER_MS = 1600;
+        constexpr long long COMPACT_HOLD_MS = 2500;
         constexpr long long FOREVER = std::numeric_limits<long long>::max() / 4;
         const char32_t BRAILLE[] = {0x280B, 0x2819, 0x2839, 0x2838, 0x283C, 0x2834, 0x2826, 0x2827, 0x2807, 0x280F};
 
@@ -174,26 +176,47 @@ namespace Notifications {
             UiRender::textY(text, x, y, HEIGHT, withAlpha(UiTheme::toastText(), alpha), UiFont::MONO, TEXT_SIZE);
         }
 
-        void renderItems(float screenW, float screenH, float inset, bool top, float topInset) {
+        void renderItems(float screenW, float screenH, float inset, bool top, float topInset, float scale, bool compact) {
             long long now = nowMs();
             std::function<void()> chosen;
             long long elapsed = lastUpdate == 0 ? 16 : std::min(100LL, now - lastUpdate);
             lastUpdate = now;
             float yLerp = 1.0f - (float) std::exp(-elapsed * 0.018);
             float wLerp = 1.0f - (float) std::exp(-elapsed * 0.014);
+            float maxW = std::max(80.0f, screenW - MARGIN * 2.0f);
+            float baseCompactY = std::max(4.0f, (std::min(screenH, 64.0f) - HEIGHT) * 0.5f);
+            size_t maxCompactVisible = 1;
+            if (compact) {
+                float availH = screenH - 4.0f - baseCompactY - HEIGHT;
+                size_t fit = availH >= 0.0f ? (size_t) std::floor(availH / STEP) + 1 : 1;
+                maxCompactVisible = std::clamp<size_t>(fit, 1, 3);
+            }
+            size_t visibleIndex = 0;
 
             for (size_t i = 0; i < items.size(); i++) {
                 Item& item = items[i];
+                long long hold = compact && !item.live ? std::min(item.duration, COMPACT_HOLD_MS) : item.duration;
+                if (compact && visibleIndex >= maxCompactVisible) {
+                    if (std::isnan(item.shownY)) {
+                        item.born = now;
+                    } else if (!item.live && now - item.born >= ENTER_MS + hold + EXIT_MS) {
+                        items.erase(items.begin() + (long long) i);
+                        i--;
+                    }
+                    continue;
+                }
                 long long age = now - item.born;
-                long long hold = item.duration;
                 if (!item.live && age >= ENTER_MS + hold + EXIT_MS) {
                     items.erase(items.begin() + (long long) i);
                     i--;
                     continue;
                 }
+                size_t slot = compact ? visibleIndex : i;
+                visibleIndex++;
 
-                float w = std::isnan(item.shownW) ? item.width : item.shownW + (item.width - item.shownW) * wLerp;
-                item.shownW = w;
+                float rawW = std::isnan(item.shownW) ? item.width : item.shownW + (item.width - item.shownW) * wLerp;
+                item.shownW = rawW;
+                float w = compact ? std::min(rawW, maxW) : rawW;
                 float drawX;
                 float opacity;
                 if (item.live) {
@@ -213,9 +236,14 @@ namespace Notifications {
                     opacity = 1.0f - easeOutCubic(t);
                 }
 
-                float targetY = top ? topInset + (float) i * STEP : screenH - BOTTOM - inset - (float) (i + 1) * STEP;
+                float targetY = compact
+                        ? baseCompactY + (float) slot * STEP
+                        : (top ? topInset + (float) slot * STEP : screenH - BOTTOM - inset - (float) (slot + 1) * STEP);
                 float cy = std::isnan(item.shownY) ? targetY : item.shownY + (targetY - item.shownY) * yLerp;
                 item.shownY = cy;
+                if (opacity > 0.05f) {
+                    UiOverlays::mark(drawX * scale, cy * scale, w * scale, HEIGHT * scale);
+                }
 
                 int blurAlpha = Ui::round(opacity * 255.0f);
                 if (blurAlpha > 0) {
@@ -237,14 +265,19 @@ namespace Notifications {
                     textX += UiFont::width(frame + " ", UiFont::MONO, TEXT_SIZE);
                 }
 
+                float rightReserve = item.label.empty() ? 10.0f : labelWidth(item.label) + 14.0f;
+                float textAvail = std::max(0.0f, drawX + w - rightReserve - textX);
+                std::string shownText =
+                        compact ? UiFont::fitEnd(item.text, UiFont::MONO, TEXT_SIZE, textAvail) : item.text;
+
                 UiRender::scissor(drawX, cy, std::max(0.0f, w - 6.0f), HEIGHT);
                 long long sinceChange = now - item.changedAt;
                 if (item.rolling && sinceChange >= ROLL_MS) {
                     item.rolling = false;
                     item.previous.clear();
                 }
-                if (!item.rolling) {
-                    drawText(item.text, textX, cy, opacity);
+                if (!item.rolling || compact) {
+                    drawText(shownText, textX, cy, opacity);
                 } else {
                     float t = easeOutCubic(sinceChange / (float) ROLL_MS);
                     std::u32string previous = Ui::decode(item.previous);
@@ -270,8 +303,7 @@ namespace Notifications {
                     float pillY = cy + LABEL_INSET;
                     float pillH = HEIGHT - LABEL_INSET * 2.0f;
                     bool usable = opacity > 0.6f && age <= ENTER_MS + hold;
-                    UiOverlays::mark(pillX * SCALE, pillY * SCALE, pillW * SCALE, pillH * SCALE);
-                    bool hovered = usable && NewUi::hit(pillX * SCALE, pillY * SCALE, pillW * SCALE, pillH * SCALE);
+                    bool hovered = usable && NewUi::hit(pillX * scale, pillY * scale, pillW * scale, pillH * scale);
                     item.hover += ((hovered ? 1.0f : 0.0f) - item.hover) * wLerp;
                     UiRender::roundRect(pillX, pillY, pillW, pillH, 4.0f,
                                         withAlpha(UiTheme::toastText(), opacity * (0.16f + 0.14f * item.hover)));
@@ -279,7 +311,7 @@ namespace Notifications {
                     if (hovered) {
                         UiCursor::hand();
                     }
-                    if (usable && NewUi::click(pillX * SCALE, pillY * SCALE, pillW * SCALE, pillH * SCALE)) {
+                    if (usable && NewUi::click(pillX * scale, pillY * scale, pillW * scale, pillH * scale)) {
                         chosen = std::move(item.run);
                         item.run = nullptr;
                         item.label.clear();
@@ -396,7 +428,35 @@ namespace Notifications {
         UiRender::offsetX = 0.0f;
         UiRender::offsetY = 0.0f;
         UiRender::alphaMul = 1.0f;
-        renderItems(layoutW / SCALE, layoutH / SCALE, bottomInset / SCALE, top, topInset / SCALE);
+        renderItems(layoutW / SCALE, layoutH / SCALE, bottomInset / SCALE, top, topInset / SCALE, SCALE, false);
+        UiRender::uiScale = savedUiScale;
+        UiRender::scaleFactor = savedScaleFactor;
+        UiRender::pivotX = savedPivotX;
+        UiRender::pivotY = savedPivotY;
+        UiRender::offsetX = savedOffsetX;
+        UiRender::offsetY = savedOffsetY;
+        UiRender::alphaMul = savedAlphaMul;
+    }
+
+    void renderCompact(float layoutW, float layoutH) {
+        if (items.empty()) {
+            lastUpdate = 0;
+            return;
+        }
+        float savedUiScale = UiRender::uiScale;
+        float savedScaleFactor = UiRender::scaleFactor;
+        float savedPivotX = UiRender::pivotX;
+        float savedPivotY = UiRender::pivotY;
+        float savedOffsetX = UiRender::offsetX;
+        float savedOffsetY = UiRender::offsetY;
+        float savedAlphaMul = UiRender::alphaMul;
+        UiRender::scaleFactor = 1.0f;
+        UiRender::pivotX = 0.0f;
+        UiRender::pivotY = 0.0f;
+        UiRender::offsetX = 0.0f;
+        UiRender::offsetY = 0.0f;
+        UiRender::alphaMul = 1.0f;
+        renderItems(layoutW, layoutH, 0.0f, false, 0.0f, 1.0f, true);
         UiRender::uiScale = savedUiScale;
         UiRender::scaleFactor = savedScaleFactor;
         UiRender::pivotX = savedPivotX;

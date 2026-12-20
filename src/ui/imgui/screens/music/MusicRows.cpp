@@ -75,6 +75,32 @@ namespace MusicRows {
         constexpr float BADGE_CUT_R = 5.02f;
 
         constexpr float BADGE_FONT_MIN = 8.0f;
+        constexpr float CROWN_SIZE = 13.0f;
+        constexpr float CROWN_WIDTH = 12.0f;
+        constexpr float CROWN_STROKE = 1.2f;
+        constexpr float TAG_GAP = 8.0f;
+        constexpr float MIN_TITLE = 3.0f * UiWidgets::TEXT_BODY;
+
+        // Cloud disk items and podcast programs are permanently marked Exempt with session 0.
+        // Catalog cloud-matched songs carry the current session ID so they keep their VIP badge.
+        bool permanentlyExempt(const MusicSearch::Song& song) {
+            return song.copyright == MusicSearch::Copyright::Exempt && !song.copyrightSession;
+        }
+
+        float vipSpace(const MusicSearch::Song& song, bool locked, float room) {
+            if (!song.vip || locked || song.id <= 0 || song.name.empty() || !song.file.empty() ||
+                permanentlyExempt(song)) {
+                return 0.0f;
+            }
+            float space = TAG_GAP + CROWN_WIDTH;
+            return room >= space + MIN_TITLE ? space : 0.0f;
+        }
+
+        void crown(float x, float centerY) {
+            SvgIcon::draw(SvgIcon::Shape::Crown, x + CROWN_WIDTH * 0.5f, centerY, CROWN_SIZE,
+                          UiTheme::isLight() ? UiRender::color(158, 108, 36) : UiRender::color(232, 194, 128), false,
+                          CROWN_STROKE);
+        }
 
         int badgeFamily(const std::string& count) {
             return count.find_first_not_of("0123456789wk+") == std::string::npos ? UiFont::DIGITS : UiFont::MEDIUM;
@@ -226,6 +252,18 @@ namespace MusicRows {
             return UiFont::fitEnd("(无版权)", font, size, width);
         }
         return UiFont::fitEnd(name, font, size, room) + suffix;
+    }
+
+    float queueTitle(const MusicSearch::Song& song, bool locked, float x, float y, float h, float room, int font,
+                     uint32_t ink) {
+        float vipW = vipSpace(song, locked, room);
+        auto title = songTitle(song.name, locked, font, UiWidgets::TEXT_CONTROL, room - vipW);
+        UiRender::textLine(title, x, y, h, ink, font, UiWidgets::TEXT_CONTROL);
+        float titleW = UiFont::width(title, font, UiWidgets::TEXT_CONTROL);
+        if (vipW > 0.0f) {
+            crown(x + titleW + TAG_GAP, y + h * 0.5f);
+        }
+        return titleW + vipW;
     }
 
     Row songRow(const MusicSearch::Song& song) {
@@ -418,12 +456,22 @@ namespace MusicRows {
     }
 
     bool morphButton(const std::string& id, bool playing, float cx, float cy, float size, uint32_t rest, uint32_t hover,
-                     bool blocked) {
+                     bool blocked, bool locked) {
         float x = cx - GLYPH_HIT * 0.5f;
         float y = cy - GLYPH_HIT * 0.5f;
         bool hovered = !blocked && NewUi::hit(x, y, GLYPH_HIT, GLYPH_HIT);
-        float lit = UiState::motion(id + "#hover", hovered ? 1.0f : 0.0f, 20.0f);
+        float lit = UiState::motion(id + "#hover", hovered && !locked ? 1.0f : 0.0f, 20.0f);
         float t = UiState::motion(id + "#morph", playing ? 0.0f : 1.0f, 14.0f);
+        if (locked) {
+            float savedAlpha = UiRender::alphaMul;
+            UiRender::alphaMul = savedAlpha * 0.45f;
+            SvgIcon::morph(t, cx, cy, size * 1.15f, rest);
+            UiRender::alphaMul = savedAlpha;
+            if (hovered) {
+                Page::tooltip("无版权", x, y, GLYPH_HIT, GLYPH_HIT);
+            }
+            return false;
+        }
         SvgIcon::morph(t, cx, cy, size * 1.15f, UiRender::mix(rest, hover, lit));
         if (hovered) {
             UiCursor::hand();
@@ -579,8 +627,8 @@ namespace MusicRows {
             if (lit > 0.01f || overPlay) {
                 float savedAlpha = UiRender::alphaMul;
                 UiRender::alphaMul = savedAlpha * (overPlay ? 1.0f : lit);
-                play = glyphButton(item.key + "#play", Icon::PLAY, "播放", playX, cy, 12.0f, UiTheme::textFaint(),
-                                   UiTheme::textPrimary(), true, blocked);
+                play = glyphButton(item.key + "#play", Icon::PLAY, locked ? "无版权" : "播放", playX, cy, 12.0f,
+                                   UiTheme::textFaint(), UiTheme::textPrimary(), !locked, blocked);
                 UiRender::alphaMul = savedAlpha;
             }
             limit = playX - GLYPH_HIT * 0.5f - 2.0f;
@@ -608,24 +656,37 @@ namespace MusicRows {
         float titleY = y + (h - blockH) * 0.5f;
         const std::string lockLabel = "无版权";
         float lockW = locked ? UiFont::width(lockLabel, UiFont::MEDIUM, UiWidgets::TEXT_SMALL) + 20.0f : 0.0f;
+        float vipW = item.track && !item.local ? vipSpace(*item.track, locked, limit - textX) : 0.0f;
+        float tagW =
+                item.badge.empty() ? 0.0f : UiFont::width(item.badge, UiFont::MEDIUM, UiWidgets::TEXT_SMALL) + 12.0f;
+        float titleLimit = limit;
+        if (vipW > 0.0f && tagW > 0.0f && limit - textX >= MIN_TITLE + vipW + TAG_GAP + tagW) {
+            titleLimit -= TAG_GAP + tagW;
+        }
         uint32_t titleInk = locked ? UiTheme::textFaint() : active ? UiTheme::accentText() : UiTheme::textPrimary();
-        float titleW = marked(item.title, highlight, textX, titleY, 20.0f, limit - textX - lockW, UiWidgets::TEXT_BODY,
-                              titleInk, UiFont::MEDIUM);
-        float tagX = textX + titleW + 8.0f;
+        float titleW = marked(item.title, highlight, textX, titleY, 20.0f, titleLimit - textX - lockW - vipW,
+                              UiWidgets::TEXT_BODY, titleInk, UiFont::MEDIUM);
+        float tagX = textX + titleW + TAG_GAP;
+        if (vipW > 0.0f) {
+            crown(tagX, titleY + 10.0f);
+            tagX += vipW;
+        }
         if (locked && tagX + lockW - 8.0f <= limit) {
             tagX += Page::tag(lockLabel, tagX, titleY + 10.0f - Page::ROW_H * 0.5f, UiTheme::surfaceRaised(),
                               UiTheme::textFaint()) +
                     8.0f;
         }
-        if (!item.note.empty() && tagX + 12.0f < limit) {
-            std::string note = UiFont::fitEnd(item.note, UiFont::MEDIUM, UiWidgets::TEXT_BODY, limit - tagX);
-            UiRender::textLine(note, tagX, titleY, 20.0f, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_BODY,
-                               0.0f);
-            tagX += UiFont::width(note, UiFont::MEDIUM, UiWidgets::TEXT_BODY) + 8.0f;
+        if (!item.note.empty() && tagX + 12.0f < titleLimit) {
+            std::string note = UiFont::fitEnd(item.note, UiFont::MEDIUM, UiWidgets::TEXT_BODY, titleLimit - tagX);
+            if (!note.empty() && note != "…") {
+                UiRender::textLine(note, tagX, titleY, 20.0f, UiTheme::textMuted(), UiFont::MEDIUM,
+                                   UiWidgets::TEXT_BODY, 0.0f);
+                tagX += UiFont::width(note, UiFont::MEDIUM, UiWidgets::TEXT_BODY) + TAG_GAP;
+            }
         }
-        if (!item.badge.empty() && tagX + 30.0f < limit) {
+        if (tagW > 0.0f && tagX + tagW <= limit + 0.5f) {
+            tagX = std::min(tagX, limit - tagW);
             float tagY = titleY + 10.0f - Page::ROW_H * 0.5f;
-            float tagW = UiFont::width(item.badge, UiFont::MEDIUM, UiWidgets::TEXT_SMALL) + 12.0f;
             bool overTag = item.mvLink > 0 && !blocked && NewUi::hit(tagX, titleY + 1.0f, tagW, 18.0f);
             float tagLit = UiState::motion("rows#" + item.key + "#tag", overTag ? 1.0f : 0.0f, 20.0f);
             uint32_t fill = item.accent ? UiTheme::accentSoft(40 + Ui::round(30 * tagLit)) : UiTheme::surfaceRaised();
@@ -704,7 +765,7 @@ namespace MusicRows {
             }
         }
         if (item.track) {
-            if (!play && !blocked && !overLink && NewUi::click(x, y, w, h)) {
+            if (!locked && !play && !blocked && !overLink && NewUi::click(x, y, w, h)) {
                 static std::string lastTrack;
                 static double lastTrackClick = -10.0;
                 double now = ImGui::GetTime();

@@ -21,6 +21,7 @@ namespace NewUi {
     extern const std::string INPUT_POPUP;
     void endPopupSearch();
     void tooltipNow(const std::string& text, float x, float y);
+    void tooltipImmediate(const std::string& key = std::string());
     extern const std::string INPUT_SLIDER;
 
     extern float mouseX;
@@ -59,6 +60,8 @@ namespace NewUi {
     extern float nextOverlayW;
     extern float nextOverlayH;
     extern std::string tooltipText;
+    extern std::string tooltipKey;
+    extern bool tooltipGlass;
     extern float tooltipX;
     extern float tooltipY;
     extern std::string tooltipWaiting;
@@ -190,6 +193,9 @@ namespace NewUi {
         std::function<bool(int key)> keyPress;
         std::function<bool(char32_t typed)> charTyped;
         std::function<void()> onCloseAllOverlays;
+        std::function<bool(const std::string& owner, std::function<std::vector<std::shared_ptr<MenuItem>>()> items,
+                           float x, float y)>
+                openMenu;
     };
 
     extern Hooks hooks;
@@ -215,6 +221,8 @@ namespace NewUi {
         std::string draggingPicker;
         std::string scrollDragOwner;
         std::string tooltipText;
+        std::string tooltipKey;
+        bool tooltipGlass = false;
         float tooltipX = 0, tooltipY = 0;
         std::string tooltipWaiting;
         float tooltipWaited = 0;
@@ -266,6 +274,7 @@ namespace NewUi {
     float listScrollbar(const std::string& owner, float trackX, float trackY, float trackH, float viewH,
                         float maxScroll, float shown, float scroll);
     void tooltipLayer();
+    void tooltipSize(const std::string& text, float& w, float& h);
     void drawTooltip();
     void popupLayer();
     void popupRow(const std::string& option, float rx, float ry, float rowW, float textIndent, float checkColumn,

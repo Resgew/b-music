@@ -1,7 +1,9 @@
 #pragma once
 
-#include <cstdint>
+#include "ui/imgui/screens/shell/CoverPalette.h"
+
 #include <array>
+#include <cstdint>
 #include <string>
 
 namespace Covers {
@@ -12,6 +14,7 @@ namespace Covers {
         uint32_t base = 0;
         uint32_t blobs[BLOB_COUNT] = {};
         std::array<uint32_t, 4> colors{};
+        CoverPalette::Colors palette{};
     };
 
     uint32_t texture(const std::string& url, int pixels);

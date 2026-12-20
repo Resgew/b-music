@@ -81,6 +81,7 @@ namespace FollowPage {
 
         struct Wrapped {
             float width = 0.0f;
+            unsigned fonts = 0;
             std::string text;
             std::vector<std::string> lines;
         };
@@ -102,8 +103,9 @@ namespace FollowPage {
 
         const std::vector<std::string>& linesOf(const std::string& key, const std::string& text, float width) {
             Wrapped& entry = wraps[key];
-            if (entry.width != width || entry.text != text) {
+            if (entry.width != width || entry.fonts != UiFont::generation() || entry.text != text) {
                 entry.width = width;
+                entry.fonts = UiFont::generation();
                 entry.text = text;
                 entry.lines.clear();
                 std::string clean;
@@ -187,6 +189,11 @@ namespace FollowPage {
 
         void resourceCard(const Events::Item& item, float x, float y, float width, bool blocked) {
             float w = std::min(width, RESOURCE_W);
+            bool locked = item.resource == "song" && Player::copyrightLocked(item.song);
+            if (locked && !blocked && NewUi::hit(x, y, w, RESOURCE_H)) {
+                Page::tooltip("无版权", x, y, w, RESOURCE_H);
+            }
+            blocked = blocked || locked;
             bool hovered = !blocked && NewUi::hit(x, y, w, RESOURCE_H);
             float lit = UiState::motion("follow#res#" + std::to_string(item.id), hovered ? 1.0f : 0.0f, 18.0f);
             UiRender::roundRect(x, y, w, RESOURCE_H, 10.0f, UiTheme::overlay(10 + Ui::round(8 * lit)));
@@ -198,7 +205,6 @@ namespace FollowPage {
             MusicRows::cover(item.resourceCover, x + 8.0f, coverY, RESOURCE_COVER, 6.0f, glyph);
             float textX = x + 8.0f + RESOURCE_COVER + 12.0f;
             float room = std::max(0.0f, x + w - 12.0f - textX);
-            bool locked = item.resource == "song" && Player::copyrightLocked(item.song);
             auto title = MusicRows::songTitle(item.resourceName, locked, UiFont::MEDIUM, UiWidgets::TEXT_BODY, room);
             UiRender::textLine(title, textX, y + 12.0f, 22.0f, locked ? UiTheme::textFaint() : UiTheme::textPrimary(),
                                UiFont::MEDIUM, UiWidgets::TEXT_BODY);

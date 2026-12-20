@@ -375,15 +375,17 @@ namespace MvPage {
         struct Wrapped {
             std::string text;
             float width = 0.0f;
+            unsigned fonts = 0;
             std::vector<std::string> lines;
         };
 
         Wrapped wrappedDesc;
 
         const std::vector<std::string>& descriptionLines(const std::string& text, float width) {
-            if (wrappedDesc.text != text || wrappedDesc.width != width) {
+            if (wrappedDesc.text != text || wrappedDesc.width != width || wrappedDesc.fonts != UiFont::generation()) {
                 wrappedDesc.text = text;
                 wrappedDesc.width = width;
+                wrappedDesc.fonts = UiFont::generation();
                 wrappedDesc.lines.clear();
                 std::string clean;
                 for (char c : text) {

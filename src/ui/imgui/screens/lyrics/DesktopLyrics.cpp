@@ -1258,10 +1258,6 @@ namespace DesktopLyrics {
         std::chrono::steady_clock::time_point lastFrameTime = std::chrono::steady_clock::now();
         bool timed = false;
 
-        HCURSOR cursorOf(int id) {
-            return LoadCursorW(nullptr, MAKEINTRESOURCEW(id));
-        }
-
         RECT workAreaAt(POINT point) {
             HMONITOR monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
             MONITORINFO info = {};
@@ -1356,33 +1352,46 @@ namespace DesktopLyrics {
             return actionAt((float) local.x / activeScale, (float) local.y / activeScale);
         }
 
+        void applyCursor(POINT cursor) {
+            auto id = dragging ? IDC_SIZEALL : actionAtScreen(cursor) >= 0 ? IDC_HAND : IDC_ARROW;
+            HCURSOR shape = LoadCursor(nullptr, id);
+            if (GetCursor() != shape) {
+                SetCursor(shape);
+            }
+        }
+
         LRESULT CALLBACK procedure(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
             switch (message) {
                 case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
                 case WM_SETCURSOR:
                     if (LOWORD(lParam) == HTCLIENT) {
                         POINT cursor;
-                        GetCursorPos(&cursor);
-                        bool hand = actionAtScreen(cursor) >= 0;
-                        SetCursor(cursorOf(hand ? 32649 : dragging ? 32646 : 32512));
-                        return TRUE;
+                        if (GetCursorPos(&cursor)) {
+                            applyCursor(cursor);
+                            return TRUE;
+                        }
                     }
                     break;
                 case WM_LBUTTONDOWN: {
                     POINT cursor;
-                    GetCursorPos(&cursor);
+                    if (!GetCursorPos(&cursor)) {
+                        return 0;
+                    }
                     pressed = actionAtScreen(cursor);
                     dragging = pressed < 0 && !locked();
                     moved = false;
                     pressPoint = cursor;
                     pressWindow = {windowX, windowY};
                     SetCapture(hwnd);
+                    applyCursor(cursor);
                     return 0;
                 }
                 case WM_MOUSEMOVE:
                     if (dragging && GetCapture() == hwnd) {
                         POINT cursor;
-                        GetCursorPos(&cursor);
+                        if (!GetCursorPos(&cursor)) {
+                            return 0;
+                        }
                         int dx = cursor.x - pressPoint.x;
                         int dy = cursor.y - pressPoint.y;
                         if (!moved && std::abs(dx) + std::abs(dy) < (int) std::lround(DRAG_SLOP * activeScale)) {
@@ -1399,8 +1408,6 @@ namespace DesktopLyrics {
                     }
                     return 0;
                 case WM_LBUTTONUP: {
-                    POINT cursor;
-                    GetCursorPos(&cursor);
                     int action = pressed;
                     bool wasMoved = dragging && moved;
                     pressed = -1;
@@ -1412,9 +1419,11 @@ namespace DesktopLyrics {
                     if (wasMoved) {
                         saveAnchor();
                     }
-                    if (action >= 0 && actionAtScreen(cursor) == action) {
+                    POINT cursor;
+                    if (action >= 0 && GetCursorPos(&cursor) && actionAtScreen(cursor) == action) {
                         run(action);
                     }
+                    claimCursor();
                     return 0;
                 }
                 case WM_CAPTURECHANGED:
@@ -1454,7 +1463,7 @@ namespace DesktopLyrics {
                 type.cbSize = sizeof(type);
                 type.lpfnWndProc = procedure;
                 type.hInstance = instance;
-                type.hCursor = cursorOf(32512);
+                type.hCursor = LoadCursor(nullptr, IDC_ARROW);
                 type.lpszClassName = CLASS_NAME;
                 registered = RegisterClassExW(&type) != 0;
                 if (!registered) {
@@ -1863,6 +1872,25 @@ namespace DesktopLyrics {
         return Player::state() == Player::State::Playing || !settled || dragging || pressed >= 0 || pointerIn;
     }
 
+    bool claimCursor() {
+        if (window == nullptr || !visible) {
+            return false;
+        }
+        POINT cursor;
+        if (!GetCursorPos(&cursor)) {
+            return false;
+        }
+        HWND target = GetCapture();
+        if (target == nullptr && !clickThrough) {
+            target = WindowFromPoint(cursor);
+        }
+        if (target != window) {
+            return false;
+        }
+        applyCursor(cursor);
+        return true;
+    }
+
     void frame(float scale) {
         if (!enabled()) {
             if (window != nullptr && visible) {
@@ -2010,6 +2038,10 @@ namespace DesktopLyrics {
     }
 
     bool busy() {
+        return false;
+    }
+
+    bool claimCursor() {
         return false;
     }
 

@@ -48,7 +48,12 @@ public:
     bool create(const std::wstring& title, int clientWidth, int clientHeight, HGLRC share = nullptr);
     void resize(int clientWidth, int clientHeight);
     void place(int x, int y, int clientWidth, int clientHeight);
+    void glide(int x, int y, int clientWidth, int clientHeight);
+    void land();
+    bool gliding() const;
     void setFramed(bool on);
+    void setSkipTaskbar(bool hide);
+    bool skipTaskbar() const;
     void cloak(bool on);
     void setMinimumSize(int clientWidth, int clientHeight);
     void destroy();
@@ -92,6 +97,7 @@ private:
     HICON smallIcon = nullptr;
     bool inSizeMove = false;
     bool inModalFrame = false;
+    bool glideOn = false;
     ULONGLONG lastResizeFrame = 0;
 
     void modalFrame();
@@ -105,5 +111,6 @@ private:
     bool regionCorners = false;
     bool regionSuspended = false;
     bool alphaCorners = false;
+    bool taskbarHidden = false;
     int logicalRadius = 8;
 };

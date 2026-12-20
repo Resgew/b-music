@@ -78,6 +78,7 @@ namespace AudioPulse {
         std::atomic<float> outTempo{0.0f};
         std::atomic<bool> clearWanted{false};
         std::atomic<float> outLevel{0.0f};
+        std::atomic<float> outLoudness{0.0f};
         std::atomic<float> outBands[BANDS];
         std::atomic<float> outStrength{0.0f};
         std::atomic<std::uint32_t> outBeats{0};
@@ -288,6 +289,7 @@ namespace AudioPulse {
             }
             float loud = std::sqrt(square / (float) SIZE);
             levelPeak = std::max(loud, levelPeak * decay);
+            outLoudness = loud;
             outLevel = loud < PEAK_FLOOR * 0.2f
                     ? 0.0f
                     : std::pow(std::clamp(loud / std::max(levelPeak, PEAK_FLOOR), 0.0f, 1.0f), CURVE);
@@ -388,6 +390,7 @@ namespace AudioPulse {
         void clear() {
             clearWanted = true;
             outLevel = 0.0f;
+            outLoudness = 0.0f;
             outStrength = 0.0f;
             outTempo = 0.0f;
             for (std::atomic<float>& band : outBands) {
@@ -404,6 +407,7 @@ namespace AudioPulse {
             frame.strength = outStrength;
             frame.beats = outBeats;
             frame.tempo = outTempo;
+            frame.loudness = outLoudness;
             return frame;
         }
     };

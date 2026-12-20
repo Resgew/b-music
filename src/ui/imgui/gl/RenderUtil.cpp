@@ -72,6 +72,30 @@ namespace RenderUtil {
         dl->PrimWriteIdx((ImDrawIdx) (base + 2));
     }
 
+    void polygon(const std::vector<std::pair<float, float>>& points, uint32_t color) {
+        UiRender::flush();
+        ImDrawList* dl = UiRender::drawList();
+        if (dl == nullptr) {
+            return;
+        }
+        std::vector<ImVec2> path;
+        path.reserve(points.size());
+        auto apart = [](const ImVec2& a, const ImVec2& b) { return std::hypot(a.x - b.x, a.y - b.y) > 0.05f; };
+        for (const auto& [px, py] : points) {
+            ImVec2 point = screen(px, py);
+            if (path.empty() || apart(path.back(), point)) {
+                path.push_back(point);
+            }
+        }
+        while (path.size() > 1 && !apart(path.front(), path.back())) {
+            path.pop_back();
+        }
+        ImDrawListFlags saved = dl->Flags;
+        dl->Flags |= ImDrawListFlags_AntiAliasedFill;
+        dl->AddConcavePolyFilled(path.data(), (int) path.size(), imColor(color));
+        dl->Flags = saved;
+    }
+
     void smoothTriangle(float x1, float y1, float x2, float y2, float x3, float y3, uint32_t color) {
         float sideA = (float) std::hypot(x3 - x2, y3 - y2);
         float sideB = (float) std::hypot(x1 - x3, y1 - y3);

@@ -1,6 +1,7 @@
 #include "ui/imgui/screens/shell/Page.h"
 #include "ui/imgui/panel/Icon.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
+#include "ui/imgui/screens/shell/SvgIcon.h"
 
 #include "ui/imgui/gl/ShaderUtil.h"
 #include "ui/imgui/panel/NewUi.h"
@@ -28,8 +29,32 @@
 namespace Page {
 
     namespace {
-        constexpr float TOOLTIP_H = 28.0f;
+        constexpr float BADGE_PAD = 5.0f;
+        constexpr float PLATE_PAD = 7.0f;
+        constexpr float PLATE_GAP = 3.0f;
+        constexpr float PLATE_H = 16.0f;
+        constexpr float CROWN_PAD = 6.5f;
+        constexpr float CROWN_SIZE = 12.8f;
+        constexpr float CROWN_STROKE = 1.1f;
+        constexpr float CROWN_INK = 22.0f / 24.0f;
+        constexpr float CROWN_GAP = 3.5f;
+        constexpr float CROWN_TEXT = 10.0f;
         float occluder[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+
+        float badgeSize(bool compact) {
+            return compact ? UiWidgets::TEXT_CAPTION : UiWidgets::TEXT_SMALL;
+        }
+
+        float crownSize() {
+            float k = UiRender::uiScale * UiRender::pixelScale();
+            float plate = std::round(PLATE_H * k);
+            return (plate - 2.0f * std::round((plate - CROWN_SIZE * k) * 0.5f)) / k;
+        }
+
+        float crownContent(const std::string& level) {
+            float levelW = level.empty() ? 0.0f : CROWN_GAP + UiFont::width(level, UiFont::STRONG, CROWN_TEXT);
+            return crownSize() * CROWN_INK + levelW;
+        }
     }
 
     namespace {
@@ -155,10 +180,10 @@ namespace Page {
         collected = sink;
     }
 
-    void label(const std::string& text, float y) {
+    bool revealRow(const std::string& text, float y) {
         if (collected != nullptr) {
             collected->push_back(text);
-            return;
+            return true;
         }
         if (!revealText.empty() && text == revealText) {
             if (!revealScrolled && scrollActive) {
@@ -180,8 +205,69 @@ namespace Page {
                                     (UiTheme::accent() & 0x00FFFFFFu) | (alpha << 24), corners);
             }
         }
+        return false;
+    }
+
+    void label(const std::string& text, float y) {
+        if (revealRow(text, y)) {
+            return;
+        }
         UiRender::textY(text, columnLeft() + 16.0f, y, ROW_H, UiTheme::textPrimary(), UiFont::MEDIUM,
                         UiWidgets::TEXT_CONTROL);
+    }
+
+    float MemberBadge::width(bool compact) const {
+        if (text.empty()) {
+            return 0.0f;
+        }
+        if (plated && compact) {
+            return UiRender::snapLayout(CROWN_PAD * 2.0f + crownContent(level));
+        }
+        if (plated) {
+            float size = badgeSize(compact);
+            float levelW = level.empty() ? 0.0f : PLATE_GAP + UiFont::width(level, UiFont::STRONG, size);
+            return UiRender::snapLayout(UiFont::width(text, UiFont::STRONG, size) + levelW + PLATE_PAD * 2.0f);
+        }
+        return UiFont::width(text, UiFont::BOLD, badgeSize(compact)) + BADGE_PAD * 2.0f;
+    }
+
+    void MemberBadge::draw(float x, float centerY, bool compact) const {
+        if (text.empty()) {
+            return;
+        }
+        float w = width(compact);
+        if (plated) {
+            float plateH = compact ? PLATE_H : 18.0f;
+            float left = UiRender::snapLayout(x);
+            float top = UiRender::snapLayout(centerY - plateH * 0.5f);
+            uint32_t dark = UiRender::color(82, 50, 16);
+            UiRender::roundRectGradient(left, top, w, plateH, plateH * 0.5f, UiRender::color(250, 228, 184),
+                                        UiRender::color(218, 172, 106));
+            if (compact) {
+                float crown = crownSize();
+                float cursor = left + (w - crownContent(level)) * 0.5f;
+                SvgIcon::draw(SvgIcon::Shape::Crown, cursor + crown * CROWN_INK * 0.5f, top + plateH * 0.5f, crown, dark,
+                              false, CROWN_STROKE);
+                if (!level.empty()) {
+                    UiRender::textLine(level, cursor + crown * CROWN_INK + CROWN_GAP, top, plateH, dark, UiFont::STRONG,
+                                       CROWN_TEXT);
+                }
+                return;
+            }
+            float size = badgeSize(compact);
+            UiRender::textLine(text, left + PLATE_PAD, top, plateH, dark, UiFont::STRONG, size);
+            if (!level.empty()) {
+                float levelX = left + PLATE_PAD + UiFont::width(text, UiFont::STRONG, size) + PLATE_GAP;
+                UiRender::textLine(level, levelX, top, plateH, dark, UiFont::STRONG, size);
+            }
+            return;
+        }
+        float h = compact ? 15.0f : 18.0f;
+        float y = centerY - h * 0.5f;
+        uint32_t fill = active ? UiRender::color(240, 206, 150) : UiTheme::surfaceRaised();
+        uint32_t ink = active ? UiRender::color(96, 62, 22) : UiTheme::textMuted();
+        UiRender::roundRect(x, y, w, h, compact ? 5.0f : 6.0f, fill);
+        UiRender::textY(text, x + BADGE_PAD, y, h, ink, UiFont::BOLD, badgeSize(compact));
     }
 
     float tag(const std::string& text, float x, float rowY, uint32_t fill, uint32_t ink, float padding) {
@@ -208,33 +294,67 @@ namespace Page {
     }
 
     void tooltip(const std::string& text, float x, float y, float w, float h) {
-        float maxTextW = std::min(460.0f, std::max(180.0f, MainWindow::width() - 34.0f));
-        if (text.find('\n') == std::string::npos &&
-            UiFont::width(text, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) <= maxTextW) {
-            float tipW = UiFont::width(text, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) + 22;
-            NewUi::tooltipText = text;
-            NewUi::tooltipX =
-                    UiRender::clamp(x + (w - tipW) * 0.5f, 6.0f, std::max(6.0f, MainWindow::width() - tipW - 6.0f));
-            float below = y + h + 6.0f;
-            NewUi::tooltipY = below + TOOLTIP_H > MainWindow::height() - 6.0f ? y - 6.0f - TOOLTIP_H : below;
-            return;
+        float winW = MainWindow::width();
+        float winH = MainWindow::height();
+        bool compact = winH > 0.0f && winH < 120.0f;
+        float margin = compact ? 4.0f : 6.0f;
+        float gap = compact ? 4.0f : 6.0f;
+        float tipW = 0.0f;
+        float tipH = 0.0f;
+        NewUi::tooltipSize(text, tipW, tipH);
+        float centerX = UiRender::clamp(x + (w - tipW) * 0.5f, margin, std::max(margin, winW - tipW - margin));
+        float belowY = y + h + gap;
+        float aboveY = y - gap - tipH;
+        float leftX = x - gap - tipW;
+        float rightX = x + w + gap;
+        float sideY = UiRender::clamp(y + (h - tipH) * 0.5f, margin, std::max(margin, winH - tipH - margin));
+        bool fitsBelow = belowY + tipH <= winH - margin;
+        bool fitsAbove = aboveY >= margin;
+        bool fitsLeft = leftX >= margin;
+        bool fitsRight = rightX + tipW <= winW - margin;
+        auto trySide = [&](float& outX, float& outY) -> bool {
+            if (!fitsLeft && !fitsRight) {
+                return false;
+            }
+            if (fitsLeft && fitsRight) {
+                outX = (x - margin >= (winW - margin) - (x + w)) ? leftX : rightX;
+            } else {
+                outX = fitsLeft ? leftX : rightX;
+            }
+            outY = sideY;
+            return true;
+        };
+        float tipX = centerX;
+        float tipY = belowY;
+        if (compact) {
+            if (trySide(tipX, tipY)) {
+            } else if (fitsBelow) {
+                tipX = centerX;
+                tipY = belowY;
+            } else if (fitsAbove) {
+                tipX = centerX;
+                tipY = aboveY;
+            } else {
+                tipX = centerX;
+                tipY = sideY;
+            }
+        } else {
+            if (fitsBelow) {
+                tipX = centerX;
+                tipY = belowY;
+            } else if (fitsAbove) {
+                tipX = centerX;
+                tipY = aboveY;
+            } else if (trySide(tipX, tipY)) {
+            } else {
+                tipX = centerX;
+                tipY = UiRender::clamp(belowY, margin, std::max(margin, winH - tipH - margin));
+            }
         }
-        std::vector<std::string> wrapped = UiFont::wrap(text, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, maxTextW);
-        float widest = 0.0f;
-        for (const std::string& line : wrapped) {
-            widest = std::max(widest, UiFont::width(line, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL));
-        }
-        int lineCount = std::max(1, (int) wrapped.size());
-        constexpr float lineH = 19.0f;
-        constexpr float padY = 7.0f;
-        float tipW = widest + 22.0f;
-        float tipH = padY * 2.0f + (float) lineCount * lineH;
+        NewUi::tooltipKey.clear();
         NewUi::tooltipText = text;
-        NewUi::tooltipX =
-                UiRender::clamp(x + (w - tipW) * 0.5f, 6.0f, std::max(6.0f, MainWindow::width() - tipW - 6.0f));
-        float below = y + h + 6.0f;
-        float py = below + tipH > MainWindow::height() - 6.0f ? y - 6.0f - tipH : below;
-        NewUi::tooltipY = UiRender::clamp(py, 6.0f, std::max(6.0f, MainWindow::height() - tipH - 6.0f));
+        NewUi::tooltipX = tipX;
+        NewUi::tooltipY = tipY;
     }
 
     bool iconButton(const std::string& id, int glyph, const std::string& hint, float x, float y, bool blocked) {

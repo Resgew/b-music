@@ -170,6 +170,60 @@ void BorderlessWindow::place(int x, int y, int clientWidth, int clientHeight) {
     applyRegion();
 }
 
+void BorderlessWindow::glide(int x, int y, int clientWidth, int clientHeight) {
+    if (hwnd == nullptr || inModalFrame) {
+        return;
+    }
+    bool starting = !glideOn;
+    glideOn = true;
+    inSizeMove = true;
+    minWidth = std::min(minWidth, clientWidth);
+    minHeight = std::min(minHeight, clientHeight);
+    int rounded = logicalRadius == 0 ? 0 : logicalRadius <= 4 ? 4 : 8;
+    int corner = alphaCorners || regionCorners ? cornerRadius() : MulDiv(rounded, dpi(), 96);
+    bool growing = clientHeight >= height;
+    if (starting && !growing) {
+        RECT current;
+        prepareResize(width, height, true);
+        if (resizeSurface && GetWindowRect(hwnd, &current)) {
+            resizeSurface->setSoft(corner);
+            showResizeLayer(current);
+        }
+    }
+    prepareResize(clientWidth, clientHeight, true);
+    if (resizeSurface) {
+        resizeSurface->setSoft(corner);
+    }
+    RECT next = {x, y, x + clientWidth, y + clientHeight};
+    if (growing) {
+        showResizeLayer(next);
+    }
+    {
+        ModalFrameGuard guard(inModalFrame);
+        width = clientWidth;
+        height = clientHeight;
+        SetWindowPos(hwnd, nullptr, x, y, clientWidth, clientHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+        applyRegion();
+    }
+    if (!growing) {
+        showResizeLayer(next);
+    }
+}
+
+void BorderlessWindow::land() {
+    if (!glideOn) {
+        return;
+    }
+    glideOn = false;
+    inSizeMove = false;
+    modalFrame();
+    releaseResize();
+}
+
+bool BorderlessWindow::gliding() const {
+    return glideOn;
+}
+
 void BorderlessWindow::setFramed(bool on) {
     bool changed = framed != on;
     framed = on;
@@ -196,6 +250,38 @@ void BorderlessWindow::setFramed(bool on) {
     SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+void BorderlessWindow::setSkipTaskbar(bool hide) {
+    if (hwnd == nullptr || taskbarHidden == hide) {
+        return;
+    }
+    bool wasVisible = IsWindowVisible(hwnd) != FALSE;
+    bool wasForeground = wasVisible && GetForegroundWindow() == hwnd;
+    if (wasVisible) {
+        ShowWindow(hwnd, SW_HIDE);
+    }
+    LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if (hide) {
+        ex = (ex & ~WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW;
+    } else {
+        ex = (ex & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW;
+    }
+    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    taskbarHidden = hide;
+    if (wasVisible) {
+        ShowWindow(hwnd, wasForeground || !hide ? SW_SHOW : SW_SHOWNOACTIVATE);
+        if (wasForeground) {
+            SetForegroundWindow(hwnd);
+        }
+        syncShadow(nullptr, false);
+    }
+}
+
+bool BorderlessWindow::skipTaskbar() const {
+    return taskbarHidden;
+}
+
 void BorderlessWindow::cloak(bool on) {
     if (hwnd != nullptr) {
         BOOL value = on ? TRUE : FALSE;
@@ -207,7 +293,7 @@ void BorderlessWindow::applyRegion() {
     if (!regionCorners) {
         return;
     }
-    if (inSizeMove) {
+    if (inSizeMove && !glideOn) {
         if (!regionSuspended) {
             // Keep an explicit region: removing it re-enables DWM's native frame
             // on Win10. Cover the tracking limits so this needs no per-size updates.
@@ -803,6 +889,9 @@ LRESULT BorderlessWindow::handle(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             break;
         case WM_NCHITTEST: {
+            if (glideOn) {
+                return HTCLIENT;
+            }
             POINT point = {(short) LOWORD(lParam), (short) HIWORD(lParam)};
             ScreenToClient(hwnd, &point);
             if (framed) {

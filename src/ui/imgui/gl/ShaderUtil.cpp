@@ -1901,7 +1901,7 @@ void main() {
                     {"u_proj",        "u_rect",        "u_time",     "u_size",     "u_mouse",      "u_accent",
                      "u_tokens",      "u_texture0",    "u_texture1", "u_texture2", "u_texture3",   "u_backdropTexture",
                      "u_hasBackdrop", "u_backdropMap", "u_scale",    "u_shape",    "u_shapeRadii", "u_clip",
-                     "u_clipRadii",   "u_opacity",     "u_cover"})) {
+                     "u_clipRadii",   "u_opacity",     "u_cover",    "u_params"})) {
             program.info.failed = true;
             program.info.log = lastLog.empty() ? std::string("compile failed") : lastLog;
             return false;
@@ -2010,6 +2010,7 @@ void main() {
         Uniform4f(s["u_clip"], clip[0], clip[1], clip[2], clip[3]);
         Uniform4f(s["u_clipRadii"], clip[7], clip[5], clip[6], clip[4]);
         Uniform1f(s["u_opacity"], r[17]);
+        Uniform4fv(s["u_params"], 4, r + 58);
         const char* names[4] = {"u_texture0", "u_texture1", "u_texture2", "u_texture3"};
         for (int k = 0; k < 4; k++) {
             ActiveTexture(UGL_TEXTURE4 + k);
@@ -2608,6 +2609,7 @@ void main() {
         for (uint32_t texture : custom.textures) {
             pendingExtra.push_back((float) texture);
         }
+        pendingExtra.insert(pendingExtra.end(), std::begin(custom.params), std::end(custom.params));
         submit(p);
     }
 

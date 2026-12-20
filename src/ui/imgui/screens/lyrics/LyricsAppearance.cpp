@@ -5,8 +5,6 @@
 namespace LyricsAppearance {
     namespace {
         constexpr auto BACKGROUND = "lyricBackgroundStyle";
-        constexpr Options fluid{.background = Background::Fluid, .pulse = true};
-        constexpr Options classic{};
     }
 
     Options options() {
@@ -20,21 +18,6 @@ namespace LyricsAppearance {
             out.*effect.value = Json::boolean(config, effect.key, out.*effect.value);
         }
         return out;
-    }
-
-    Preset preset() {
-        auto current = options();
-        if (current == classic) return Preset::Classic;
-        return current == fluid ? Preset::Fluid : Preset::Custom;
-    }
-
-    void apply(Preset value) {
-        if (value == Preset::Custom) return;
-        const auto& chosen = value == Preset::Classic ? classic : fluid;
-        auto& config = Config::data();
-        config[BACKGROUND] = (int) chosen.background;
-        for (const auto& effect : effects) config[effect.key] = chosen.*effect.value;
-        Config::save();
     }
 
     void setBackground(Background value) {

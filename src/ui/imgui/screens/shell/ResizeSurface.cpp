@@ -5,6 +5,8 @@
 #include <GL/gl.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 
 namespace {
     struct CurrentGl {
@@ -140,6 +142,42 @@ void ResizeSurface::prepare(int clientWidth, int clientHeight, const std::functi
     restore();
 }
 
+void ResizeSurface::setSoft(int cornerRadius) {
+    soft = true;
+    corner = std::max(0, cornerRadius);
+}
+
+void ResizeSurface::cutLayer() {
+    auto* rows = static_cast<std::uint32_t*>(pixels);
+    for (int y = 0; y < height; y++) {
+        std::uint32_t* row = rows + (std::size_t) y * bitmapWidth;
+        for (int x = 0; x < width; x++) {
+            row[x] |= 0xFF000000u;
+        }
+    }
+    int radius = std::min(corner, std::min(width, height) / 2);
+    for (int j = 0; j < radius; j++) {
+        for (int i = 0; i < radius; i++) {
+            float dx = (float) radius - ((float) i + 0.5f);
+            float dy = (float) radius - ((float) j + 0.5f);
+            float cover = std::clamp((float) radius - std::sqrt(dx * dx + dy * dy) + 0.5f, 0.0f, 1.0f);
+            if (cover >= 1.0f) {
+                continue;
+            }
+            for (int y : {j, height - 1 - j}) {
+                for (int x : {i, width - 1 - i}) {
+                    std::uint32_t& pixel = rows[(std::size_t) y * bitmapWidth + x];
+                    std::uint32_t out = 0;
+                    for (int shift = 0; shift < 32; shift += 8) {
+                        out |= (std::uint32_t) ((float) ((pixel >> shift) & 0xFF) * cover + 0.5f) << shift;
+                    }
+                    pixel = out;
+                }
+            }
+        }
+    }
+}
+
 bool ResizeSurface::updateLayer(HWND owner, const RECT& position) {
     if (drawing || !ready || !IsWindowVisible(owner) ||
         width != position.right - position.left || height != position.bottom - position.top) {
@@ -213,10 +251,15 @@ bool ResizeSurface::updateLayer(HWND owner, const RECT& position) {
     UiGL::BindBuffer(pixelPackBuffer, buffer);
     UiGL::BindFramebuffer(UGL_READ_FRAMEBUFFER, read);
 
+    if (soft) {
+        cutLayer();
+    }
+
     if (!layer) {
+        DWORD top = (DWORD) GetWindowLongPtrW(owner, GWL_EXSTYLE) & WS_EX_TOPMOST;
         // This window must have no CS_OWNDC, unlike the OpenGL host. It is owned
         // by the host and passes mouse input through without taking focus.
-        layer = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+        layer = CreateWindowExW(top | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
                 L"STATIC", L"", WS_POPUP, 0, 0, 0, 0, owner, nullptr, GetModuleHandleW(nullptr), nullptr);
         if (!layer) {
             return false;
@@ -225,7 +268,9 @@ bool ResizeSurface::updateLayer(HWND owner, const RECT& position) {
     POINT destination = {position.left, position.top};
     POINT source = {0, bitmapHeight - height};
     SIZE size = {width, height};
-    if (!UpdateLayeredWindow(layer, nullptr, &destination, &size, layerDc, &source, 0, nullptr, ULW_OPAQUE)) {
+    BLENDFUNCTION blend = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    if (!UpdateLayeredWindow(layer, nullptr, &destination, &size, layerDc, &source, 0, soft ? &blend : nullptr,
+                             soft ? ULW_ALPHA : ULW_OPAQUE)) {
         ShowWindow(layer, SW_HIDE);
         layerCurrent = false;
         return false;
@@ -252,7 +297,7 @@ bool ResizeSurface::present(int clientWidth, int clientHeight, bool keepLayer, c
         return false;
     }
     bool hadLayer = layer && IsWindowVisible(layer);
-    if (hadLayer) {
+    if (hadLayer && !soft) {
         ShowWindow(layer, SW_HIDE);
     }
     GLint read = 0, draw = 0;
@@ -285,6 +330,9 @@ bool ResizeSurface::present(int clientWidth, int clientHeight, bool keepLayer, c
     if (hadLayer) {
         glFinish();
         DwmFlush();
+        if (soft) {
+            ShowWindow(layer, SW_HIDE);
+        }
     }
     if (setInterval && interval != 0) {
         setInterval(interval);

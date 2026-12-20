@@ -50,15 +50,17 @@ namespace AlbumPage {
         struct About {
             std::int64_t id = 0;
             float width = 0.0f;
+            unsigned fonts = 0;
             std::vector<std::string> lines;
         };
 
         About about;
 
         const std::vector<std::string>& aboutLines(const Albums::Detail& detail, float width) {
-            if (about.id != detail.id || about.width != width) {
+            if (about.id != detail.id || about.width != width || about.fonts != UiFont::generation()) {
                 about.id = detail.id;
                 about.width = width;
+                about.fonts = UiFont::generation();
                 about.lines.clear();
                 std::string clean;
                 for (char c : detail.description) {
