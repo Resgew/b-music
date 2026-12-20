@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace SongBeats {
 
@@ -14,6 +15,7 @@ namespace SongBeats {
         constexpr size_t KEEP = 64;
 
         std::unordered_map<std::int64_t, std::vector<Beat>> grids;
+        std::unordered_set<std::int64_t> waiting;
 
         std::vector<Beat> parse(const b_music_base_ncm::SongFeature& feature) {
             std::vector<Beat> out;
@@ -59,12 +61,14 @@ namespace SongBeats {
             grids.clear();
         }
         grids[song];
+        waiting.insert(song);
         MusicApi::request<std::vector<b_music_base_ncm::SongFeature>>(
                 [song](MusicApi::Client& client) {
                     std::int64_t ids[] = {song};
                     return client.get_song_features(ids);
                 },
                 [song](MusicApi::Result<std::vector<b_music_base_ncm::SongFeature>> result) {
+                    waiting.erase(song);
                     auto found = grids.find(song);
                     if (found == grids.end() || !result) {
                         return;
@@ -76,5 +80,9 @@ namespace SongBeats {
                     }
                 });
         return nullptr;
+    }
+
+    bool pending(std::int64_t song) {
+        return waiting.contains(song);
     }
 }

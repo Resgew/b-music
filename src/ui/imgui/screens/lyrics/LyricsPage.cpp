@@ -9,8 +9,8 @@
 #include "ui/imgui/menu/MenuItems.h"
 #include "ui/imgui/panel/Icon.h"
 #include "ui/imgui/screens/account/LoginDialog.h"
-#include "ui/imgui/screens/lyrics/FluidBackground.h"
 #include "ui/imgui/screens/lyrics/LyricsAppearance.h"
+#include "ui/imgui/screens/lyrics/LyricsBackdrop.h"
 #include "ui/imgui/screens/lyrics/LyricsView.h"
 #include "ui/imgui/screens/music/MusicMenus.h"
 #include "ui/imgui/screens/music/MusicRows.h"
@@ -33,10 +33,8 @@
 #include "ui/imgui/panel/UiTheme.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
-#include <iterator>
 #include <string>
 #include <vector>
 
@@ -48,20 +46,11 @@ namespace LyricsPage {
         constexpr float COVER_STIFFNESS = 260.0f;
         constexpr float COVER_DAMPING = 19.0f;
         constexpr float PAUSED_SCALE = 0.84f;
-        constexpr float BEAT_FALL = 6.0f;
-        constexpr unsigned BEATS_PER_BAR = 4;
-        constexpr float BEAT_ZOOM = 0.08f;
-        constexpr float BEAT_GLOW = 0.12f;
-        constexpr double BEAT_WINDOW_MS = 150.0;
         constexpr float STEP = 1.0f / 240.0f;
         constexpr float MARGIN = 48.0f;
         constexpr float COVER_RADIUS = 12.0f;
         constexpr float COVER_FADE = 0.45f;
         constexpr float COVER_GROW = 0.97f;
-        constexpr float ART_FADE = 0.8f;
-        constexpr float BLOBS[3][5] = {{0.22f, 0.24f, 0.95f, 0.13f, 0.0f},
-                                       {0.78f, 0.74f, 1.05f, 0.11f, 2.1f},
-                                       {0.62f, 0.2f, 0.8f, 0.17f, 4.2f}};
         constexpr float SCRIM = 0.35f;
         constexpr float SHEET_RADIUS = 8.0f;
         constexpr float SHEET_SETTLE = 8.0f;
@@ -116,18 +105,7 @@ namespace LyricsPage {
         float split = 1.0f;
         float stage = 0.0f;
         float clock = 0.0f;
-        float backgroundClock = 0.0f;
-        std::string currentArt;
-        std::string previousArt;
-        float artMix = 1.0f;
-        constexpr std::array<uint32_t, 4> DEFAULT_COLORS = {0xFF394652u, 0xFF48364Cu, 0xFF41534Du, 0xFF523D3Bu};
-        float pulse = 0.0f;
-        float kick = 0.0f;
-        uint32_t beatSeen = 0;
-        unsigned heardBeats = 0;
-        std::int64_t gridSong = 0;
-        std::ptrdiff_t gridBeat = -1;
-        float barSeconds = 2.0f;
+        LyricsBackdrop::Scene backdrop;
         Drag seekDrag;
         std::string coverUrl;
         std::string coverPrevious;
@@ -169,148 +147,20 @@ namespace LyricsPage {
             return target + (value - target) * std::exp(-speed * dt);
         }
 
-        void blob(uint32_t texture, float cx, float cy, float size, float w, float h, float radius, uint32_t tint) {
-            float x0 = cx - size * 0.5f;
-            float y0 = cy - size * 0.5f;
-            float ix0 = std::max(0.0f, x0);
-            float iy0 = std::max(0.0f, y0);
-            float ix1 = std::min(w, x0 + size);
-            float iy1 = std::min(h, y0 + size);
-            if (texture == 0 || ix1 - ix0 < 1.0f || iy1 - iy0 < 1.0f) {
-                return;
-            }
-            int corners = 0;
-            corners |= ix0 <= 0.0f && iy0 <= 0.0f ? 1 : 0;
-            corners |= ix1 >= w && iy0 <= 0.0f ? 2 : 0;
-            UiRender::textureRound(texture, ix0, iy0, ix1 - ix0, iy1 - iy0, radius, (ix0 - x0) / size,
-                                   (iy0 - y0) / size, (ix1 - x0) / size, (iy1 - y0) / size, tint, corners);
-        }
-
-        void artwork(const std::string& url, float w, float h, float radius, float alpha, float clock, float beat) {
-            Covers::Ambient art = Covers::ambient(url);
-            if (art.base == 0 || alpha <= 0.003f) {
-                return;
-            }
-            float grow = 1.0f + BEAT_ZOOM * beat;
-            float zoom = (1.12f + 0.04f * std::sin(clock * 0.07f)) * grow;
-            float aspect = w / std::max(1.0f, h);
-            float spanU = (aspect >= 1.0f ? 1.0f : aspect) / zoom;
-            float spanV = (aspect >= 1.0f ? 1.0f / aspect : 1.0f) / zoom;
-            float centerU = 0.5f + 0.03f * std::sin(clock * 0.05f);
-            float centerV = 0.5f + 0.03f * std::cos(clock * 0.043f);
-            UiRender::textureRound(art.base, 0.0f, 0.0f, w, h, radius, centerU - spanU * 0.5f, centerV - spanV * 0.5f,
-                                   centerU + spanU * 0.5f, centerV + spanV * 0.5f, white(alpha), TOP_CORNERS);
-            float big = std::max(w, h);
-            for (int i = 0; i < Covers::BLOB_COUNT; i++) {
-                const float* motion = BLOBS[i];
-                float t = clock * motion[3] + motion[4];
-                float cx = w * (0.5f + (motion[0] - 0.5f + 0.09f * std::sin(t)) * grow);
-                float cy = h * (0.5f + (motion[1] - 0.5f + 0.08f * std::cos(t * 0.8f)) * grow);
-                float size = big * motion[2] * (1.0f + 0.08f * std::sin(t * 1.3f)) * grow;
-                blob(art.blobs[i], cx, cy, size, w, h, radius, white(alpha * 0.92f));
-            }
-        }
-
-        void beatGlow(const std::array<uint32_t, 4>& colors, float w, float h, float radius) {
-            if (pulse <= 0.002f) {
-                return;
-            }
-            uint32_t glow = colors[0];
-            unsigned best = 0;
-            for (uint32_t color : colors) {
-                unsigned sum = ((color >> 16) & 255) + ((color >> 8) & 255) + (color & 255);
-                if (sum >= best) {
-                    best = sum;
-                    glow = color;
-                }
-            }
-            glow = UiRender::mix(glow, 0xFFFFFFFFu, 0.5f);
-            UiRender::roundRect(0.0f, 0.0f, w, h, radius,
-                                UiRender::color((int) ((glow >> 16) & 255), (int) ((glow >> 8) & 255),
-                                                (int) (glow & 255), (int) (255.0f * BEAT_GLOW * pulse)),
-                                TOP_CORNERS);
-        }
-
         void background(const std::string& url, float w, float h, float radius, float dt) {
-            auto options = LyricsAppearance::options();
-            if (options.motion) backgroundClock += dt;
-            bool playing = options.pulse && Player::state() == Player::State::Playing;
-            AudioPulse::Frame heard = AudioPulse::read();
-            bool onset = heard.beats != beatSeen;
-            beatSeen = heard.beats;
+            LyricsAppearance::Options options = LyricsAppearance::options();
             const MusicSearch::Song* song = Player::current();
-            const std::vector<SongBeats::Beat>* grid =
+            LyricsBackdrop::Source source;
+            source.cover = url;
+            source.song = song != nullptr ? song->id : 0;
+            source.beats =
                     options.pulse && song != nullptr && Player::neteaseAudio() ? SongBeats::grid(song->id) : nullptr;
-            FluidBackground::Beat cue;
-            float loud = 0.65f + 0.35f * std::clamp(heard.level, 0.0f, 1.0f);
-            if (grid != nullptr) {
-                double ms = Player::position() * 1000.0;
-                auto after =
-                        std::upper_bound(grid->begin(), grid->end(), ms,
-                                         [](double value, const SongBeats::Beat& beat) { return value < beat.ms; });
-                std::ptrdiff_t now = (after - grid->begin()) - 1;
-                bool fresh = song->id == gridSong && now > gridBeat && now - gridBeat <= 2 && now >= 0 &&
-                        ms - (*grid)[(size_t) now].ms < BEAT_WINDOW_MS;
-                if (fresh && playing && (*grid)[(size_t) now].downbeat) {
-                    kick = 1.0f;
-                    cue.hit = true;
-                    cue.strength = loud;
-                }
-                auto next = std::find_if(after, grid->end(), [](const SongBeats::Beat& beat) { return beat.downbeat; });
-                auto last = std::find_if(std::make_reverse_iterator(after), grid->rend(),
-                                         [](const SongBeats::Beat& beat) { return beat.downbeat; });
-                if (playing && next != grid->end()) {
-                    double rate = std::max(0.1, Player::speed()) * 1000.0;
-                    cue.ahead = (float) ((next->ms - ms) / rate);
-                    if (last != grid->rend()) {
-                        barSeconds = (float) ((next->ms - last->ms) / rate);
-                    }
-                }
-                gridSong = song->id;
-                gridBeat = now;
-            } else {
-                gridSong = 0;
-                gridBeat = -1;
-                if (onset && playing && ++heardBeats % BEATS_PER_BAR == 0) {
-                    kick = std::max(kick, heard.strength);
-                    cue.hit = true;
-                    cue.strength = heard.strength * loud;
-                }
-                if (heard.tempo > 0.0f) {
-                    barSeconds = 60.0f * (float) BEATS_PER_BAR / heard.tempo;
-                }
-            }
-            cue.bar = barSeconds;
-            kick = options.pulse ? approach(kick, 0.0f, BEAT_FALL, dt) : 0.0f;
-            pulse = options.pulse ? approach(pulse, kick, kick > pulse ? 30.0f : 10.0f, dt) : 0.0f;
-            if (options.background == LyricsAppearance::Background::Solid) {
-                UiRender::roundRect(0.0f, 0.0f, w, h, radius, UiRender::mix(0xFF141418u, 0xFF323237u, pulse),
-                                    TOP_CORNERS);
-                return;
-            }
-            if (options.background == LyricsAppearance::Background::Fluid) {
-                FluidBackground::draw(url, w, h, radius, TOP_CORNERS, dt, options.motion, cue);
-                UiRender::roundRectGradientV(0.0f, 0.0f, w, h, radius, 0x08000000u, 0x4C000000u);
-                return;
-            }
-            if (url != currentArt) {
-                previousArt = currentArt;
-                currentArt = url;
-                artMix = previousArt.empty() ? 1.0f : 0.0f;
-            }
-            if (Covers::ambient(currentArt).base != 0) {
-                artMix = std::min(1.0f, artMix + dt / ART_FADE);
-            }
-            UiRender::roundRect(0.0f, 0.0f, w, h, radius, 0xFF141418u, TOP_CORNERS);
-            if (artMix < 1.0f) {
-                artwork(previousArt, w, h, radius, 1.0f, backgroundClock, pulse);
-            }
-            artwork(currentArt, w, h, radius, smoothstep(artMix), backgroundClock, pulse);
-            UiRender::blur(0.0f, 0.0f, w, h, radius, 32.0f, true, TOP_CORNERS);
-            UiRender::roundRect(0.0f, 0.0f, w, h, radius, UiRender::color(0, 0, 0, 64), TOP_CORNERS);
-            auto colors = Covers::ambient(currentArt).colors;
-            beatGlow(colors[0] != 0 ? colors : DEFAULT_COLORS, w, h, radius);
-            UiRender::roundRectGradientV(0.0f, 0.0f, w, h, radius, 0x08000000u, 0x4C000000u);
+            source.position = Player::position();
+            source.speed = Player::speed();
+            source.playing = Player::state() == Player::State::Playing;
+            source.heard = AudioPulse::read();
+            source.delta = dt;
+            LyricsBackdrop::draw(backdrop, source, options, w, h, radius, TOP_CORNERS);
         }
 
         void seekBar(float x, float y, float w, bool blocked) {
@@ -551,14 +401,6 @@ namespace LyricsPage {
             return size + COVER_GAP + TITLE_H + ARTIST_H + SEEK_GAP + TRACK + TIME_H + CONTROLS_GAP + CONTROLS_H;
         }
 
-    }
-
-    void backdrop(const std::string& url, float w, float h, float time) {
-        UiRender::rect(0.0f, 0.0f, w, h, 0xFF141418u);
-        artwork(url, w, h, 0.0f, 1.0f, time, 0.0f);
-        UiRender::blur(0.0f, 0.0f, w, h, 0.0f, 32.0f, true);
-        UiRender::rect(0.0f, 0.0f, w, h, 0x40000000u);
-        UiRender::roundRectGradientV(0.0f, 0.0f, w, h, 0.0f, 0x08000000u, 0x4C000000u);
     }
 
     void open() {

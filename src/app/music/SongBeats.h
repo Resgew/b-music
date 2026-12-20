@@ -11,4 +11,5 @@ namespace SongBeats {
     };
 
     const std::vector<Beat>* grid(std::int64_t song);
+    bool pending(std::int64_t song);
 }

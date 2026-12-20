@@ -111,6 +111,9 @@ vec4 effect(vec2 uv, vec2 pos) {
         constexpr float GRAIN_PIXELS = 0.9f;
         constexpr float GRAIN_MIN = 1.25f;
         constexpr float GRAIN_MAX = 2.4f;
+        constexpr float VIDEO_GRAIN_PIXELS = 1.34f;
+        constexpr float VIDEO_GRAIN_MIN = 1.6f;
+        constexpr float VIDEO_GRAIN_MAX = 2.7f;
         constexpr float GRAIN_TRAVEL = 44.0f;
         constexpr float RUSH = 5.0f;
         constexpr float ATTACK = 38.0f;
@@ -124,18 +127,6 @@ vec4 effect(vec2 uv, vec2 pos) {
         constexpr float BUDGET_MS = 4.0f;
         constexpr int OVER_FRAMES = 30;
 
-        CoverPalette::Colors previous = PLAIN;
-        CoverPalette::Colors target = PLAIN;
-        float colorMix = 1.0f;
-        double flow = 20.0;
-        float kick = 0.0f;
-        float hit = 0.0f;
-        float gather = 0.0f;
-        float fall = 0.3f;
-        float swing = 0.0f;
-        float swingSpeed = 0.0f;
-        float swingRate = 11.0f;
-        float side = 1.0f;
         int seenSamples = 0;
         int overBudget = 0;
         bool halfRes = false;
@@ -149,45 +140,52 @@ vec4 effect(vec2 uv, vec2 pos) {
             return goal + (value - goal) * std::exp(-speed * dt);
         }
 
-        CoverPalette::Colors blended() {
+        CoverPalette::Colors blended(const Scene& scene) {
             CoverPalette::Colors out{};
             for (size_t i = 0; i < out.size(); i++) {
-                out[i] = UiRender::mix(previous[i], target[i], ease(colorMix));
+                out[i] = UiRender::mix(scene.previous[i], scene.target[i], ease(scene.colorMix));
             }
             return out;
         }
 
-        void recolor(const std::string& url, float dt) {
+        void recolor(Scene& scene, const std::string& url, float dt) {
             CoverPalette::Colors wanted = url.empty() ? PLAIN : Covers::ambient(url).palette;
-            if (wanted[0] != 0 && wanted != target) {
-                previous = blended();
-                target = wanted;
-                colorMix = 0.0f;
+            if (!scene.started) {
+                scene.started = true;
+                scene.target = wanted[0] != 0 ? wanted : PLAIN;
+                scene.previous = scene.target;
             }
-            colorMix = std::min(1.0f, colorMix + dt / COLOR_FADE);
+            if (wanted[0] != 0 && wanted != scene.target) {
+                scene.previous = blended(scene);
+                scene.target = wanted;
+                scene.colorMix = 0.0f;
+            }
+            scene.colorMix = std::min(1.0f, scene.colorMix + dt / COLOR_FADE);
         }
 
-        void advance(float dt, bool flowing, const Beat& beat) {
+        void advance(Scene& scene, float dt, bool flowing, const Beat& beat) {
             if (beat.hit) {
                 float strength = std::clamp(beat.strength, 0.0f, 1.0f);
-                kick = std::max(kick, strength);
-                fall = std::clamp(beat.bar * 0.2f, 0.2f, 0.45f);
-                swingRate = std::clamp(22.0f / std::max(0.1f, beat.bar), 9.0f, 15.0f);
-                swingSpeed += side * strength * swingRate / SWING_PEAK;
-                side = -side;
+                scene.kick = std::max(scene.kick, strength);
+                scene.fall = std::clamp(beat.bar * 0.2f, 0.2f, 0.45f);
+                scene.swingRate = std::clamp(22.0f / std::max(0.1f, beat.bar), 9.0f, 15.0f);
+                scene.swingSpeed += scene.side * strength * scene.swingRate / SWING_PEAK;
+                scene.side = -scene.side;
             }
-            kick *= std::exp(-dt / fall);
-            hit = follow(hit, kick, kick > hit ? ATTACK : RELEASE, dt);
+            scene.kick *= std::exp(-dt / scene.fall);
+            scene.hit = follow(scene.hit, scene.kick, scene.kick > scene.hit ? ATTACK : RELEASE, dt);
             float lead = std::clamp(beat.bar * 0.2f, 0.15f, 0.36f);
             float pull = beat.ahead >= 0.0f ? ease(1.0f - beat.ahead / lead) : 0.0f;
-            gather = follow(gather, pull, pull > gather ? LEAD_IN : LEAD_OUT, dt);
+            scene.gather = follow(scene.gather, pull, pull > scene.gather ? LEAD_IN : LEAD_OUT, dt);
             for (float rest = dt; rest > 0.0f; rest -= STEP) {
                 float slice = std::min(rest, STEP);
-                swingSpeed -= (swingRate * swingRate * swing + 2.0f * SWING_DAMPING * swingRate * swingSpeed) * slice;
-                swing += swingSpeed * slice;
+                float pullBack = scene.swingRate * scene.swingRate * scene.swing;
+                float drag = 2.0f * SWING_DAMPING * scene.swingRate * scene.swingSpeed;
+                scene.swingSpeed -= (pullBack + drag) * slice;
+                scene.swing += scene.swingSpeed * slice;
             }
             if (flowing) {
-                flow += (double) dt * (1.0 + (double) (RUSH * hit));
+                scene.flow += (double) dt * (1.0 + (double) (RUSH * scene.hit));
             }
         }
 
@@ -201,33 +199,40 @@ vec4 effect(vec2 uv, vec2 pos) {
         }
     }
 
-    void draw(const std::string& url, float w, float h, float radius, int corners, float dt, bool flowing,
-              const Beat& beat) {
-        static const int slot = ShaderUtil::customSlot("builtin#fluid", SOURCE);
-        recolor(url, dt);
-        advance(dt, flowing, beat);
-        CoverPalette::Colors colors = blended();
+    void draw(Scene& scene, const std::string& url, float w, float h, float radius, int corners, float dt,
+              bool flowing, const Beat& beat) {
+        static const int live = ShaderUtil::customSlot("builtin#fluid", SOURCE);
+        static const int video = ShaderUtil::customSlot("builtin#fluid#video", SOURCE);
+        int slot = scene.video ? video : live;
+        recolor(scene, url, dt);
+        advance(scene, dt, flowing, beat);
+        CoverPalette::Colors colors = blended(scene);
         UiRender::roundRect(0.0f, 0.0f, w, h, radius, colors[4], corners);
         const ShaderUtil::CustomInfo& info = ShaderUtil::customInfo(slot);
         if (info.failed) {
             UiRender::roundRectGradientV(0.0f, 0.0f, w, h, radius, colors[1], colors[4]);
             return;
         }
-        watchCost(info);
+        if (!scene.video) {
+            watchCost(info);
+        }
         ShaderUtil::Custom paint;
         paint.slot = slot;
-        paint.halfRes = halfRes;
+        paint.halfRes = halfRes && !scene.video;
         paint.opacity = std::clamp(UiRender::alphaMul, 0.0f, 1.0f);
         std::copy(colors.begin(), colors.end(), paint.tokens);
         float pixels = (float) std::max(1, UiRender::guiScale());
-        paint.params[0] = (float) std::fmod(flow, FLOW_TURN);
-        paint.params[1] = hit;
-        paint.params[2] = gather;
-        paint.params[3] = std::clamp(GRAIN_PIXELS * UiRender::uiScale * pixels, GRAIN_MIN, GRAIN_MAX) / pixels;
-        paint.params[4] = std::clamp(swing - side * SWING_PULL * gather, -1.3f, 1.3f);
-        paint.params[8] = (float) std::fmod(flow * GRAIN_RATE, 1.0);
-        paint.params[9] = (float) std::fmod(flow * SLOW_LAYER, FLOW_LOOP);
-        paint.params[10] = (float) std::fmod(flow * FAST_LAYER, FLOW_LOOP);
+        paint.params[0] = (float) std::fmod(scene.flow, FLOW_TURN);
+        paint.params[1] = scene.hit;
+        paint.params[2] = scene.gather;
+        float dense = UiRender::uiScale * pixels;
+        float grain = scene.video ? std::clamp(VIDEO_GRAIN_PIXELS * dense, VIDEO_GRAIN_MIN, VIDEO_GRAIN_MAX)
+                                  : std::clamp(GRAIN_PIXELS * dense, GRAIN_MIN, GRAIN_MAX);
+        paint.params[3] = grain / pixels;
+        paint.params[4] = std::clamp(scene.swing - scene.side * SWING_PULL * scene.gather, -1.3f, 1.3f);
+        paint.params[8] = (float) std::fmod(scene.flow * GRAIN_RATE, 1.0);
+        paint.params[9] = (float) std::fmod(scene.flow * SLOW_LAYER, FLOW_LOOP);
+        paint.params[10] = (float) std::fmod(scene.flow * FAST_LAYER, FLOW_LOOP);
         paint.params[11] = GRAIN_TRAVEL * UiRender::uiScale;
         ShaderUtil::Shape shape =
                 ShaderUtil::roundShape(UiRender::transformX(0.0f), UiRender::transformY(0.0f), UiRender::transformW(w),

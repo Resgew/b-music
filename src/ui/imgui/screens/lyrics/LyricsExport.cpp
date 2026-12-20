@@ -6,6 +6,7 @@
 #include "app/music/Lyrics.h"
 #include "app/music/MusicApi.h"
 #include "app/music/MusicSearch.h"
+#include "app/music/SongBeats.h"
 #include "app/player/AudioPitch.h"
 #include "app/player/AudioPulse.h"
 #include "app/player/MediaSession.h"
@@ -22,8 +23,9 @@
 #include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/panel/UiTheme.h"
 #include "ui/imgui/panel/UiWidgets.h"
+#include "ui/imgui/screens/lyrics/LyricsAppearance.h"
+#include "ui/imgui/screens/lyrics/LyricsBackdrop.h"
 #include "ui/imgui/screens/lyrics/LyricsFeed.h"
-#include "ui/imgui/screens/lyrics/LyricsPage.h"
 #include "ui/imgui/screens/lyrics/LyricsView.h"
 #include "ui/imgui/screens/shell/Covers.h"
 #include "ui/imgui/screens/shell/Dialog.h"
@@ -65,6 +67,7 @@ namespace LyricsExport {
         constexpr double STALL_SECONDS = 30.0;
         constexpr double BUDGET_MS = 12.0;
         constexpr float ASSET_WAIT = 8.0f;
+        constexpr float CLOCK_START = 40.0f;
         constexpr size_t QUEUE = 4;
         constexpr int SIZES = 3;
         constexpr int SHORT_SIDES[SIZES] = {720, 1080, 1440};
@@ -111,6 +114,10 @@ namespace LyricsExport {
             AudioPitch::Tracker tracker;
             AudioPulse::Meter meter;
             LyricsFeed::Offline feed;
+            LyricsAppearance::Options look;
+            LyricsBackdrop::Scene backdrop;
+            std::vector<SongBeats::Beat> beats;
+            bool netease = false;
             std::vector<float> scratch;
             std::int64_t next = 0;
             std::int64_t total = 0;
@@ -430,6 +437,14 @@ namespace LyricsExport {
             job->feed.title = song.name;
             job->feed.pulse = &job->meter;
             job->feed.pitch = &job->tracker;
+            job->look = LyricsAppearance::options();
+            job->backdrop.clock = CLOCK_START;
+            job->backdrop.fluid.video = true;
+            job->netease = song.id > 0 && (song.file.empty() || Player::neteaseAudio());
+        }
+
+        const std::vector<SongBeats::Beat>* grid(const Job& work) {
+            return work.look.pulse && work.netease ? SongBeats::grid(work.song.id) : nullptr;
         }
 
         void start() {
@@ -438,6 +453,7 @@ namespace LyricsExport {
                 return;
             }
             prepare(*song, Lyrics::lines());
+            grid(*job);
             int ticket = ++serial;
             if (!song->file.empty()) {
                 std::error_code error;
@@ -548,7 +564,14 @@ namespace LyricsExport {
             float w = (float) work.width / work.scale;
             float h = (float) work.height / work.scale;
             bool portrait = work.options.portrait;
-            LyricsPage::backdrop(work.song.cover, w, h, (float) time + 40.0f);
+            LyricsBackdrop::Source source;
+            source.cover = work.song.cover;
+            source.song = work.song.id;
+            source.beats = work.beats.empty() ? nullptr : &work.beats;
+            source.position = time;
+            source.heard = work.meter.read();
+            source.delta = work.feed.delta;
+            LyricsBackdrop::draw(work.backdrop, source, work.look, w, h, 0.0f, 0);
             if (work.options.motion) {
                 float side = portrait ? 28.0f : MARGIN;
                 float top = portrait ? 72.0f : 36.0f;
@@ -685,6 +708,9 @@ namespace LyricsExport {
         }
 
         bool ready(const Job& work) {
+            if (grid(work) == nullptr && SongBeats::pending(work.song.id)) {
+                return false;
+            }
             if (work.song.cover.empty()) {
                 return true;
             }
@@ -930,6 +956,9 @@ namespace LyricsExport {
             job->waited += ImGui::GetIO().DeltaTime;
             if (!ready(*job) && job->waited < ASSET_WAIT) {
                 return;
+            }
+            if (const std::vector<SongBeats::Beat>* beats = grid(*job)) {
+                job->beats = *beats;
             }
             job->encoder = std::thread(encode, job.get());
             job->stage = Stage::Render;
