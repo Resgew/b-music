@@ -455,7 +455,9 @@ namespace LyricsPage {
             lyrics.push_back(std::make_shared<SeparatorMenuItem>());
             for (const auto& effect : effects) {
                 if (effect.part == Part::Background) {
-                    backgrounds.push_back(effectItem(effect));
+                    backgrounds.push_back(effectItem(effect)->enabledIf([effect] {
+                        return !effect.fluidOnly || options().background == Background::Fluid;
+                    }));
                 } else if (effect.part == Part::Lyrics) {
                     lyrics.push_back(effectItem(effect)->enabledIf([] { return !LyricsView::motion(); }));
                 }

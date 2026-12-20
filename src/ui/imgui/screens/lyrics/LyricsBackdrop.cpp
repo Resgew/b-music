@@ -1,5 +1,6 @@
 #include "ui/imgui/screens/lyrics/LyricsBackdrop.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/screens/lyrics/LyricsFeed.h"
 #include "ui/imgui/screens/shell/Covers.h"
 
 #include <algorithm>
@@ -16,6 +17,19 @@ namespace LyricsBackdrop {
         constexpr float BEAT_GLOW = 0.12f;
         constexpr double BEAT_WINDOW_MS = 150.0;
         constexpr float ART_FADE = 0.8f;
+        constexpr double PITCH_REACH = 0.17;
+        constexpr double TUNE_REACH = 0.3;
+        constexpr int WORD_LEAD_MS = 60;
+        constexpr int WORD_TAIL_MS = 140;
+        constexpr int LINE_MS = 4000;
+        constexpr float LINE_VOICE = 0.85f;
+        constexpr float TUNE_VOICE = 0.7f;
+        constexpr float TUNE_LEVEL = 0.2f;
+        constexpr float LOUD_SPEED = 2.5f;
+        constexpr float LOUD_FADE = 0.012f;
+        constexpr float LOUD_FLOOR = 0.003f;
+        constexpr float LOUD_START = 0.16f;
+        constexpr float LOUD_SPAN = 3.0f;
         constexpr float BLOBS[3][5] = {{0.22f, 0.24f, 0.95f, 0.13f, 0.0f},
                                        {0.78f, 0.74f, 1.05f, 0.11f, 2.1f},
                                        {0.62f, 0.2f, 0.8f, 0.17f, 4.2f}};
@@ -149,13 +163,65 @@ namespace LyricsBackdrop {
         }
     }
 
+    namespace {
+        float sung(const Lyrics::Line& line, int ms) {
+            if (line.credit || line.interlude || ms < line.start - WORD_LEAD_MS) {
+                return 0.0f;
+            }
+            if (line.words.empty()) {
+                int span = line.duration > 0 ? std::min(line.duration, LINE_MS * 2) : LINE_MS;
+                return !line.text.empty() && ms < line.start + span ? LINE_VOICE : 0.0f;
+            }
+            bool active = std::any_of(line.words.begin(), line.words.end(), [ms](const Lyrics::Word& word) {
+                return ms >= word.start - WORD_LEAD_MS && ms < word.start + word.duration + WORD_TAIL_MS;
+            });
+            return active ? 1.0f : 0.0f;
+        }
+
+        void listen(FluidBackground::Cue& cue, const Source& source) {
+            const std::vector<Lyrics::Line>& lines = LyricsFeed::lines();
+            bool known = LyricsFeed::song() == source.song && LyricsFeed::synced() && lines.size() > 1;
+            if (known) {
+                int ms = (int) (source.position * 1000.0);
+                auto after = std::upper_bound(
+                        lines.begin(), lines.end(), ms + WORD_LEAD_MS,
+                        [](int value, const Lyrics::Line& line) { return value < line.start; });
+                for (int back = 0; back < 3 && after != lines.begin(); back++) {
+                    --after;
+                    cue.singing = std::max(cue.singing, sung(*after, ms));
+                }
+            } else if (source.heard.level > TUNE_LEVEL) {
+                cue.singing = TUNE_VOICE;
+            }
+            double reach = known ? PITCH_REACH : TUNE_REACH;
+            float note = 0.0f;
+            if (cue.singing > 0.0f && LyricsFeed::pitch(source.position - reach, source.position + reach, note)) {
+                cue.note = note;
+            }
+        }
+
+        float loudnessSwell(Scene& scene, const Source& source) {
+            float loud = source.heard.loudness;
+            if (source.song != scene.loudSong) {
+                scene.loudSong = source.song;
+                scene.loudness = loud;
+                scene.loudest = LOUD_START;
+            }
+            scene.loudness = approach(scene.loudness, loud, LOUD_SPEED, source.delta);
+            scene.loudest = std::max({scene.loudness, scene.loudest * std::exp(-LOUD_FADE * source.delta), LOUD_FLOOR});
+            float below = 20.0f * std::log10(std::max(scene.loudness, 1e-5f) / scene.loudest);
+            return std::clamp(1.0f + below / LOUD_SPAN, -1.0f, 1.0f);
+        }
+    }
+
     void draw(Scene& scene, const Source& source, const LyricsAppearance::Options& options, float w, float h,
               float radius, int corners) {
         float dt = source.delta;
         if (options.motion) {
             scene.clock += dt;
         }
-        FluidBackground::Beat cue = follow(scene, source, options);
+        FluidBackground::Cue cue;
+        cue.beat = follow(scene, source, options);
         scene.kick = options.pulse ? approach(scene.kick, 0.0f, BEAT_FALL, dt) : 0.0f;
         scene.pulse =
                 options.pulse ? approach(scene.pulse, scene.kick, scene.kick > scene.pulse ? 30.0f : 10.0f, dt) : 0.0f;
@@ -165,6 +231,15 @@ namespace LyricsBackdrop {
             return;
         }
         if (options.background == LyricsAppearance::Background::Fluid) {
+            if (options.voice && source.playing) {
+                listen(cue, source);
+            }
+            if (options.glint && source.playing) {
+                cue.treble = std::pow(std::clamp(source.heard.bands[AudioPulse::BANDS - 1], 0.0f, 1.0f), 1.5f);
+            }
+            if (options.swell && source.playing) {
+                cue.swell = loudnessSwell(scene, source);
+            }
             FluidBackground::draw(scene.fluid, source.cover, w, h, radius, corners, dt, options.motion, cue);
             UiRender::roundRectGradientV(0.0f, 0.0f, w, h, radius, 0x08000000u, 0x4C000000u);
             return;

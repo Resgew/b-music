@@ -13,6 +13,7 @@ namespace AudioPulse {
         float strength = 0.0f;
         std::uint32_t beats = 0;
         float tempo = 0.0f;
+        float loudness = 0.0f;
     };
 
     struct Core;

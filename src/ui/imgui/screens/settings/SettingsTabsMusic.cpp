@@ -36,6 +36,15 @@ namespace SettingsScreen::detail {
             if (sv == "lyricBackgroundPulse") {
                 return "背景 节拍 跳动 律动 pulse beat";
             }
+            if (sv == "lyricBackgroundVoice") {
+                return "背景 流体 沙面 沙纹 歌声 人声 音高 起伏 voice pitch";
+            }
+            if (sv == "lyricBackgroundGlint") {
+                return "背景 流体 沙粒 高音 闪光 treble glint";
+            }
+            if (sv == "lyricBackgroundSwell") {
+                return "背景 流体 音量 响度 亮度 流速 volume loudness";
+            }
             if (sv == "lyricWordHighlight") {
                 return "逐字 逐字歌词 卡拉OK 高亮 word highlight";
             }
@@ -59,7 +68,11 @@ namespace SettingsScreen::detail {
                 rows.push_back(Row::toggle(
                         std::string("settings#") + effect.key, effect.label,
                         [effect] { return LyricsAppearance::options().*effect.value; },
-                        [effect](bool on) { LyricsAppearance::setEffect(effect, on); }, effectKeywords(effect.key)));
+                        [effect](bool on) { LyricsAppearance::setEffect(effect, on); }, effectKeywords(effect.key),
+                        [effect] {
+                            return !effect.fluidOnly ||
+                                    LyricsAppearance::options().background == LyricsAppearance::Background::Fluid;
+                        }));
             }
         }
 

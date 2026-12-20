@@ -36,6 +36,9 @@ namespace LyricsBackdrop {
         std::int64_t gridSong = 0;
         std::ptrdiff_t gridBeat = -1;
         float barSeconds = 2.0f;
+        std::int64_t loudSong = -1;
+        float loudness = 0.0f;
+        float loudest = 0.0f;
     };
 
     void draw(Scene& scene, const Source& source, const LyricsAppearance::Options& options, float w, float h,

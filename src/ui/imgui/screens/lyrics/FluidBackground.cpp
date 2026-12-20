@@ -12,7 +12,7 @@ namespace FluidBackground {
 
     namespace {
         constexpr const char* SOURCE = R"GLSL(
-uniform vec4 u_params[3];
+uniform vec4 u_params[4];
 
 vec2 rand2(vec2 p) {
     vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
@@ -57,7 +57,16 @@ vec3 mesh(vec2 q, float t) {
     return sum / max(total, 1e-5);
 }
 
+float glint(vec2 at, float t) {
+    vec2 r = rand2(floor(at) + 71.0);
+    return smoothstep(0.986, 0.998, r.y) * pow(0.5 + 0.5 * sin(60.0 * r.x + 7.0 * t), 4.0);
+}
+
 vec4 effect(vec2 uv, vec2 pos) {
+    float voice = u_params[1].y;
+    float rise = u_params[1].z;
+    float sheen = u_params[3].x;
+    float swell = u_params[3].y;
     float t = u_params[0].x;
     float hit = u_params[0].y;
     float gather = u_params[0].z;
@@ -77,7 +86,9 @@ vec4 effect(vec2 uv, vec2 pos) {
     vec2 grain = (mix(one, two, blend) - 0.5) / sqrt(blend * blend + (1.0 - blend) * (1.0 - blend));
 
     float scatter = 0.06 + 0.035 * hit;
-    vec2 q = fold(p + grain * scatter, t, 1.0 + 0.22 * hit);
+    vec2 loose = p + grain * scatter;
+    vec2 q = fold(loose, t, 1.0 + 0.22 * hit + 0.16 * rise);
+    q += vec2(0.824, 0.567) * rise * (0.24 + 0.09 * sin(1.6 * q.x - 2.3 * q.y + 0.2 * t));
     float bend = 2.2 * q.y + 1.1 * sin(1.9 * q.y - 0.2 * t);
     float layers = sin(3.1 * (3.2 * q.x + bend) + 1.3 * sin(1.3 * q.x - 2.1 * q.y));
     layers /= sqrt(0.3 + layers * layers);
@@ -91,11 +102,17 @@ vec4 effect(vec2 uv, vec2 pos) {
     layer += 0.5 * strand(vec2(across * 15.0 + 9.0, along * 0.9 - u_params[2].z));
     float light = 0.36 * smoothstep(0.3, 1.0, dune) - 0.32 * smoothstep(0.2, 1.0, -dune);
     light += layer * (0.26 + 0.2 * hit);
-    light += 0.24 * hit - 0.08 * gather + 0.3 * layers * slip;
+    light += 0.24 * hit - 0.08 * gather + 0.3 * layers * slip + 0.15 * swell;
+    light += voice * (0.2 * smoothstep(-0.2, 1.0, dune) - 0.04) + 0.12 * rise;
     light += 0.3 * grain.x;
     color *= max(0.05, 1.0 + light);
     float gray = dot(color, vec3(0.2126, 0.7152, 0.0722));
-    color = max(vec3(0.0), mix(vec3(gray), color, 1.12 + 0.1 * hit));
+    color = max(vec3(0.0), mix(vec3(gray), color, 1.12 + 0.1 * hit + 0.18 * swell + 0.08 * voice));
+    if (sheen > 0.001) {
+        float spark = glint((pos - drift * travel * (phase - 0.5)) / (size * 1.7), t) * (1.0 - blend);
+        spark += glint((pos - drift * travel * (later - 0.5)) / (size * 1.7) + 19.0, t) * blend;
+        color += spark * sheen * (color * 5.0 + 0.12) * (0.55 + 0.45 * smoothstep(-0.4, 0.8, dune));
+    }
     return vec4(sqrt(min(color, vec3(1.0))), 1.0);
 }
 )GLSL";
@@ -124,6 +141,16 @@ vec4 effect(vec2 uv, vec2 pos) {
         constexpr float SWING_PEAK = 0.62f;
         constexpr float SWING_PULL = 0.16f;
         constexpr float STEP = 1.0f / 240.0f;
+        constexpr float NOTE_SPAN = 8.0f;
+        constexpr float RISE_RATE = 6.5f;
+        constexpr float REST_RATE = 2.5f;
+        constexpr float CENTRE_SPEED = 0.12f;
+        constexpr float VOICE_RISE = 4.0f;
+        constexpr float VOICE_FALL = 1.6f;
+        constexpr float SHEEN_RISE = 45.0f;
+        constexpr float SHEEN_FALL = 6.0f;
+        constexpr float SWELL_SPEED = 2.0f;
+        constexpr float SWELL_FLOW = 0.7f;
         constexpr float BUDGET_MS = 4.0f;
         constexpr int OVER_FRAMES = 30;
 
@@ -163,6 +190,27 @@ vec4 effect(vec2 uv, vec2 pos) {
             scene.colorMix = std::min(1.0f, scene.colorMix + dt / COLOR_FADE);
         }
 
+        void sing(Scene& scene, float dt, const Cue& cue) {
+            bool singing = cue.singing > 0.0f;
+            if (singing && cue.note > 0.0f) {
+                if (scene.centre <= 0.0f) {
+                    scene.centre = cue.note;
+                }
+                scene.centre = follow(scene.centre, cue.note, CENTRE_SPEED, dt);
+                scene.lift = std::tanh((cue.note - scene.centre) / NOTE_SPAN);
+            }
+            float goal = singing ? scene.lift : 0.0f;
+            float rate = singing ? RISE_RATE : REST_RATE;
+            for (float rest = dt; rest > 0.0f; rest -= STEP) {
+                float slice = std::min(rest, STEP);
+                scene.riseSpeed += (rate * rate * (goal - scene.rise) - 2.0f * rate * scene.riseSpeed) * slice;
+                scene.rise += scene.riseSpeed * slice;
+            }
+            scene.voice = follow(scene.voice, cue.singing, cue.singing > scene.voice ? VOICE_RISE : VOICE_FALL, dt);
+            scene.sheen = follow(scene.sheen, cue.treble, cue.treble > scene.sheen ? SHEEN_RISE : SHEEN_FALL, dt);
+            scene.swell = follow(scene.swell, cue.swell, SWELL_SPEED, dt);
+        }
+
         void advance(Scene& scene, float dt, bool flowing, const Beat& beat) {
             if (beat.hit) {
                 float strength = std::clamp(beat.strength, 0.0f, 1.0f);
@@ -185,7 +233,7 @@ vec4 effect(vec2 uv, vec2 pos) {
                 scene.swing += scene.swingSpeed * slice;
             }
             if (flowing) {
-                scene.flow += (double) dt * (1.0 + (double) (RUSH * scene.hit));
+                scene.flow += (double) dt * (double) (1.0f + SWELL_FLOW * scene.swell + RUSH * scene.hit);
             }
         }
 
@@ -200,12 +248,13 @@ vec4 effect(vec2 uv, vec2 pos) {
     }
 
     void draw(Scene& scene, const std::string& url, float w, float h, float radius, int corners, float dt,
-              bool flowing, const Beat& beat) {
+              bool flowing, const Cue& cue) {
         static const int live = ShaderUtil::customSlot("builtin#fluid", SOURCE);
         static const int video = ShaderUtil::customSlot("builtin#fluid#video", SOURCE);
         int slot = scene.video ? video : live;
         recolor(scene, url, dt);
-        advance(scene, dt, flowing, beat);
+        sing(scene, dt, cue);
+        advance(scene, dt, flowing, cue.beat);
         CoverPalette::Colors colors = blended(scene);
         UiRender::roundRect(0.0f, 0.0f, w, h, radius, colors[4], corners);
         const ShaderUtil::CustomInfo& info = ShaderUtil::customInfo(slot);
@@ -230,10 +279,14 @@ vec4 effect(vec2 uv, vec2 pos) {
                                   : std::clamp(GRAIN_PIXELS * dense, GRAIN_MIN, GRAIN_MAX);
         paint.params[3] = grain / pixels;
         paint.params[4] = std::clamp(scene.swing - scene.side * SWING_PULL * scene.gather, -1.3f, 1.3f);
+        paint.params[5] = scene.voice;
+        paint.params[6] = scene.rise;
         paint.params[8] = (float) std::fmod(scene.flow * GRAIN_RATE, 1.0);
         paint.params[9] = (float) std::fmod(scene.flow * SLOW_LAYER, FLOW_LOOP);
         paint.params[10] = (float) std::fmod(scene.flow * FAST_LAYER, FLOW_LOOP);
         paint.params[11] = GRAIN_TRAVEL * UiRender::uiScale;
+        paint.params[12] = scene.sheen;
+        paint.params[13] = scene.swell;
         ShaderUtil::Shape shape =
                 ShaderUtil::roundShape(UiRender::transformX(0.0f), UiRender::transformY(0.0f), UiRender::transformW(w),
                                        UiRender::transformW(h), UiRender::transformW(radius), corners);
