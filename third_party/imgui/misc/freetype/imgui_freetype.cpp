@@ -48,6 +48,7 @@
 #include FT_GLYPH_H             // <freetype/ftglyph.h>
 #include FT_SIZES_H             // <freetype/ftsizes.h>
 #include FT_SYNTHESIS_H         // <freetype/ftsynth.h>
+#include FT_MULTIPLE_MASTERS_H  // <freetype/ftmm.h>
 #include FT_LCD_FILTER_H        // <freetype/ftlcdfil.h> [b-launcher]
 
 // Handle LunaSVG and PlutoSVG
@@ -182,8 +183,35 @@ bool ImGui_ImplFreeType_FontSrcData::InitFont(FT_Library ft_library, ImFontConfi
     if (error != 0)
         return false;
 
+    unsigned int custom_weight = (src->FontLoaderFlags >> 16) & 0xFFFFu;
+    if (custom_weight > 0 && (src->FontNo >> 16) == 0 && FT_HAS_MULTIPLE_MASTERS(FtFace))
+    {
+        FT_MM_Var* axes = nullptr;
+        if (FT_Get_MM_Var(FtFace, &axes) == 0 && axes != nullptr)
+        {
+            if (axes->num_axis > 0 && axes->num_axis <= 32)
+            {
+                FT_Fixed coords[32];
+                bool has_wght = false;
+                for (FT_UInt i = 0; i < axes->num_axis; i++)
+                {
+                    coords[i] = axes->axis[i].def;
+                    if (axes->axis[i].tag == FT_MAKE_TAG('w', 'g', 'h', 't'))
+                    {
+                        FT_Fixed wanted = (FT_Fixed)custom_weight * 65536;
+                        coords[i] = ImClamp(wanted, axes->axis[i].minimum, axes->axis[i].maximum);
+                        has_wght = true;
+                    }
+                }
+                if (has_wght)
+                    FT_Set_Var_Design_Coordinates(FtFace, axes->num_axis, coords);
+            }
+            FT_Done_MM_Var(ft_library, axes);
+        }
+    }
+
     // Convert to FreeType flags (NB: Bold and Oblique are processed separately)
-    UserFlags = (ImGuiFreeTypeLoaderFlags)(src->FontLoaderFlags | extra_font_loader_flags);
+    UserFlags = (ImGuiFreeTypeLoaderFlags)((src->FontLoaderFlags & 0xFFFFu) | (extra_font_loader_flags & 0xFFFFu));
 
     LoadFlags = 0;
     if ((UserFlags & ImGuiFreeTypeLoaderFlags_Bitmap) == 0)

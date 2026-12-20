@@ -240,8 +240,10 @@ namespace FontPicker {
                     continue;
                 }
                 const FontCatalog::Style& style = family->styles[(size_t) i];
-                bool selected = picked.file == style.file && picked.face == style.face &&
-                        picked.weight == style.weight && picked.style == style.name;
+                bool sameFace = picked.face == style.face ||
+                        ((picked.face >> 16) == 0 && (picked.face & 0xFFFF) == (style.face & 0xFFFF));
+                bool selected = picked.file == style.file && sameFace && picked.weight == style.weight &&
+                        picked.style == style.name;
                 if (row("fontPicker#style#" + std::to_string(i), style.name, x, rowY, rowW, selected, inside) &&
                     !selected) {
                     choose(*family, style);
