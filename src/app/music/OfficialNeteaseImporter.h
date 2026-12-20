@@ -27,6 +27,7 @@ namespace OfficialNeteaseImporter {
 
     struct ImportResult {
         bool available = false;
+        bool missingOfficialClient = false;
         std::vector<OfficialTrack> tracks;
         int libraryTrackCount = 0;
         int offlineTrackCount = 0;
@@ -35,6 +36,7 @@ namespace OfficialNeteaseImporter {
 
     struct DetectedDir {
         std::filesystem::path dir;
+        bool missingOfficialClient = false;
         int matchedOffline = 0;
         int totalOffline = 0;
         int libraryInDir = 0;
@@ -44,9 +46,15 @@ namespace OfficialNeteaseImporter {
     struct DirValidation {
         std::filesystem::path effectiveDir;
         std::filesystem::path detectedDir;
+        bool missingOfficialClient = false;
         bool usedDetectedFallback = false;
         std::string warning;
         std::string error;
+    };
+
+    struct ResolveAndLoadResult {
+        DirValidation validation;
+        ImportResult import;
     };
 
     std::filesystem::path officialLibraryDirectory();
@@ -54,4 +62,5 @@ namespace OfficialNeteaseImporter {
     DetectedDir detectDownloadDirectory();
     DirValidation resolveDownloadDirectory(const std::filesystem::path& configuredDir);
     ImportResult load(const std::filesystem::path& downloadDir);
+    ResolveAndLoadResult resolveAndLoad(const std::filesystem::path& configuredDir);
 }

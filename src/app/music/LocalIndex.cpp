@@ -540,16 +540,16 @@ namespace LocalIndex {
             }
             std::uint64_t seq = ++mutationSeq_;
             enqueue([key = std::move(key), seq](LocalDatabase::Db& db) {
-                bool changed = false;
-                if (db.isOpen()) {
-                    changed = db.markPathAvailable(key, false);
+                if (!db.isOpen()) {
+                    completeMutationWithoutSnapshot(seq);
+                    return;
+                }
+                if (!db.markPathAvailable(key, false)) {
+                    reportMutationFailure(seq, "更新本地文件可用性失败", db.lastError());
+                    return;
                 }
                 workerAppliedMutationSeq_ = std::max(workerAppliedMutationSeq_, seq);
-                if (changed) {
-                    publishSnapshot(db, false);
-                } else {
-                    completeMutationWithoutSnapshot(seq);
-                }
+                publishSnapshot(db, false);
             });
         }
 

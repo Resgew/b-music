@@ -88,13 +88,23 @@ namespace Player {
         std::string activeLocalFile;
         double hijackStartAt = 0.0;
         bool cloudFallbackTried = false;
+        struct CachedDownloadItem {
+            std::string path;
+            int quality = 0;
+            std::int64_t durationMs = 0;
+            int bitrateKbps = 0;
+        };
+
         std::unordered_set<std::string> failedLocalPaths;
+        std::uint64_t failedLocalPathsRev = 0;
         std::uint64_t dlCacheRev = 0;
+        std::uint64_t dlCacheFailedRev = 0;
         int dlCacheIndexRev = -1;
         bool dlCacheIndexAvail = false;
         bool dlCacheValid = false;
         std::unordered_set<std::int64_t> dlDoneSongs;
         std::unordered_set<std::int64_t> dlUnindexedSongs;
+        std::unordered_map<std::int64_t, std::vector<CachedDownloadItem>> dlUnindexedBySong;
         double heard = 0.0;
         double heardAt = 0.0;
         bool announced = false;
@@ -225,8 +235,8 @@ namespace Player {
                 return;
             }
             std::string key = LocalDatabase::normalizePathKey(path);
-            if (!key.empty()) {
-                failedLocalPaths.insert(std::move(key));
+            if (!key.empty() && failedLocalPaths.insert(std::move(key)).second) {
+                failedLocalPathsRev++;
             }
         }
 
@@ -234,11 +244,14 @@ namespace Player {
             std::uint64_t rev = Downloads::revision();
             int idxRev = LocalIndex::revision();
             bool idxAvail = LocalIndex::available();
-            if (dlCacheValid && dlCacheRev == rev && dlCacheIndexRev == idxRev && dlCacheIndexAvail == idxAvail) {
+            if (dlCacheValid && dlCacheRev == rev && dlCacheFailedRev == failedLocalPathsRev &&
+                dlCacheIndexRev == idxRev && dlCacheIndexAvail == idxAvail) {
                 return;
             }
             dlDoneSongs.clear();
             dlUnindexedSongs.clear();
+            dlUnindexedBySong.clear();
+            std::unordered_map<std::int64_t, std::vector<const Downloads::Task*>> grouped;
             for (const Downloads::Task& task : Downloads::tasks()) {
                 if (task.state != Downloads::State::Done || task.song.id <= 0 || task.path.empty()) {
                     continue;
@@ -246,12 +259,54 @@ namespace Player {
                 dlDoneSongs.insert(task.song.id);
                 if (!(idxAvail && LocalIndex::findByPath(task.path).has_value())) {
                     dlUnindexedSongs.insert(task.song.id);
+                    if (!isLocalPathFailed(task.path)) {
+                        grouped[task.song.id].push_back(&task);
+                    }
                 }
             }
+            for (auto& [songId, tasks] : grouped) {
+                std::sort(tasks.begin(), tasks.end(),
+                          [](const Downloads::Task* a, const Downloads::Task* b) { return betterDownloadTask(*a, *b); });
+                std::vector<CachedDownloadItem> items;
+                items.reserve(tasks.size());
+                for (const Downloads::Task* task : tasks) {
+                    CachedDownloadItem item;
+                    item.path = task->path;
+                    item.quality = task->quality;
+                    item.durationMs = task->song.durationMs;
+                    item.bitrateKbps = estimatedDownloadBitrate(*task);
+                    items.push_back(std::move(item));
+                }
+                dlUnindexedBySong.emplace(songId, std::move(items));
+            }
             dlCacheRev = rev;
+            dlCacheFailedRev = failedLocalPathsRev;
             dlCacheIndexRev = idxRev;
             dlCacheIndexAvail = idxAvail;
             dlCacheValid = true;
+        }
+
+        bool canDownloadFallbackDirectly(std::int64_t songId, Quality targetQuality, LocalHijackMode mode) {
+            if (songId <= 0 || mode == LocalHijackMode::Off || mode == LocalHijackMode::FallbackOnly) {
+                return false;
+            }
+            if (LocalIndex::available() && LocalIndex::hasLocal(songId)) {
+                return false;
+            }
+            refreshDownloadCache();
+            auto it = dlUnindexedBySong.find(songId);
+            if (it == dlUnindexedBySong.end()) {
+                return false;
+            }
+            for (const CachedDownloadItem& item : it->second) {
+                if (mode == LocalHijackMode::Always) {
+                    return true;
+                }
+                if (mode == LocalHijackMode::QualityMatch && item.quality >= (int) targetQuality) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         bool hasAnyDownload(std::int64_t songId) {
@@ -299,42 +354,29 @@ namespace Player {
             if (LocalIndex::available() && LocalIndex::hasLocal(songId)) {
                 return std::nullopt;
             }
-            std::vector<const Downloads::Task*> candidates;
-            for (const Downloads::Task& task : Downloads::tasks()) {
-                if (task.state != Downloads::State::Done || task.song.id != songId || task.path.empty()) {
-                    continue;
-                }
-                if (isLocalPathFailed(task.path)) {
-                    continue;
-                }
-                if (LocalIndex::available() && LocalIndex::findByPath(task.path).has_value()) {
-                    continue;
-                }
-                if (mode == LocalHijackMode::QualityMatch && !cloudUnavailableOrTrial &&
-                    task.quality < (int) targetQuality) {
-                    continue;
-                }
-                candidates.push_back(&task);
-            }
-            if (candidates.empty()) {
+            refreshDownloadCache();
+            auto it = dlUnindexedBySong.find(songId);
+            if (it == dlUnindexedBySong.end()) {
                 return std::nullopt;
             }
-            std::sort(candidates.begin(), candidates.end(),
-                      [](const Downloads::Task* a, const Downloads::Task* b) { return betterDownloadTask(*a, *b); });
             std::error_code ec;
-            for (const Downloads::Task* task : candidates) {
-                if (verifyDisk && !std::filesystem::is_regular_file(Text::toPath(task->path), ec)) {
+            for (const CachedDownloadItem& item : it->second) {
+                if (mode == LocalHijackMode::QualityMatch && !cloudUnavailableOrTrial &&
+                    item.quality < (int) targetQuality) {
+                    continue;
+                }
+                if (verifyDisk && !std::filesystem::is_regular_file(Text::toPath(item.path), ec)) {
                     continue;
                 }
                 LocalIndex::HijackMatch match;
                 match.songId = songId;
-                match.path = task->path;
-                match.qualityLevel = std::clamp(task->quality, 0, QUALITY_COUNT - 1);
+                match.path = item.path;
+                match.qualityLevel = std::clamp(item.quality, 0, QUALITY_COUNT - 1);
                 match.qualityLabel = LocalIndex::formatQualityLabel(match.qualityLevel);
                 match.sourceKind = LocalDatabase::SourceKind::OwnDownload;
                 match.bindSource = LocalDatabase::BindSource::OwnDownload;
-                match.durationMs = task->song.durationMs;
-                match.bitrateKbps = estimatedDownloadBitrate(*task);
+                match.durationMs = item.durationMs;
+                match.bitrateKbps = item.bitrateKbps;
                 return match;
             }
             return std::nullopt;
@@ -1535,7 +1577,7 @@ namespace Player {
                 bool nextDirectLocal = !nextSong.file.empty() ||
                         LocalIndex::canHijackDirectly(nextSong.id, preferred, toHijackPolicy(hijackMode),
                                                       &failedLocalPaths) ||
-                        resolveDownloadFallback(nextSong.id, preferred, hijackMode, false, false).has_value();
+                        canDownloadFallbackDirectly(nextSong.id, preferred, hijackMode);
                 if (!nextDirectLocal && (SongRights::pending(nextSong) || copyrightLocked(nextSong))) {
                     target.reset();
                 }
@@ -1617,10 +1659,13 @@ namespace Player {
                                                   LOCAL_HIJACK_MODE_COUNT - 1);
         hijackReportEnabled = data.value("localHijackReport", true);
         failedLocalPaths.clear();
+        failedLocalPathsRev = 0;
+        dlCacheFailedRev = 0;
         cloudFallbackTried = false;
         dlCacheValid = false;
         dlDoneSongs.clear();
         dlUnindexedSongs.clear();
+        dlUnindexedBySong.clear();
         balanceEnabled = data.value("volumeBalance", false);
         outputName = data.value("outputDevice", std::string());
         playMode = (Mode) std::clamp(data.value("playMode", (int) Mode::Loop), 0, MODE_COUNT - 1);
@@ -1690,10 +1735,13 @@ namespace Player {
         hijackedPath.clear();
         activeLocalFile.clear();
         failedLocalPaths.clear();
+        failedLocalPathsRev = 0;
+        dlCacheFailedRev = 0;
         cloudFallbackTried = false;
         dlCacheValid = false;
         dlDoneSongs.clear();
         dlUnindexedSongs.clear();
+        dlUnindexedBySong.clear();
         MediaSession::reap(true);
         AudioOutput::close();
         status = State::Idle;
@@ -1953,6 +2001,7 @@ namespace Player {
         release();
         hijackedNow = false;
         hijackedPath.clear();
+        activeLocalFile.clear();
         list.clear();
         shuffled.clear();
         at = 0;

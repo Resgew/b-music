@@ -189,6 +189,9 @@ namespace PlayerBar {
             if (Player::hijacked()) {
                 return true;
             }
+            if (!Player::activeLocalPath().empty()) {
+                return true;
+            }
             const MusicSearch::Song* song = Player::current();
             return song != nullptr && !song->file.empty();
         }

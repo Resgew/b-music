@@ -61,6 +61,7 @@ namespace LocalMusic {
             std::vector<Track> tracks;
             LocalIndex::ScanCommit commit;
             SyncStats stats;
+            std::string officialDirKey;
         };
 
         std::vector<MusicSearch::Song> shownSongs;
@@ -85,10 +86,12 @@ namespace LocalMusic {
         bool pendingIncludeOfficial = false;
         bool pendingForceOfficial = false;
         bool activeIncludeFolders = false;
+        bool activeIncludeOfficial = false;
         bool activeOfficialSync = false;
         std::string officialSyncNoticeId;
         std::string cachedDetectedOfficialDir;
         std::string lastOfficialWarning;
+        std::string lastOfficialError;
 
         std::string lower(std::string text) {
             std::transform(text.begin(), text.end(), text.begin(),
@@ -335,6 +338,95 @@ namespace LocalMusic {
             }
         }
 
+        std::string normalizeDirKey(const std::filesystem::path& dir) {
+            std::string key = LocalDatabase::normalizePathKey(dir.lexically_normal().make_preferred());
+            while (key.size() > 1 && (key.back() == '\\' || key.back() == '/')) {
+                if (key.size() == 3 && key[1] == ':') {
+                    break;
+                }
+                key.pop_back();
+            }
+            return key;
+        }
+
+        bool isUnderDirectory(const std::string& fileKey, const std::string& dirKey) {
+            if (fileKey.empty() || dirKey.empty() || fileKey.size() <= dirKey.size()) {
+                return false;
+            }
+            if (fileKey.compare(0, dirKey.size(), dirKey) != 0) {
+                return false;
+            }
+            if (dirKey.back() == '\\' || dirKey.back() == '/') {
+                return true;
+            }
+            char sep = fileKey[dirKey.size()];
+            return sep == '\\' || sep == '/';
+        }
+
+        bool songsDiffer(const MusicSearch::Song& a, const MusicSearch::Song& b) {
+            return a.id != b.id || a.name != b.name || a.artists != b.artists || a.artistIds != b.artistIds ||
+                    a.artistNames != b.artistNames || a.translation != b.translation || a.album != b.album ||
+                    a.albumId != b.albumId || a.mvId != b.mvId || a.cover != b.cover ||
+                    a.durationMs != b.durationMs || a.vip != b.vip || a.file != b.file;
+        }
+
+        bool mergeOfficialTracksIntoShown(std::vector<Track>& tracks, const std::string& officialDirKey,
+                                          const std::unordered_set<std::string>& presentPathKeys) {
+            bool changed = false;
+            std::error_code ec;
+            if (!officialDirKey.empty()) {
+                size_t keep = 0;
+                size_t total = std::min({shownSongs.size(), shownSizes.size(), shownPathKeys.size()});
+                for (size_t i = 0; i < total; i++) {
+                    const std::string& key = shownPathKeys[i];
+                    if (isUnderDirectory(key, officialDirKey) && presentPathKeys.find(key) == presentPathKeys.end() &&
+                        !std::filesystem::is_regular_file(Text::toPath(shownSongs[i].file), ec)) {
+                        changed = true;
+                        continue;
+                    }
+                    if (keep != i) {
+                        shownSongs[keep] = std::move(shownSongs[i]);
+                        shownSizes[keep] = shownSizes[i];
+                        shownPathKeys[keep] = std::move(shownPathKeys[i]);
+                    }
+                    keep++;
+                }
+                if (keep < total) {
+                    shownSongs.resize(keep);
+                    shownSizes.resize(keep);
+                    shownPathKeys.resize(keep);
+                }
+            }
+
+            std::unordered_map<std::string, size_t> indexByKey;
+            indexByKey.reserve(shownPathKeys.size());
+            for (size_t i = 0; i < shownPathKeys.size(); i++) {
+                indexByKey[shownPathKeys[i]] = i;
+            }
+            for (Track& track : tracks) {
+                auto found = indexByKey.find(track.pathKey);
+                if (found != indexByKey.end()) {
+                    size_t idx = found->second;
+                    if (songsDiffer(shownSongs[idx], track.song)) {
+                        shownSongs[idx] = std::move(track.song);
+                        changed = true;
+                    }
+                    if (idx < shownSizes.size() && shownSizes[idx] != track.size) {
+                        shownSizes[idx] = track.size;
+                        changed = true;
+                    }
+                } else {
+                    std::string key = track.pathKey;
+                    indexByKey[key] = shownSongs.size();
+                    shownSongs.push_back(std::move(track.song));
+                    shownSizes.push_back(track.size);
+                    shownPathKeys.push_back(std::move(key));
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+
         Outcome scan(const std::vector<std::string>& keys,
                      const std::unordered_map<std::string, LocalIndex::IndexedFile>& dbSnapshot,
                      const std::filesystem::path& configuredOfficialPath, bool includeOfficial, bool includeFolders) {
@@ -344,19 +436,22 @@ namespace LocalMusic {
             OfficialNeteaseImporter::ImportResult official;
             std::filesystem::path effectiveOfficialDir;
             if (includeOfficial) {
-                OfficialNeteaseImporter::DirValidation resolved =
-                        OfficialNeteaseImporter::resolveDownloadDirectory(configuredOfficialPath);
-                out.stats.detectedOfficialDir = Text::fromPath(resolved.detectedDir);
-                out.stats.officialWarning = resolved.warning;
-                if (!resolved.effectiveDir.empty()) {
-                    effectiveOfficialDir = std::move(resolved.effectiveDir);
-                    official = OfficialNeteaseImporter::load(effectiveOfficialDir);
+                OfficialNeteaseImporter::ResolveAndLoadResult bundle =
+                        OfficialNeteaseImporter::resolveAndLoad(configuredOfficialPath);
+                out.stats.detectedOfficialDir = Text::fromPath(bundle.validation.detectedDir);
+                out.stats.officialWarning = bundle.validation.warning;
+                out.stats.officialClientMissing =
+                        bundle.validation.missingOfficialClient || bundle.import.missingOfficialClient;
+                if (!bundle.validation.effectiveDir.empty()) {
+                    effectiveOfficialDir = std::move(bundle.validation.effectiveDir);
+                    out.officialDirKey = normalizeDirKey(effectiveOfficialDir);
+                    official = std::move(bundle.import);
                     out.stats.officialAvailable = official.available;
-                    out.stats.officialError = official.error;
+                    out.stats.officialError = !official.error.empty() ? official.error : bundle.validation.error;
                 } else {
                     out.stats.officialAvailable = false;
-                    out.stats.officialError = !resolved.error.empty()
-                            ? resolved.error
+                    out.stats.officialError = !bundle.validation.error.empty()
+                            ? bundle.validation.error
                             : std::string("未能自动识别网易云官方下载目录，请在设置中手动指定");
                 }
             }
@@ -787,6 +882,7 @@ namespace LocalMusic {
             busy = true;
             counted = 0;
             activeIncludeFolders = includeFolders;
+            activeIncludeOfficial = includeOfficial;
             activeOfficialSync = explicitOfficialSync;
             pendingIncludeFolders = false;
             pendingIncludeOfficial = false;
@@ -866,16 +962,23 @@ namespace LocalMusic {
         }
 
         bool wasIncludeFolders = activeIncludeFolders;
+        bool wasIncludeOfficial = activeIncludeOfficial;
         bool wasOfficialSync = activeOfficialSync;
         activeIncludeFolders = false;
+        activeIncludeOfficial = false;
         activeOfficialSync = false;
         result->commit.forceCloudSync = wasOfficialSync;
+
+        std::unordered_set<std::string> presentPathKeys;
+        if (!wasIncludeFolders && done && wasIncludeOfficial) {
+            presentPathKeys = result->commit.presentPathKeys;
+        }
 
         LocalIndex::commitScan(std::move(result->commit));
         lastIndexRevision = scanBaseRevision;
         currentStats = result->stats;
 
-        if (!currentStats.detectedOfficialDir.empty()) {
+        if (wasIncludeOfficial) {
             cachedDetectedOfficialDir = currentStats.detectedOfficialDir;
         }
         if (!currentStats.officialWarning.empty() &&
@@ -920,6 +1023,17 @@ namespace LocalMusic {
             }
             done = true;
             changes++;
+        } else if (done && wasIncludeOfficial) {
+            bool merged = mergeOfficialTracksIntoShown(result->tracks, result->officialDirKey, presentPathKeys);
+            bool updated = false;
+            bool added = false;
+            if (LocalIndex::ready() && LocalIndex::revision() != lastIndexRevision) {
+                updated = applyIndexOverlay();
+                added = appendMissingOwnDownloads();
+            }
+            if (merged || updated || added) {
+                changes++;
+            }
         } else if (done && LocalIndex::ready() && LocalIndex::revision() != lastIndexRevision) {
             bool updated = applyIndexOverlay();
             bool added = appendMissingOwnDownloads();
@@ -932,19 +1046,30 @@ namespace LocalMusic {
             if (!officialSyncNoticeId.empty()) {
                 int officialTotal = currentStats.officialFiles + currentStats.embedded163Files;
                 if (!currentStats.officialError.empty()) {
+                    lastOfficialError = currentStats.officialError;
                     std::string prefix = currentStats.officialAvailable ? "官方下载库读取异常：" : "同步官方下载库失败：";
                     Notices::finish(officialSyncNoticeId, Notices::Kind::Failed, prefix + currentStats.officialError,
                                     5000);
                 } else if (officialTotal > 0) {
+                    lastOfficialError.clear();
                     std::string message = "已识别 " + std::to_string(officialTotal) + " 首官方下载，绑定 " +
                             std::to_string(currentStats.boundFiles) + " 首云端数据";
                     Notices::finish(officialSyncNoticeId, Notices::Kind::Done, message, 4000);
                 } else {
+                    lastOfficialError.clear();
                     std::string message = "同步完成，共 " + std::to_string(currentStats.totalFiles) +
                             " 首本地音乐，绑定 " + std::to_string(currentStats.boundFiles) + " 首云端数据";
                     Notices::finish(officialSyncNoticeId, Notices::Kind::Done, message, 4000);
                 }
                 officialSyncNoticeId.clear();
+            }
+        } else if (wasIncludeOfficial) {
+            if (currentStats.officialError.empty()) {
+                lastOfficialError.clear();
+            } else if (!currentStats.officialClientMissing && currentStats.officialError != lastOfficialError) {
+                lastOfficialError = currentStats.officialError;
+                std::string prefix = currentStats.officialAvailable ? "官方下载库读取异常：" : "同步官方下载库失败：";
+                Notices::add(Notices::Kind::Failed, prefix + currentStats.officialError, 5000);
             }
         }
         if (again) {
@@ -965,8 +1090,10 @@ namespace LocalMusic {
         pendingIncludeOfficial = false;
         pendingForceOfficial = false;
         activeIncludeFolders = false;
+        activeIncludeOfficial = false;
         activeOfficialSync = false;
         officialSyncNoticeId.clear();
+        lastOfficialError.clear();
         lastIndexRevision = 0;
         scanBaseRevision = 0;
         if (worker.joinable()) {
@@ -982,7 +1109,7 @@ namespace LocalMusic {
         if (officialSyncNoticeId.empty()) {
             officialSyncNoticeId = Notices::live(Notices::Kind::Info, "正在同步网易云官方下载...");
         }
-        scheduleScan(true, true, true);
+        scheduleScan(false, true, true);
     }
 
     bool syncingOfficial() {
@@ -1012,6 +1139,7 @@ namespace LocalMusic {
             return;
         }
         lastOfficialWarning.clear();
+        lastOfficialError.clear();
         Config::data()[OFFICIAL_DIR_KEY] = next;
         Config::save();
     }
@@ -1025,6 +1153,7 @@ namespace LocalMusic {
 
     void setAutoSyncOfficial(bool enabled) {
         autoSyncOfficialState = enabled ? 1 : 0;
+        lastOfficialError.clear();
         Config::data()[AUTO_SYNC_OFFICIAL_KEY] = enabled;
         Config::save();
     }
