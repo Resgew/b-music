@@ -32,6 +32,9 @@ namespace Player {
     void jump(size_t index);
     void playNext(const std::vector<MusicSearch::Song>& songs);
     void playNow(const MusicSearch::Song& song);
+    bool canReorderQueue();
+    void moveQueueItem(size_t from, size_t to);
+    std::uint64_t queueRevision();
     void remove(size_t index);
     void clear();
     bool toggleLocked(bool knownLocked = false);

@@ -400,17 +400,7 @@ namespace PlaylistPage {
             return listH + (footer ? STATUS_H : END_GAP);
         }
 
-        struct TrackDrag {
-            std::int64_t playlist = 0;
-            int press = -1;
-            float pressY = 0.0f;
-            bool active = false;
-            int from = -1;
-            float grab = 0.0f;
-        };
-
-        constexpr float DRAG_START = 6.0f;
-        TrackDrag trackDrag;
+        MusicRows::TrackDrag trackDrag;
 
         bool reorderable(const Playlists::Detail& detail, const std::vector<int>* hits) {
             if (hits != nullptr || !Account::signedIn() || detail.tracks.size() < 2) {
@@ -423,66 +413,27 @@ namespace PlaylistPage {
         bool dragTracks(const Playlists::Detail& detail, float left, float width, float y, float top, float bottom,
                         bool blocked) {
             int count = (int) detail.tracks.size();
-            if (trackDrag.playlist != detail.id) {
-                trackDrag = TrackDrag();
-                trackDrag.playlist = detail.id;
-            }
-            if (!trackDrag.active) {
-                if (!blocked && NewUi::pendingClick && !NewUi::clickConsumed && NewUi::mouseY >= top &&
-                    NewUi::mouseY <= bottom) {
-                    int index = (int) std::floor((NewUi::mouseY - y) / MusicRows::ROW_H);
-                    if (index >= 0 && index < count &&
-                        NewUi::hit(left, y + (float) index * MusicRows::ROW_H, width, MusicRows::ROW_H)) {
-                        trackDrag.press = index;
-                        trackDrag.pressY = NewUi::mouseY;
-                    }
-                }
-                if (!NewUi::mouseDown && !NewUi::pendingClick) {
-                    trackDrag.press = -1;
-                }
-                if (trackDrag.press >= 0 && NewUi::mouseDown && !NewUi::touchDown() &&
-                    std::fabs(NewUi::mouseY - trackDrag.pressY) > DRAG_START) {
-                    trackDrag.active = true;
-                    trackDrag.from = std::min(trackDrag.press, count - 1);
-                    trackDrag.grab = trackDrag.pressY - (y + (float) trackDrag.from * MusicRows::ROW_H);
-                }
-                if (!trackDrag.active) {
-                    return false;
+            if (!blocked && NewUi::pendingClick && NewUi::mouseY >= top && NewUi::mouseY <= bottom) {
+                int index = (int) std::floor((NewUi::mouseY - y) / MusicRows::ROW_H);
+                float rowY = y + (float) index * MusicRows::ROW_H;
+                if (index >= 0 && index < count && NewUi::hit(left, rowY, width, MusicRows::ROW_H)) {
+                    trackDrag.press(detail.id, index, rowY);
                 }
             }
-            int from = trackDrag.from;
-            float lowest = y + (float) (count - 1) * MusicRows::ROW_H;
-            float dragY = std::clamp(NewUi::mouseY - trackDrag.grab, y, lowest);
-            int to = std::clamp((int) std::lround((dragY - y) / MusicRows::ROW_H), 0, count - 1);
+            if (!trackDrag.update(detail.id, count, Page::occluded())) {
+                return false;
+            }
             MusicRows::card(left, y, width, MusicRows::ROW_H, count, top, bottom);
-            int first = std::max(0, (int) std::floor((top - y) / MusicRows::ROW_H) - 1);
-            int last = std::min(count - 1, (int) std::ceil((bottom - y) / MusicRows::ROW_H) + 1);
-            for (int i = first; i <= last; i++) {
-                if (i == from) {
-                    continue;
-                }
-                int slot = i;
-                if (from < to && i > from && i <= to) {
-                    slot = i - 1;
-                } else if (from > to && i >= to && i < from) {
-                    slot = i + 1;
-                }
-                MusicRows::row(MusicRows::songRow(detail.tracks[(size_t) i], detail.id), left,
-                               y + (float) slot * MusicRows::ROW_H, width, MusicRows::ROW_H, slot, count, std::string(),
-                               true);
-            }
-            UiRender::roundRect(left, dragY, width, MusicRows::ROW_H, Page::CARD_RADIUS, UiTheme::surfaceRaised());
-            UiRender::outline(left, dragY, width, MusicRows::ROW_H, Page::CARD_RADIUS,
-                              UiTheme::border(UiTheme::outlineSoft()));
-            MusicRows::row(MusicRows::songRow(detail.tracks[(size_t) from], detail.id), left, dragY, width,
-                           MusicRows::ROW_H, to, count, std::string(), true);
-            UiCursor::hand();
+            int to = trackDrag.draw(left, y, width, MusicRows::ROW_H, count, top, bottom, UiTheme::surfaceRaised(),
+                                    [&](int i, int slot, float rowY) {
+                                        MusicRows::row(MusicRows::songRow(detail.tracks[(size_t) i], detail.id), left,
+                                                       rowY, width, MusicRows::ROW_H, slot, count, std::string(), true);
+                                    });
             if (!NewUi::mouseDown) {
-                std::int64_t playlist = detail.id;
-                trackDrag = TrackDrag();
-                trackDrag.playlist = playlist;
+                int from = trackDrag.from;
+                trackDrag = {};
                 if (to != from) {
-                    Playlists::moveTrack(playlist, (size_t) from, (size_t) to);
+                    Playlists::moveTrack(detail.id, (size_t) from, (size_t) to);
                 }
             }
             return true;
@@ -493,7 +444,11 @@ namespace PlaylistPage {
             float width = right - left;
             int count = hits != nullptr ? (int) hits->size() : (int) detail.tracks.size();
             auto at = [&](int i) { return hits != nullptr ? (size_t) (*hits)[(size_t) i] : (size_t) i; };
-            bool dragging = reorderable(detail, hits) && dragTracks(detail, left, width, y, top, bottom, blocked);
+            bool canDrag = reorderable(detail, hits);
+            if (!canDrag) {
+                trackDrag = {};
+            }
+            bool dragging = canDrag && dragTracks(detail, left, width, y, top, bottom, blocked);
             if (!dragging) {
                 MusicRows::card(left, y, width, MusicRows::ROW_H, count, top, bottom);
             }

@@ -35,6 +35,7 @@
 namespace MusicRows {
 
     namespace {
+        constexpr float DRAG_START = 6.0f;
         constexpr float BADGE_GRID = 24.0f;
         constexpr float BADGE_FONT = 9.0f;
         constexpr float BADGE_LEFT = 17.6f;
@@ -492,6 +493,68 @@ namespace MusicRows {
             return true;
         }
         return false;
+    }
+
+    void TrackDrag::press(std::uint64_t key, int index, float y) {
+        if (!NewUi::pendingClick || NewUi::clickConsumed || NewUi::touchDown()) {
+            return;
+        }
+        revision = key;
+        active = false;
+        from = index;
+        pressY = NewUi::mouseY;
+        grab = pressY - y;
+    }
+
+    bool TrackDrag::update(std::uint64_t key, int count, bool blocked) {
+        if (from < 0) {
+            return false;
+        }
+        bool escape = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+        if (blocked || key != revision || from >= count || escape || ImGui::GetIO().AppFocusLost ||
+            !ImGui::IsMousePosValid() || (!NewUi::mouseDown && !NewUi::pendingRelease)) {
+            if (escape) {
+                NewUi::escapePending = false;
+            }
+            NewUi::cancelClick();
+            *this = {};
+            return false;
+        }
+        if (!active && NewUi::mouseDown && std::fabs(NewUi::mouseY - pressY) > DRAG_START) {
+            active = true;
+            NewUi::cancelClick();
+        }
+        if (!active && !NewUi::mouseDown) {
+            *this = {};
+        }
+        return active;
+    }
+
+    int TrackDrag::draw(float x, float y, float width, float rowH, int count, float top, float bottom, uint32_t raised,
+                        const std::function<void(int, int, float)>& drawRow) const {
+        float lowest = y + (float) (count - 1) * rowH;
+        float visibleY = std::clamp(NewUi::mouseY - grab, top, std::max(top, bottom - rowH));
+        float dragY = std::clamp(visibleY, y, lowest);
+        int to = std::clamp((int) std::lround((dragY - y) / rowH), 0, count - 1);
+        int first = std::max(0, (int) std::floor((top - y) / rowH) - 1);
+        int last = std::min(count - 1, (int) std::ceil((bottom - y) / rowH) + 1);
+        for (int i = first; i <= last; i++) {
+            if (i == from) {
+                continue;
+            }
+            int slot = i;
+            if (from < to && i > from && i <= to) {
+                slot = i - 1;
+            } else if (from > to && i >= to && i < from) {
+                slot = i + 1;
+            }
+            drawRow(i, slot, y + (float) slot * rowH);
+        }
+        UiRender::roundRect(x, dragY, width, rowH, Page::CARD_RADIUS, raised);
+        UiRender::outline(x, dragY, width, rowH, Page::CARD_RADIUS, UiTheme::border(UiTheme::outlineSoft()));
+        drawRow(from, to, dragY);
+        UiCursor::hand();
+        return to;
     }
 
     void card(float x, float y, float w, float rowH, int count, float top, float bottom) {

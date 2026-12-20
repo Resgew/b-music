@@ -47,6 +47,7 @@ namespace Player {
 
         std::vector<MusicSearch::Song> list;
         std::vector<size_t> shuffled;
+        std::uint64_t revision = 0;
         size_t at = 0;
         std::shared_ptr<MediaSession> session;
         State status = State::Idle;
@@ -234,6 +235,7 @@ namespace Player {
         }
 
         void reshuffle() {
+            ++revision;
             shuffled.resize(list.size());
             std::iota(shuffled.begin(), shuffled.end(), (size_t) 0);
             if (shuffled.empty()) {
@@ -252,6 +254,7 @@ namespace Player {
         }
 
         void spliceOrder(size_t where, size_t count) {
+            ++revision;
             if (shuffled.size() + count != list.size()) {
                 reshuffle();
                 return;
@@ -269,6 +272,7 @@ namespace Player {
         }
 
         void dropOrder(size_t index) {
+            ++revision;
             if (shuffled.size() != list.size() + 1) {
                 reshuffle();
                 return;
@@ -676,6 +680,7 @@ namespace Player {
         void fallBack(const std::string& message) {
             Mode back = baseMode;
             leave(false);
+            ++revision;
             playMode = back;
             persist();
             Notices::add(Notices::Kind::Failed, message, 3000);
@@ -1324,6 +1329,43 @@ namespace Player {
         jump(at + 1);
     }
 
+    bool canReorderQueue() {
+        return list.size() > 1 && !Together::active();
+    }
+
+    std::uint64_t queueRevision() {
+        return revision;
+    }
+
+    void moveQueueItem(size_t from, size_t to) {
+        if (!canReorderQueue() || from >= list.size() || to >= list.size() || from == to) {
+            return;
+        }
+        auto move = [from, to](auto& items) {
+            auto first = items.begin() + (std::ptrdiff_t) from;
+            auto last = items.begin() + (std::ptrdiff_t) to;
+            if (from < to) {
+                std::rotate(first, first + 1, last + 1);
+            } else {
+                std::rotate(last, first, first + 1);
+            }
+        };
+        ++revision;
+        if (shuffling()) {
+            move(shuffled);
+            return;
+        }
+        move(list);
+        if (at == from) {
+            at = to;
+        } else if (from < at && at <= to) {
+            --at;
+        } else if (to <= at && at < from) {
+            ++at;
+        }
+        saveQueue();
+    }
+
     void remove(size_t index) {
         if (index >= list.size()) {
             return;
@@ -1369,6 +1411,7 @@ namespace Player {
         release();
         list.clear();
         shuffled.clear();
+        ++revision;
         at = 0;
         resumeAt = 0.0;
         status = State::Idle;
@@ -1672,6 +1715,7 @@ namespace Player {
         } else {
             baseMode = playMode;
         }
+        ++revision;
         playMode = value;
         if (special(playMode)) {
             armed = true;
@@ -1704,6 +1748,7 @@ namespace Player {
             } else {
                 baseMode = playMode;
             }
+            ++revision;
             playMode = Mode::Roam;
             persist();
         }
