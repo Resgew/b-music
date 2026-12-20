@@ -33,7 +33,7 @@ namespace Player {
     void playNext(const std::vector<MusicSearch::Song>& songs);
     void playNow(const MusicSearch::Song& song);
     bool canReorderQueue();
-    void moveQueueItem(size_t from, size_t to);
+    void moveQueueItem(size_t fromPlace, size_t toPlace);
     std::uint64_t queueRevision();
     void remove(size_t index);
     void clear();

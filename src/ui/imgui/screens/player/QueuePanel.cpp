@@ -1,4 +1,5 @@
 #include "ui/imgui/screens/player/QueuePanel.h"
+#include "ui/imgui/screens/player/QueueRows.h"
 #include "ui/imgui/panel/Icon.h"
 #include "app/player/Player.h"
 #include "ui/imgui/screens/music/MusicMenus.h"
@@ -33,7 +34,6 @@ namespace QueuePanel {
         constexpr float HEADER_H = 56.0f;
         constexpr float ROW_H = 52.0f;
         constexpr float REOPEN_DELAY = 0.5;
-        constexpr double DOUBLE_CLICK = 0.35;
 
         bool opened = false;
         bool registered = false;
@@ -46,7 +46,7 @@ namespace QueuePanel {
         float rectW = 0.0f;
         float rectH = 0.0f;
         double closedAt = -10.0;
-        Rows rows;
+        QueueRows rows;
 
         void releasePanel() {
             rows = {};
@@ -71,7 +71,9 @@ namespace QueuePanel {
             }
 
             bool scroll(double amount) override {
-                offset = std::clamp(offset - (float) amount * ROW_H, 0.0f, maxOffset);
+                if (UiOverlays::top() == this) {
+                    offset = std::clamp(offset - (float) amount * ROW_H, 0.0f, maxOffset);
+                }
                 return true;
             }
 
@@ -86,7 +88,7 @@ namespace QueuePanel {
 
         Layer layer;
 
-        void header(float x, float y, float w) {
+        void header(float x, float y, float w, bool blocked) {
             const std::vector<MusicSearch::Song>& songs = Player::queue();
             UiRender::textLine("播放列表", x + 18.0f, y + 14.0f, 28.0f, UiTheme::textPrimary(), UiFont::BOLD, 16.0f);
             float titleW = UiFont::width("播放列表", UiFont::BOLD, 16.0f);
@@ -95,13 +97,13 @@ namespace QueuePanel {
             const std::string clear = "清空";
             float clearW = UiFont::width(clear, UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
             float clearX = x + w - 18.0f - clearW;
-            bool hovered = NewUi::hit(clearX - 6.0f, y + 14.0f, clearW + 12.0f, 28.0f);
+            bool hovered = !blocked && NewUi::hit(clearX - 6.0f, y + 14.0f, clearW + 12.0f, 28.0f);
             UiRender::textLine(clear, clearX, y + 14.0f, 28.0f, hovered ? UiTheme::textPrimary() : UiTheme::textMuted(),
                                UiFont::MEDIUM, UiWidgets::TEXT_SMALL, 16.0f);
             if (hovered) {
                 UiCursor::hand();
             }
-            if (!songs.empty() && NewUi::click(clearX - 6.0f, y + 14.0f, clearW + 12.0f, 28.0f)) {
+            if (hovered && !songs.empty() && NewUi::click(clearX - 6.0f, y + 14.0f, clearW + 12.0f, 28.0f)) {
                 UiSound::request(UiSound::TICK);
                 Player::clear();
             }
@@ -199,7 +201,9 @@ namespace QueuePanel {
             UiRender::shadow(rectX, rectY, rectW, rectH, Page::CARD_RADIUS, 20.0f, 6.0f, UiRender::color(0, 0, 0, 80));
             Page::card(rectX, rectY, rectW, rectH);
             NewUi::markOverlayUnion(rectX, rectY, rectW, rectH);
-            header(rectX, rectY, rectW);
+            bool covered = !opened || UiOverlays::top() != &layer;
+            bool controlsBlocked = covered || rows.holding();
+            header(rectX, rectY, rectW, controlsBlocked);
             const std::vector<MusicSearch::Song>& songs = Player::queue();
             float top = rectY + HEADER_H + 4.0f;
             float bottom = rectY + rectH - 8.0f;
@@ -218,76 +222,23 @@ namespace QueuePanel {
                                    UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
             }
             bool canLocate = !songs.empty() && Player::current() != nullptr && maxOffset > 1.0f;
-            MusicRows::Locate locate =
-                    MusicRows::prepareLocate("queue#locate", rectX + rectW, rectY + rectH, canLocate, false, !opened);
+            MusicRows::Locate locate = MusicRows::prepareLocate("queue#locate", rectX + rectW, rectY + rectH, canLocate,
+                                                                false, controlsBlocked);
             UiRender::scissor(rectX, top, rectW, view);
-            rows.draw(rectX + 8.0f, top, rectW - 16.0f, bottom, ROW_H, smooth, offset, maxOffset,
-                      !opened || (locate.hovered && rows.drag.from < 0), UiTheme::surfaceRaised(),
-                      [&](size_t place, size_t index, float y, bool blocked) {
+            rows.draw({rectX + 8.0f, top, rectW - 16.0f, bottom, ROW_H}, smooth, offset, maxOffset,
+                      covered || locate.hovered, [&](size_t place, size_t index, float y, bool blocked) {
                           return row(place, index, songs[index], rectX, y, rectW, top, bottom, blocked);
                       });
             UiRender::unscissor();
-            if (MusicRows::drawLocate(locate, !opened || rows.drag.active)) {
+            if (MusicRows::drawLocate(locate, controlsBlocked)) {
                 offset = std::clamp((float) Player::place() * ROW_H - view * 0.5f + ROW_H * 0.5f, 0.0f, maxOffset);
                 MusicRows::flashPlaying();
             }
-            if (opened && NewUi::rightClick && NewUi::hit(rectX, rectY, rectW, rectH)) {
+            if (!controlsBlocked && NewUi::rightClick && NewUi::hit(rectX, rectY, rectW, rectH)) {
                 NewUi::rightClick = false;
                 NewUi::closeMenu();
             }
             UiRender::alphaMul = saved;
-        }
-    }
-
-    void Rows::press(size_t place, float y) {
-        if (NewUi::pendingClick && Player::canReorderQueue()) {
-            drag.press(Player::queueRevision(), (int) place, y);
-        }
-    }
-
-    bool Rows::doubleClick(size_t index) {
-        double now = ImGui::GetTime();
-        bool twice = lastRow == index && now - lastClick < DOUBLE_CLICK;
-        lastRow = twice ? (size_t) -1 : index;
-        lastClick = now;
-        return twice;
-    }
-
-    void Rows::draw(float x, float top, float width, float bottom, float rowH, float smooth, float& offset,
-                    float maxOffset, bool blocked, uint32_t raised,
-                    const std::function<bool(size_t, size_t, float, bool)>& drawRow) {
-        int count = (int) Player::queue().size();
-        if (revision != Player::queueRevision()) {
-            revision = Player::queueRevision();
-            lastRow = (size_t) -1;
-        }
-        float y = top - smooth;
-        if (drag.update(revision, count, blocked || !Player::canReorderQueue())) {
-            lastRow = (size_t) -1;
-            NewUi::rightClick = false;
-            if (NewUi::mouseDown) {
-                float edge = std::min(rowH * 0.75f, (bottom - top) * 0.5f);
-                float speed = std::clamp(NewUi::mouseY - bottom + edge, 0.0f, edge) -
-                        std::clamp(top + edge - NewUi::mouseY, 0.0f, edge);
-                offset = std::clamp(offset + speed * 14.0f * UiRender::deltaTime(), 0.0f, maxOffset);
-                UiState::keepLive();
-            }
-            int to = drag.draw(x, y, width, rowH, count, top, bottom, raised, [&](int i, int slot, float rowY) {
-                drawRow((size_t) slot, Player::slot((size_t) i), rowY, true);
-            });
-            if (!NewUi::mouseDown) {
-                int from = drag.from;
-                drag = {};
-                Player::moveQueueItem((size_t) from, (size_t) to);
-            }
-            return;
-        }
-        int first = std::max(0, (int) std::floor(smooth / rowH));
-        for (int i = first; i < count; i++) {
-            float rowY = y + (float) i * rowH;
-            if (rowY > bottom || drawRow((size_t) i, Player::slot((size_t) i), rowY, blocked)) {
-                break;
-            }
         }
     }
 

@@ -1337,14 +1337,14 @@ namespace Player {
         return revision;
     }
 
-    void moveQueueItem(size_t from, size_t to) {
-        if (!canReorderQueue() || from >= list.size() || to >= list.size() || from == to) {
+    void moveQueueItem(size_t fromPlace, size_t toPlace) {
+        if (!canReorderQueue() || fromPlace >= list.size() || toPlace >= list.size() || fromPlace == toPlace) {
             return;
         }
-        auto move = [from, to](auto& items) {
-            auto first = items.begin() + (std::ptrdiff_t) from;
-            auto last = items.begin() + (std::ptrdiff_t) to;
-            if (from < to) {
+        auto move = [fromPlace, toPlace](auto& items) {
+            auto first = items.begin() + (std::ptrdiff_t) fromPlace;
+            auto last = items.begin() + (std::ptrdiff_t) toPlace;
+            if (fromPlace < toPlace) {
                 std::rotate(first, first + 1, last + 1);
             } else {
                 std::rotate(last, first, first + 1);
@@ -1356,11 +1356,11 @@ namespace Player {
             return;
         }
         move(list);
-        if (at == from) {
-            at = to;
-        } else if (from < at && at <= to) {
+        if (at == fromPlace) {
+            at = toPlace;
+        } else if (fromPlace < at && at <= toPlace) {
             --at;
-        } else if (to <= at && at < from) {
+        } else if (toPlace <= at && at < fromPlace) {
             ++at;
         }
         saveQueue();

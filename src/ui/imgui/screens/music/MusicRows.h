@@ -2,9 +2,11 @@
 
 #include <cstdint>
 #include "ui/imgui/panel/Icon.h"
+#include "ui/imgui/panel/UiTheme.h"
 #include <functional>
 #include <initializer_list>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -20,8 +22,24 @@ namespace MusicRows {
     constexpr float LOCATE_SIZE = 38.0f;
     constexpr float LOCATE_MARGIN = 16.0f;
 
+    struct TrackFrame {
+        float x;
+        float top;
+        float width;
+        float bottom;
+        float rowH;
+        uint32_t raised = UiTheme::surfaceRaised();
+        uint32_t border = UiTheme::border(UiTheme::outlineSoft());
+    };
+
+    struct TrackMove {
+        size_t from;
+        size_t to;
+    };
+
     struct TrackDrag {
-        std::uint64_t revision = 0;
+        std::uint64_t owner = 0;
+        long long pressSerial = 0;
         int from = -1;
         float pressY = 0.0f;
         float grab = 0.0f;
@@ -29,8 +47,8 @@ namespace MusicRows {
 
         void press(std::uint64_t key, int index, float y);
         bool update(std::uint64_t key, int count, bool blocked);
-        int draw(float x, float y, float width, float rowH, int count, float top, float bottom, uint32_t raised,
-                 const std::function<void(int, int, float)>& drawRow) const;
+        std::optional<TrackMove> draw(const TrackFrame& frame, float y, int count, bool keepVisible,
+                                      const std::function<void(int source, int place, float rowY)>& drawRow);
     };
 
     struct Locate {

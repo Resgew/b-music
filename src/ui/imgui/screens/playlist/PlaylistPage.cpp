@@ -14,6 +14,7 @@
 #include "ui/imgui/screens/shell/Page.h"
 #include "ui/imgui/screens/shell/Segments.h"
 
+#include "ui/imgui/overlay/UiOverlays.h"
 #include "ui/imgui/panel/NewUi.h"
 #include "ui/imgui/widget/InputWidget.h"
 #include "ui/imgui/screens/shell/FileDialog.h"
@@ -420,21 +421,17 @@ namespace PlaylistPage {
                     trackDrag.press(detail.id, index, rowY);
                 }
             }
-            if (!trackDrag.update(detail.id, count, Page::occluded())) {
+            if (!trackDrag.update(detail.id, count, !UiOverlays::isEmpty())) {
                 return false;
             }
             MusicRows::card(left, y, width, MusicRows::ROW_H, count, top, bottom);
-            int to = trackDrag.draw(left, y, width, MusicRows::ROW_H, count, top, bottom, UiTheme::surfaceRaised(),
-                                    [&](int i, int slot, float rowY) {
-                                        MusicRows::row(MusicRows::songRow(detail.tracks[(size_t) i], detail.id), left,
-                                                       rowY, width, MusicRows::ROW_H, slot, count, std::string(), true);
-                                    });
-            if (!NewUi::mouseDown) {
-                int from = trackDrag.from;
-                trackDrag = {};
-                if (to != from) {
-                    Playlists::moveTrack(detail.id, (size_t) from, (size_t) to);
-                }
+            MusicRows::TrackFrame frame{left, top, width, bottom, MusicRows::ROW_H};
+            auto move = trackDrag.draw(frame, y, count, false, [&](int source, int place, float rowY) {
+                MusicRows::row(MusicRows::songRow(detail.tracks[(size_t) source], detail.id), left, rowY, width,
+                               MusicRows::ROW_H, place, count, std::string(), true);
+            });
+            if (move) {
+                Playlists::moveTrack(detail.id, move->from, move->to);
             }
             return true;
         }

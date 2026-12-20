@@ -20,7 +20,7 @@
 #include "ui/imgui/screens/player/MiniLyrics.h"
 #include "ui/imgui/screens/player/MiniPlayer.h"
 #include "ui/imgui/screens/player/PlayerBar.h"
-#include "ui/imgui/screens/player/QueuePanel.h"
+#include "ui/imgui/screens/player/QueueRows.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
 #include "ui/imgui/screens/shell/Page.h"
 #include "ui/imgui/screens/shell/SvgIcon.h"
@@ -74,7 +74,7 @@ namespace MiniBar {
         float progressHoverFrac = 0.0f;
         float offset = 0.0f;
         float smooth = 0.0f;
-        QueuePanel::Rows rows;
+        QueueRows rows;
         bool expanded = false;
         double lyricSwitchAt = -10.0;
         LyricSnapshot currentLyric;
@@ -482,8 +482,8 @@ namespace MiniBar {
                 return;
             }
             UiRender::scissor(0.0f, top, w, view);
-            rows.draw(6.0f, top, w - 12.0f, bottom, ROW_H, smooth, offset, maxOffset, !listed || !UiOverlays::isEmpty(),
-                      UiTheme::surfaceRaised(), [&](size_t place, size_t index, float y, bool blocked) {
+            rows.draw({6.0f, top, w - 12.0f, bottom, ROW_H}, smooth, offset, maxOffset,
+                      !listed || !UiOverlays::isEmpty(), [&](size_t place, size_t index, float y, bool blocked) {
                           return row(place, index, songs[index], y, w, top, bottom, blocked);
                       });
             UiRender::unscissor();
@@ -514,7 +514,7 @@ namespace MiniBar {
     }
 
     bool isDragArea(float x, float y) {
-        if (rows.drag.active || progressDragging || y < 0.0f || y >= BAR) {
+        if (rows.dragging() || progressDragging || y < 0.0f || y >= BAR) {
             return false;
         }
         for (const MainWindow::Rect& rect : controls) {
@@ -530,7 +530,7 @@ namespace MiniBar {
         expanded = h > BAR + 0.5f;
         UiRender::roundRect(0.0f, 0.0f, w, h, radius, UiTheme::shell());
         const MusicSearch::Song* song = Player::current();
-        bool blocked = !UiOverlays::isEmpty();
+        bool blocked = rows.holding() || !UiOverlays::isEmpty();
         bool over = !blocked && NewUi::hit(0.0f, 0.0f, w, BAR);
         float reveal = UiState::motion("mini#reveal", over ? 1.0f : 0.0f, 14.0f);
         cover(song, blocked);
