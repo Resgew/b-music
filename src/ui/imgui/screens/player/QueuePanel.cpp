@@ -270,4 +270,8 @@ namespace QueuePanel {
     bool isOpen() {
         return opened;
     }
+
+    bool isTop() {
+        return opened && UiOverlays::top() == &layer;
+    }
 }

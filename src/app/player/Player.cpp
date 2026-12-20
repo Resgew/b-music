@@ -28,6 +28,7 @@
 #include <span>
 #include <string_view>
 #include <unordered_set>
+#include <utility>
 
 namespace Player {
 
@@ -48,6 +49,7 @@ namespace Player {
         std::vector<MusicSearch::Song> list;
         std::vector<size_t> shuffled;
         std::uint64_t revision = 0;
+        std::optional<std::pair<int, std::uint64_t>> movedPrevious;
         size_t at = 0;
         std::shared_ptr<MediaSession> session;
         State status = State::Idle;
@@ -827,6 +829,7 @@ namespace Player {
         }
 
         void finished() {
+            movedPrevious.reset();
             listen();
             report("playend");
             heardAt = 0.0;
@@ -1337,6 +1340,10 @@ namespace Player {
         return revision;
     }
 
+    bool hasMovedPrevious() {
+        return movedPrevious == std::pair{ticket, revision} && !Together::active();
+    }
+
     void moveQueueItem(size_t fromPlace, size_t toPlace) {
         if (!canReorderQueue() || fromPlace >= list.size() || toPlace >= list.size() || fromPlace == toPlace) {
             return;
@@ -1351,6 +1358,9 @@ namespace Player {
             }
         };
         ++revision;
+        if (toPlace == 0 && slot(0) == at) {
+            movedPrevious = std::pair{ticket, revision};
+        }
         if (shuffling()) {
             move(shuffled);
             return;
@@ -1488,7 +1498,9 @@ namespace Player {
     void previous() {
         ++selection;
         copyrightNotified = false;
-        if (prevAction == PreviousAction::Restart && session && position() > 3.0) {
+        bool moved = hasMovedPrevious();
+        movedPrevious.reset();
+        if (!moved && prevAction == PreviousAction::Restart && session && position() > 3.0) {
             seek(0.0);
             return;
         }
@@ -1496,6 +1508,7 @@ namespace Player {
     }
 
     void seek(double seconds) {
+        movedPrevious.reset();
         seekSerial++;
         seekValue = std::max(0.0, seconds);
         if (session) {
