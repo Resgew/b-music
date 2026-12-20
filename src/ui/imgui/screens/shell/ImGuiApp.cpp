@@ -69,8 +69,6 @@ namespace {
     constexpr double BACKGROUND_FRAME_MS = 1000.0 / 30.0;
     constexpr double IDLE_FRAME_MS = 100.0;
     constexpr double INPUT_GRACE_MS = 600.0;
-    constexpr double MODAL_FRAME_MS = 1000.0 / 60.0;
-    constexpr double MODAL_IDLE_MS = 100.0;
     constexpr double SIGHT_CHECK_MS = 250.0;
     constexpr UINT TRAY_MESSAGE = WM_APP + 71;
     constexpr UINT TRAY_ID = 1;
@@ -861,7 +859,8 @@ namespace ImGuiApp {
                                   pixels(std::max(MainWindow::MIN_HEIGHT, layoutH), scale));
                 }
             }
-            MainWindow::setSize(window.width / scale, window.height / scale, window.maximized());
+            MainWindow::setSize(window.width / scale, window.height / scale, window.maximized(),
+                                window.sizing() && !window.gliding());
 
             beginPlatformFrame(lyricsCursor);
             if (window.preparingResize()) {
@@ -960,21 +959,20 @@ namespace ImGuiApp {
                 Config::save();
             }
         };
-        auto lastModal = std::chrono::steady_clock::now() - std::chrono::seconds(1);
-        int modalWidth = 0;
-        int modalHeight = 0;
+        HMONITOR modalMonitor = nullptr;
         window.onModalFrame = [&]() {
-            bool resized = window.width != modalWidth || window.height != modalHeight;
-            double gap =
-                    UiState::animating() || Notifications::active() ? std::max(frameMs, MODAL_FRAME_MS) : MODAL_IDLE_MS;
-            if (!window.preparingResize() && !resized && sinceMs(lastModal) < gap) {
-                return;
+            HMONITOR monitor = MonitorFromWindow(window.hwnd, MONITOR_DEFAULTTONEAREST);
+            if (monitor != modalMonitor) {
+                modalMonitor = monitor;
+                frameMs = refreshMs(window.hwnd);
             }
-            modalWidth = window.width;
-            modalHeight = window.height;
             Hotkeys::poll();
             frame();
-            lastModal = std::chrono::steady_clock::now();
+            double themeMs = ThemeRuntime::frameInterval(foreground(), true, frameMs);
+            if (UiState::animating() || Notifications::active() || DesktopLyrics::busy() || LyricsExport::running()) {
+                return frameMs;
+            }
+            return themeMs > 0.0 ? themeMs : IDLE_FRAME_MS;
         };
         window.onClose = [&]() {
             if (Appearance::rememberWindow() && IsWindowVisible(window.hwnd) && !MiniPlayer::active()) {
@@ -1078,6 +1076,7 @@ namespace ImGuiApp {
             if (++framesSinceRefresh >= 120) {
                 framesSinceRefresh = 0;
                 frameMs = refreshMs(window.hwnd);
+                modalMonitor = nullptr;
             }
             bool focused = foreground();
             if (focused) {

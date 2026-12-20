@@ -11,6 +11,7 @@
 #include <imm.h>
 
 #include <algorithm>
+#include <chrono>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -23,6 +24,7 @@ namespace {
     constexpr int DWMWCP_DONOTROUND_ = 1;
     constexpr int DWMWCP_ROUND_ = 2;
     constexpr int DWMWCP_ROUNDSMALL_ = 3;
+    constexpr UINT MODAL_TICK = WM_APP + 72;
     constexpr COLORREF DWMWA_COLOR_NONE_ = 0xFFFFFFFE;
     const wchar_t* const CLASS_NAME = L"b-launcher.window";
 
@@ -78,6 +80,61 @@ namespace {
         ~ModalFrameGuard() { active = false; }
     };
 }
+
+struct BorderlessWindow::ModalTimer {
+    using Clock = std::chrono::steady_clock;
+    using TimerTicks = std::chrono::duration<LONGLONG, std::ratio<1, 10000000>>;
+    const HWND window;
+    const UINT_PTR serial;
+    HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    PTP_WAIT wait = timer ? CreateThreadpoolWait(wake, this, nullptr) : nullptr;
+    Clock::time_point next = Clock::now();
+    bool pending = false;
+
+    ModalTimer(HWND window, UINT_PTR serial) : window(window), serial(serial) {}
+
+    ~ModalTimer() {
+        KillTimer(window, 1);
+        if (wait) {
+            SetThreadpoolWait(wait, nullptr, nullptr);
+            WaitForThreadpoolWaitCallbacks(wait, TRUE);
+            CloseThreadpoolWait(wait);
+        }
+        if (timer) {
+            CloseHandle(timer);
+        }
+    }
+
+    static void CALLBACK wake(PTP_CALLBACK_INSTANCE, void* context, PTP_WAIT, TP_WAIT_RESULT) {
+        auto* self = static_cast<ModalTimer*>(context);
+        PostMessageW(self->window, MODAL_TICK, self->serial, 0);
+    }
+
+    // Keep a single wakeup outstanding, even when resize messages supply frames first.
+    void arm() {
+        if (pending) {
+            return;
+        }
+        pending = true;
+        LARGE_INTEGER due;
+        due.QuadPart = -std::max(1LL, std::chrono::duration_cast<TimerTicks>(next - Clock::now()).count());
+        if (wait && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) {
+            SetThreadpoolWait(wait, timer, nullptr);
+        } else {
+            SetTimer(window, 1, USER_TIMER_MINIMUM, nullptr);
+        }
+    }
+
+    void advance(Clock::time_point started, double interval) {
+        auto gap = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(interval));
+        // Absorb wakeup jitter without trying to catch up after a slow frame.
+        if (started < next || started - next > gap / 2) {
+            next = started;
+        }
+        next += gap;
+        arm();
+    }
+};
 
 BorderlessWindow::BorderlessWindow() = default;
 BorderlessWindow::~BorderlessWindow() = default;
@@ -527,6 +584,7 @@ bool BorderlessWindow::createGlContext(HGLRC share) {
 }
 
 void BorderlessWindow::destroy() {
+    modalTimer.reset();
     releaseResize();
     shadow.reset();
     if (wglGetCurrentContext() == glContext) {
@@ -697,7 +755,7 @@ void BorderlessWindow::prepareResize(int clientWidth, int clientHeight, bool ref
             resizeSurface->prepare(clientWidth, clientHeight, [this, clientWidth, clientHeight] {
                 width = clientWidth;
                 height = clientHeight;
-                onModalFrame();
+                drawModal();
             }, refresh);
         } catch (...) {
             restore();
@@ -716,9 +774,7 @@ void BorderlessWindow::showResizeLayer(const RECT& position) {
     }
     {
         ModalFrameGuard guard(inModalFrame);
-        if (resizeSurface->updateLayer(hwnd, position)) {
-            lastResizeFrame = GetTickCount64();
-        }
+        resizeSurface->updateLayer(hwnd, position);
     }
     // Follow the temporary layer, which moves before the window itself.
     syncShadow(&position);
@@ -736,6 +792,32 @@ void BorderlessWindow::releaseResize() {
     }
 }
 
+void BorderlessWindow::drawModal() {
+    auto started = ModalTimer::Clock::now();
+    double interval = onModalFrame();
+    if (modalTimer) {
+        modalTimer->advance(started, interval);
+    }
+}
+
+void BorderlessWindow::refreshModal() {
+    if (!modalTimer || !onModalFrame || IsIconic(hwnd)) {
+        return;
+    }
+    if (inModalFrame || ModalTimer::Clock::now() < modalTimer->next) {
+        modalTimer->arm();
+        return;
+    }
+    if (resizeSurface && resizeSurface->hasLayer()) {
+        prepareResize(width, height, true);
+        RECT position;
+        if (GetWindowRect(hwnd, &position)) {
+            showResizeLayer(position);
+        }
+    }
+    modalFrame();
+}
+
 void BorderlessWindow::modalFrame() {
     if (!onModalFrame || inModalFrame || IsIconic(hwnd)) {
         return;
@@ -743,7 +825,7 @@ void BorderlessWindow::modalFrame() {
     {
         ModalFrameGuard guard(inModalFrame);
         if (!resizeSurface || !resizeSurface->present(width, height, inSizeMove, [this] { cutCorners(); })) {
-            onModalFrame();
+            drawModal();
         }
     }
     if (!inSizeMove) {
@@ -860,6 +942,8 @@ LRESULT BorderlessWindow::handle(UINT msg, WPARAM wParam, LPARAM lParam) {
                 // WM_SIZE invalidated the client. Present after both its size and
                 // position notifications have completed, before the next resize.
                 UpdateWindow(hwnd);
+            } else if (modalTimer && (position->flags & SWP_NOMOVE) == 0) {
+                refreshModal();
             }
             syncShadow(nullptr, (position->flags & SWP_HIDEWINDOW) != 0);
             return result;
@@ -926,7 +1010,6 @@ LRESULT BorderlessWindow::handle(UINT msg, WPARAM wParam, LPARAM lParam) {
                     // Wait until the native position/size operation has returned
                     // before submitting the prepared image to the window drawable.
                     InvalidateRect(hwnd, nullptr, FALSE);
-                    lastResizeFrame = GetTickCount64();
                 }
             }
             break;
@@ -941,11 +1024,14 @@ LRESULT BorderlessWindow::handle(UINT msg, WPARAM wParam, LPARAM lParam) {
             break;
         case WM_ENTERSIZEMOVE:
             inSizeMove = true;
-            SetTimer(hwnd, 1, USER_TIMER_MINIMUM, nullptr);
+            if (onModalFrame && !glideOn) {
+                modalTimer = std::make_unique<ModalTimer>(hwnd, ++modalSerial);
+                modalTimer->arm();
+            }
             break;
         case WM_EXITSIZEMOVE:
+            modalTimer.reset();
             inSizeMove = false;
-            KillTimer(hwnd, 1);
             if (regionSuspended) {
                 regionSuspended = false;
                 applyRegion();
@@ -953,21 +1039,15 @@ LRESULT BorderlessWindow::handle(UINT msg, WPARAM wParam, LPARAM lParam) {
             modalFrame();
             releaseResize();
             break;
+        case MODAL_TICK:
+            if (modalTimer && wParam == modalTimer->serial) {
+                modalTimer->pending = false;
+                refreshModal();
+            }
+            return 0;
         case WM_TIMER:
             if (wParam == 1) {
-                // Size events already supplied fresh frames. Render timer frames
-                // only when the drag pauses, rather than queueing the same size twice.
-                if (inSizeMove && GetTickCount64() - lastResizeFrame >= 50) {
-                    if (resizeSurface && resizeSurface->hasLayer() && !inModalFrame) {
-                        prepareResize(width, height, true);
-                        RECT position;
-                        if (GetWindowRect(hwnd, &position)) {
-                            showResizeLayer(position);
-                        }
-                    }
-                    modalFrame();
-                    lastResizeFrame = GetTickCount64();
-                }
+                refreshModal();
                 return 0;
             }
             break;
@@ -1017,6 +1097,7 @@ LRESULT BorderlessWindow::handle(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             break;
         case WM_DESTROY:
+            modalTimer.reset();
             if (quitOnDestroy) {
                 PostQuitMessage(0);
             }

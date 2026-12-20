@@ -5,6 +5,7 @@
 #include "ui/imgui/panel/UiRender.h"
 #include "ui/imgui/screens/lyrics/LyricsFeed.h"
 #include "ui/imgui/screens/lyrics/LyricsText.h"
+#include "ui/imgui/screens/shell/MainWindow.h"
 
 #include <algorithm>
 #include <cctype>
@@ -289,6 +290,7 @@ namespace LyricsMotion {
         float baking = 1.0f;
         float builtWidth = -1.0f;
         float builtHeight = -1.0f;
+        bool reflowPending = false;
         bool builtTranslation = true;
         unsigned builtFonts = 0;
         float clock = 0.0f;
@@ -1062,6 +1064,31 @@ namespace LyricsMotion {
             return shot;
         }
 
+        void refit(Shot& shot, Shot rebuilt) {
+            if (rebuilt.line < 0) {
+                shot = {};
+                return;
+            }
+            float ratio = rebuilt.size / std::max(1.0f, shot.size);
+            rebuilt.cx = shot.cx * ratio;
+            rebuilt.cy = shot.cy * ratio;
+            rebuilt.zoom = shot.zoom / ratio;
+            rebuilt.grade = shot.grade / ratio;
+            rebuilt.age = shot.age;
+            rebuilt.px = shot.px;
+            rebuilt.py = shot.py;
+            rebuilt.placed = true;
+            if (&shot == &current) {
+                // Trail positions are relative to the current shot's layout.
+                for (Shot& past : trail) {
+                    past.at.x *= ratio;
+                    past.at.y *= ratio;
+                    past.span *= ratio;
+                }
+            }
+            shot = std::move(rebuilt);
+        }
+
         int lineAt(double ms) {
             const std::vector<Lyrics::Line>& lines = LyricsFeed::lines();
             int found = -1;
@@ -1615,6 +1642,7 @@ namespace LyricsMotion {
             std::int64_t builtSong = 0;
             float builtWidth = -1.0f;
             float builtHeight = -1.0f;
+            bool reflowPending = false;
             bool builtTranslation = true;
             unsigned builtFonts = 0;
             float clock = 0.0f;
@@ -1644,6 +1672,7 @@ namespace LyricsMotion {
         std::swap(builtSong, parked.builtSong);
         std::swap(builtWidth, parked.builtWidth);
         std::swap(builtHeight, parked.builtHeight);
+        std::swap(reflowPending, parked.reflowPending);
         std::swap(builtTranslation, parked.builtTranslation);
         std::swap(builtFonts, parked.builtFonts);
         std::swap(clock, parked.clock);
@@ -1676,6 +1705,7 @@ namespace LyricsMotion {
         travel = 1.0f;
         builtRevision = ~0u;
         builtSong = 0;
+        reflowPending = false;
     }
 
     void draw(float x, float y, float w, float h, float alpha) {
@@ -1699,11 +1729,31 @@ namespace LyricsMotion {
         bool translation = translationOn();
         int target = targetAt(ms);
         unsigned fonts = UiFont::lyricGeneration();
-        bool resized = std::fabs(w - builtWidth) > 0.5f || std::fabs(h - builtHeight) > 0.5f ||
-                translation != builtTranslation || fonts != builtFonts;
-        bool stale = revision != builtRevision || resized;
-        bool swapped =
-                stale && !resized && builtRevision != ~0u && song == builtSong && current.placed && current.line >= 0;
+        bool resized = std::fabs(w - builtWidth) > 0.5f || std::fabs(h - builtHeight) > 0.5f;
+        bool styleChanged = translation != builtTranslation || fonts != builtFonts;
+        bool sameSong = song == builtSong && revision == builtRevision;
+        if (sameSong && !styleChanged && !LyricsFeed::offline()) {
+            // steer() already fits the shot to the live viewport. Keep the words
+            // and camera in motion until the final line breaks are known.
+            if (MainWindow::resizing()) {
+                reflowPending = reflowPending || resized;
+                resized = false;
+            } else if (reflowPending) {
+                if (current.line >= 0 && current.line == target) {
+                    refit(current, build(target, w, translation));
+                }
+                if (partner.line >= 0) {
+                    refit(partner, build(partner.line, w, translation));
+                }
+                builtWidth = w;
+                builtHeight = h;
+                reflowPending = false;
+                resized = false;
+            }
+        }
+        bool stale = !sameSong || resized || styleChanged;
+        bool swapped = stale && !resized && !styleChanged && builtRevision != ~0u && song == builtSong &&
+                current.placed && current.line >= 0;
         Shot none;
         if (swapped) {
             stale = false;
@@ -1711,16 +1761,7 @@ namespace LyricsMotion {
             Shot rebuilt = build(target, w, translation);
             if (rebuilt.line >= 0 && rebuilt.interlude == current.interlude &&
                 std::abs(rebuilt.start - current.start) <= SAME_LINE_MS) {
-                float ratio = rebuilt.size / std::max(1.0f, current.size);
-                rebuilt.cx = current.cx * ratio;
-                rebuilt.cy = current.cy * ratio;
-                rebuilt.zoom = current.zoom / ratio;
-                rebuilt.grade = current.grade / ratio;
-                rebuilt.age = current.age;
-                rebuilt.px = current.px;
-                rebuilt.py = current.py;
-                rebuilt.placed = true;
-                current = std::move(rebuilt);
+                refit(current, std::move(rebuilt));
                 swapped = false;
             } else if (partner.line >= 0) {
                 outgoing = std::move(partner);
@@ -1729,7 +1770,7 @@ namespace LyricsMotion {
             }
         }
         if (stale) {
-            bool sameSong = revision == builtRevision;
+            reflowPending = false;
             Shot rebuilt = build(target, w, translation);
             Spot spot = spotFor(rebuilt, none, false, w, h);
             if (sameSong && current.placed && current.line == target) {

@@ -192,6 +192,7 @@ namespace MainWindow {
 
         float layoutWidth = MIN_WIDTH;
         float layoutHeight = MIN_HEIGHT;
+        bool layoutResizing = false;
         bool layoutMaximized = false;
         float sideW = SIDEBAR_WIDTH;
         float customSidebarW = 0.0f;
@@ -1386,10 +1387,15 @@ namespace MainWindow {
         });
     }
 
-    void setSize(float width, float height, bool maximized) {
+    void setSize(float width, float height, bool maximized, bool resizing) {
+        layoutResizing = resizing && (layoutResizing || width != layoutWidth || height != layoutHeight);
         layoutWidth = MiniPlayer::active() ? width : std::max(MIN_WIDTH, width);
         layoutHeight = MiniPlayer::active() ? height : std::max(MIN_HEIGHT, height);
         layoutMaximized = maximized;
+    }
+
+    bool resizing() {
+        return layoutResizing;
     }
 
     float width() {
