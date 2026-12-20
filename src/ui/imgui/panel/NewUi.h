@@ -251,6 +251,7 @@ namespace NewUi {
     enum class ClickPhase { None, Down, Up };
     // Down: the press landed here and is taken. Up: the press that began here was released here.
     ClickPhase clickPhase(float x, float y, float w, float h);
+    void cancelClick();
     bool click(float x, float y, float w, float h);
     bool press(float x, float y, float w, float h);
     bool pressedIn(float x, float y, float w, float h);

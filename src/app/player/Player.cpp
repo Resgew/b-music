@@ -28,6 +28,7 @@
 #include <span>
 #include <string_view>
 #include <unordered_set>
+#include <utility>
 
 namespace Player {
 
@@ -47,6 +48,8 @@ namespace Player {
 
         std::vector<MusicSearch::Song> list;
         std::vector<size_t> shuffled;
+        std::uint64_t revision = 0;
+        std::optional<std::pair<int, std::uint64_t>> movedPrevious;
         size_t at = 0;
         std::shared_ptr<MediaSession> session;
         State status = State::Idle;
@@ -234,6 +237,7 @@ namespace Player {
         }
 
         void reshuffle() {
+            ++revision;
             shuffled.resize(list.size());
             std::iota(shuffled.begin(), shuffled.end(), (size_t) 0);
             if (shuffled.empty()) {
@@ -252,6 +256,7 @@ namespace Player {
         }
 
         void spliceOrder(size_t where, size_t count) {
+            ++revision;
             if (shuffled.size() + count != list.size()) {
                 reshuffle();
                 return;
@@ -269,6 +274,7 @@ namespace Player {
         }
 
         void dropOrder(size_t index) {
+            ++revision;
             if (shuffled.size() != list.size() + 1) {
                 reshuffle();
                 return;
@@ -676,6 +682,7 @@ namespace Player {
         void fallBack(const std::string& message) {
             Mode back = baseMode;
             leave(false);
+            ++revision;
             playMode = back;
             persist();
             Notices::add(Notices::Kind::Failed, message, 3000);
@@ -822,6 +829,7 @@ namespace Player {
         }
 
         void finished() {
+            movedPrevious.reset();
             listen();
             report("playend");
             heardAt = 0.0;
@@ -1324,6 +1332,50 @@ namespace Player {
         jump(at + 1);
     }
 
+    bool canReorderQueue() {
+        return list.size() > 1 && !Together::active();
+    }
+
+    std::uint64_t queueRevision() {
+        return revision;
+    }
+
+    bool hasMovedPrevious() {
+        return movedPrevious == std::pair{ticket, revision} && !Together::active();
+    }
+
+    void moveQueueItem(size_t fromPlace, size_t toPlace) {
+        if (!canReorderQueue() || fromPlace >= list.size() || toPlace >= list.size() || fromPlace == toPlace) {
+            return;
+        }
+        auto move = [fromPlace, toPlace](auto& items) {
+            auto first = items.begin() + (std::ptrdiff_t) fromPlace;
+            auto last = items.begin() + (std::ptrdiff_t) toPlace;
+            if (fromPlace < toPlace) {
+                std::rotate(first, first + 1, last + 1);
+            } else {
+                std::rotate(last, first, first + 1);
+            }
+        };
+        ++revision;
+        if (toPlace == 0 && slot(0) == at) {
+            movedPrevious = std::pair{ticket, revision};
+        }
+        if (shuffling()) {
+            move(shuffled);
+            return;
+        }
+        move(list);
+        if (at == fromPlace) {
+            at = toPlace;
+        } else if (fromPlace < at && at <= toPlace) {
+            --at;
+        } else if (toPlace <= at && at < fromPlace) {
+            ++at;
+        }
+        saveQueue();
+    }
+
     void remove(size_t index) {
         if (index >= list.size()) {
             return;
@@ -1369,6 +1421,7 @@ namespace Player {
         release();
         list.clear();
         shuffled.clear();
+        ++revision;
         at = 0;
         resumeAt = 0.0;
         status = State::Idle;
@@ -1445,7 +1498,9 @@ namespace Player {
     void previous() {
         ++selection;
         copyrightNotified = false;
-        if (prevAction == PreviousAction::Restart && session && position() > 3.0) {
+        bool moved = hasMovedPrevious();
+        movedPrevious.reset();
+        if (!moved && prevAction == PreviousAction::Restart && session && position() > 3.0) {
             seek(0.0);
             return;
         }
@@ -1453,6 +1508,7 @@ namespace Player {
     }
 
     void seek(double seconds) {
+        movedPrevious.reset();
         seekSerial++;
         seekValue = std::max(0.0, seconds);
         if (session) {
@@ -1672,6 +1728,7 @@ namespace Player {
         } else {
             baseMode = playMode;
         }
+        ++revision;
         playMode = value;
         if (special(playMode)) {
             armed = true;
@@ -1704,6 +1761,7 @@ namespace Player {
             } else {
                 baseMode = playMode;
             }
+            ++revision;
             playMode = Mode::Roam;
             persist();
         }
