@@ -514,7 +514,7 @@ namespace ShelfPages {
 
             for (size_t i = 0; i < songs.size(); i++) {
                 const MusicSearch::Song& song = songs[i];
-                const LocalIndex::IndexedFile* entry =
+                LocalIndex::EntryPtr entry =
                         song.file.empty() ? nullptr : LocalIndex::findByPathKey(LocalDatabase::normalizePathKey(song.file));
                 bool isOwn = entry != nullptr && entry->file.sourceKind == LocalDatabase::SourceKind::OwnDownload;
                 bool isBound = entry != nullptr ? entry->bound() : song.id > 0;

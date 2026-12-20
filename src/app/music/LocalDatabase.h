@@ -190,8 +190,12 @@ namespace LocalDatabase {
 
         bool markFileAvailable(std::int64_t fileId, bool available);
         bool markPathAvailable(std::string_view pathKey, bool available);
+        bool markPathsAvailable(const std::vector<std::string>& pathKeys, bool available);
 
         std::vector<LoadedEntry> loadAll();
+        std::optional<LoadedEntry> loadByFileId(std::int64_t fileId);
+        std::vector<LoadedEntry> loadByFileIds(const std::vector<std::int64_t>& fileIds);
+        std::vector<LoadedEntry> loadBySongIds(const std::vector<std::int64_t>& songIds);
 
     private:
         bool migrate();

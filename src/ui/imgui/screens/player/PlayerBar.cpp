@@ -202,7 +202,7 @@ namespace PlayerBar {
             }
             const std::string& path = Player::activeLocalPath();
             if (!path.empty()) {
-                std::optional<LocalIndex::IndexedFile> indexed = LocalIndex::findByPath(path);
+                LocalIndex::EntryPtr indexed = LocalIndex::findByPathKey(LocalDatabase::normalizePathKey(path));
                 if (indexed && indexed->file.qualityLevel >= 0) {
                     return LocalIndex::formatQualityLabel(indexed->file.qualityLevel);
                 }
@@ -237,7 +237,7 @@ namespace PlayerBar {
             if (path.empty()) {
                 return {};
             }
-            std::optional<LocalIndex::IndexedFile> indexed = LocalIndex::findByPath(path);
+            LocalIndex::EntryPtr indexed = LocalIndex::findByPathKey(LocalDatabase::normalizePathKey(path));
             if (!indexed) {
                 return {};
             }

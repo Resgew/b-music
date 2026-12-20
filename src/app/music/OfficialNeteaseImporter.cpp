@@ -33,6 +33,15 @@
 namespace OfficialNeteaseImporter {
 
     namespace {
+        struct DetectedDir {
+            std::filesystem::path dir;
+            bool missingOfficialClient = false;
+            int matchedOffline = 0;
+            int totalOffline = 0;
+            int libraryInDir = 0;
+            std::string error;
+        };
+
         std::mutex loadLock_;
         std::mutex cacheLock_;
         std::string cachedSignature_;
@@ -748,40 +757,6 @@ namespace OfficialNeteaseImporter {
                 rel.erase(rel.begin());
             }
             return rel;
-        }
-
-        bool normalizeRelativePath(const std::string& rawRel, std::filesystem::path& outRelFs,
-                                   std::string& outRelKey, size_t& outDepth) {
-            std::string rel = stripLeadingSlashes(rawRel);
-            if (rel.empty()) {
-                return false;
-            }
-            std::filesystem::path parsed = Text::toPath(rel).lexically_normal().make_preferred();
-            if (parsed.empty() || parsed.is_absolute() || parsed.has_root_name() || parsed.has_root_directory()) {
-                return false;
-            }
-            size_t depth = 0;
-            for (const std::filesystem::path& part : parsed) {
-                std::string seg = Text::fromPath(part);
-                if (seg.empty() || seg == ".") {
-                    continue;
-                }
-                if (seg == "..") {
-                    return false;
-                }
-                depth++;
-            }
-            if (depth == 0) {
-                return false;
-            }
-            std::string key = LocalDatabase::normalizePathKey(parsed);
-            if (key.empty()) {
-                return false;
-            }
-            outRelFs = std::move(parsed);
-            outRelKey = std::move(key);
-            outDepth = depth;
-            return true;
         }
 
         bool tryInferRootFromPair(const LibraryFileRef& ref, const std::string& relKey, size_t relDepth,
@@ -1600,91 +1575,51 @@ namespace OfficialNeteaseImporter {
         }
     }
 
-    DetectedDir detectDownloadDirectory() {
-        DetectedDir out;
-#if !defined(_WIN32)
-        return out;
-#else
-        std::error_code ec;
-        std::filesystem::path libDir = officialLibraryDirectory();
-        if (libDir.empty() || !std::filesystem::is_directory(libDir, ec)) {
-            out.missingOfficialClient = true;
-            out.error = "Official NetEase Library directory not found";
-            return out;
+    bool normalizeRelativePath(const std::string& rawRel, std::filesystem::path& outRelFs, std::string& outRelKey,
+                               size_t& outDepth) {
+        std::string rel = rawRel;
+        while (!rel.empty() && (rel.front() == '\\' || rel.front() == '/')) {
+            rel.erase(rel.begin());
         }
-
-        std::lock_guard<std::mutex> loadGuard(loadLock_);
-        std::string signature = computeLibrarySignature(libDir);
-        std::vector<std::string> cachedRels;
-        if (tryGetCachedDetect(signature, out, cachedRels)) {
-            return out;
+        if (rel.empty()) {
+            return false;
         }
-
-        std::filesystem::path tmpRoot = Paths::cacheDirectory() / "ncm_import_tmp";
-        std::uint64_t seq = tempCounter_.fetch_add(1) + 1;
-        std::filesystem::path runDir =
-                tmpRoot / ("run_" + std::to_string(LocalDatabase::nowMs()) + "_" + std::to_string(seq));
-        if (!std::filesystem::create_directories(runDir, ec) && !std::filesystem::is_directory(runDir, ec)) {
-            out.error = "Failed to create temp snapshot directory";
-            return out;
+        std::filesystem::path rawParsed = Text::toPath(rel);
+        if (rawParsed.empty() || rawParsed.is_absolute() || rawParsed.has_root_name() ||
+            rawParsed.has_root_directory()) {
+            return false;
         }
-        TempDirGuard guard(tmpRoot, runDir);
-
-        std::filesystem::path libCopy = runDir / "library.dat";
-        std::filesystem::path webCopy = runDir / "webdb.dat";
-        bool libSrcExists = false;
-        bool webSrcExists = false;
-        bool hasLib = copySnapshotFiles(libDir / "library.dat", libCopy, libSrcExists);
-        bool hasWeb = copySnapshotFiles(libDir / "webdb.dat", webCopy, webSrcExists);
-        if (!hasLib && !hasWeb) {
-            out.missingOfficialClient = !libSrcExists && !webSrcExists;
-            out.error = out.missingOfficialClient ? "No official NetEase databases found"
-                                                  : "Failed to copy official NetEase database snapshots";
-            return out;
-        }
-
-        LibraryIndexData libIndex;
-        bool libOk = false;
-        std::string libErr;
-        {
-            SqliteGuard libDb(hasLib ? openSnapshotDb(libCopy) : nullptr);
-            if (hasLib) {
-                if (libDb.get() == nullptr) {
-                    libErr = "无法打开官方库快照 library.dat";
-                } else {
-                    libOk = readLibraryDirsAndFiles(libDb.get(), libIndex, libErr);
-                }
+        for (const std::filesystem::path& part : rawParsed) {
+            if (Text::fromPath(part) == "..") {
+                return false;
             }
         }
-
-        std::vector<OfflineEntry> offlineEntries;
-        int offlineCount = 0;
-        bool webOk = false;
-        std::string webErr;
-        if (hasWeb) {
-            webOk = readWebDb(webCopy, LocalDatabase::nowMs(), offlineEntries, offlineCount, webErr);
+        std::filesystem::path parsed = rawParsed.lexically_normal().make_preferred();
+        if (parsed.empty() || parsed.is_absolute() || parsed.has_root_name() || parsed.has_root_directory()) {
+            return false;
         }
-
-        return detectFromLoadedData(signature, hasLib, libOk, libErr, libIndex, hasWeb, webOk, webErr, offlineEntries);
-#endif
-    }
-
-    DirValidation resolveDownloadDirectory(const std::filesystem::path& configuredDir) {
-        DirValidation out;
-#if !defined(_WIN32)
-        (void) configuredDir;
-        return out;
-#else
-        DetectedDir det = detectDownloadDirectory();
-        std::vector<std::string> relPaths;
-        {
-            std::lock_guard<std::mutex> lock(cacheLock_);
-            if (hasCachedDetect_) {
-                relPaths = cachedOfflineRelPaths_;
+        size_t depth = 0;
+        for (const std::filesystem::path& part : parsed) {
+            std::string seg = Text::fromPath(part);
+            if (seg.empty() || seg == ".") {
+                continue;
             }
+            if (seg == "..") {
+                return false;
+            }
+            depth++;
         }
-        return validateConfiguredDir(configuredDir, det, relPaths);
-#endif
+        if (depth == 0) {
+            return false;
+        }
+        std::string key = LocalDatabase::normalizePathKey(parsed);
+        if (key.empty()) {
+            return false;
+        }
+        outRelFs = std::move(parsed);
+        outRelKey = std::move(key);
+        outDepth = depth;
+        return true;
     }
 
     ImportResult load(const std::filesystem::path& downloadDir) {

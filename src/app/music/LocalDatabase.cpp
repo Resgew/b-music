@@ -4,6 +4,7 @@
 #include <nlohmann/json.hpp>
 #include <sqlite3.h>
 
+#include <charconv>
 #include <chrono>
 #include <system_error>
 #include <utility>
@@ -117,6 +118,24 @@ ON CONFLICT(path_key) DO UPDATE SET
 RETURNING id;
 )SQL";
 
+        constexpr const char* SELECT_LOADED_PREFIX = R"SQL(
+SELECT
+    f.id, f.path_key, f.path, f.parent_dir, f.file_size, f.mtime_ns, f.ext,
+    f.source_kind, f.is_ncm, f.embedded_song_id, f.official_song_id, f.official_md5,
+    f.format, f.bitrate_kbps, f.sample_rate, f.bit_depth, f.channels, f.duration_ms,
+    f.quality_level, f.tag_title, f.tag_artists, f.tag_album, f.available, f.probed,
+    f.updated_at,
+    b.file_id, b.song_id, b.bind_source, b.confidence, b.locked, b.preferred, b.bound_at,
+    c.song_id, c.name, c.artists, c.artist_ids_json, c.artist_names_json,
+    c.translation, c.album, c.album_id, c.mv_id, c.cover, c.duration_ms, c.vip,
+    c.detail_synced, c.synced_at
+FROM local_files f
+LEFT JOIN track_bindings b ON b.file_id = f.id
+LEFT JOIN cloud_tracks c ON c.song_id = b.song_id
+)SQL";
+
+        constexpr size_t IN_QUERY_BATCH_SIZE = 400;
+
         constexpr const char* UPSERT_CLOUD_SQL = R"SQL(
 INSERT INTO cloud_tracks(
     song_id, name, artists, artist_ids_json, artist_names_json,
@@ -133,7 +152,7 @@ ON CONFLICT(song_id) DO UPDATE SET
     mv_id = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.mv_id WHEN excluded.mv_id <= 0 THEN cloud_tracks.mv_id ELSE excluded.mv_id END,
     cover = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.cover WHEN excluded.cover = '' THEN cloud_tracks.cover ELSE excluded.cover END,
     duration_ms = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.duration_ms WHEN excluded.duration_ms <= 0 THEN cloud_tracks.duration_ms ELSE excluded.duration_ms END,
-    vip = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.vip ELSE MAX(cloud_tracks.vip, excluded.vip) END,
+    vip = CASE WHEN excluded.detail_synced = 1 THEN excluded.vip WHEN cloud_tracks.detail_synced = 1 THEN cloud_tracks.vip ELSE MAX(cloud_tracks.vip, excluded.vip) END,
     detail_synced = MAX(cloud_tracks.detail_synced, excluded.detail_synced),
     synced_at = CASE WHEN cloud_tracks.detail_synced = 1 AND excluded.detail_synced = 0 THEN cloud_tracks.synced_at ELSE excluded.synced_at END;
 )SQL";
@@ -149,7 +168,7 @@ ON CONFLICT(file_id) DO UPDATE SET
     locked = excluded.locked,
     preferred = excluded.preferred,
     bound_at = excluded.bound_at
-WHERE track_bindings.locked = 0 OR excluded.bind_source = 4;
+WHERE track_bindings.locked = 0 OR excluded.bind_source = ?8;
 )SQL";
 
         std::string dumpInt64Array(const std::vector<std::int64_t>& values) {
@@ -227,7 +246,98 @@ WHERE track_bindings.locked = 0 OR excluded.bind_source = 4;
             return stmt.bindInt64(1, binding.fileId) && stmt.bindInt64(2, binding.songId) &&
                     stmt.bindInt(3, (int) binding.bindSource) && stmt.bindInt(4, binding.confidence) &&
                     stmt.bindInt(5, binding.locked ? 1 : 0) && stmt.bindInt(6, binding.preferred ? 1 : 0) &&
-                    stmt.bindInt64(7, boundAt);
+                    stmt.bindInt64(7, boundAt) && stmt.bindInt(8, (int) BindSource::Manual);
+        }
+
+        LoadedEntry readLoadedEntry(const Statement& stmt) {
+            LoadedEntry entry;
+            entry.file.id = stmt.colInt64(0);
+            entry.file.pathKey = stmt.colText(1);
+            entry.file.path = stmt.colText(2);
+            entry.file.parentDir = stmt.colText(3);
+            entry.file.fileSize = stmt.colInt64(4);
+            entry.file.mtimeNs = stmt.colInt64(5);
+            entry.file.ext = stmt.colText(6);
+            entry.file.sourceKind = (SourceKind) stmt.colInt(7);
+            entry.file.isNcm = stmt.colInt(8) != 0;
+            entry.file.embeddedSongId = stmt.colInt64(9);
+            entry.file.officialSongId = stmt.colInt64(10);
+            entry.file.officialMd5 = stmt.colText(11);
+            entry.file.format = stmt.colText(12);
+            entry.file.bitrateKbps = stmt.colInt(13);
+            entry.file.sampleRate = stmt.colInt(14);
+            entry.file.bitDepth = stmt.colInt(15);
+            entry.file.channels = stmt.colInt(16);
+            entry.file.durationMs = stmt.colInt64(17);
+            entry.file.qualityLevel = stmt.colInt(18);
+            entry.file.tagTitle = stmt.colText(19);
+            entry.file.tagArtists = stmt.colText(20);
+            entry.file.tagAlbum = stmt.colText(21);
+            entry.file.available = stmt.colInt(22) != 0;
+            entry.file.probed = stmt.colInt(23) != 0;
+            entry.file.updatedAt = stmt.colInt64(24);
+
+            if (!stmt.colIsNull(25)) {
+                BindingRecord binding;
+                binding.fileId = stmt.colInt64(25);
+                binding.songId = stmt.colInt64(26);
+                binding.bindSource = (BindSource) stmt.colInt(27);
+                binding.confidence = stmt.colInt(28);
+                binding.locked = stmt.colInt(29) != 0;
+                binding.preferred = stmt.colInt(30) != 0;
+                binding.boundAt = stmt.colInt64(31);
+                entry.binding = std::move(binding);
+            }
+
+            if (!stmt.colIsNull(32)) {
+                CloudTrackRecord cloud;
+                cloud.songId = stmt.colInt64(32);
+                cloud.name = stmt.colText(33);
+                cloud.artists = stmt.colText(34);
+                cloud.artistIds = parseInt64Array(stmt.colText(35));
+                cloud.artistNames = parseStringArray(stmt.colText(36));
+                cloud.artistIds.resize(cloud.artistNames.size(), 0);
+                cloud.translation = stmt.colText(37);
+                cloud.album = stmt.colText(38);
+                cloud.albumId = stmt.colInt64(39);
+                cloud.mvId = stmt.colInt64(40);
+                cloud.cover = stmt.colText(41);
+                cloud.durationMs = stmt.colInt64(42);
+                cloud.vip = stmt.colInt(43) != 0;
+                cloud.detailSynced = stmt.colInt(44) != 0;
+                cloud.syncedAt = stmt.colInt64(45);
+                entry.cloud = std::move(cloud);
+            }
+
+            return entry;
+        }
+
+        std::string makePlaceholders(size_t count) {
+            std::string out;
+            out.reserve(count * 4);
+            for (size_t i = 0; i < count; i++) {
+                if (i > 0) {
+                    out += ',';
+                }
+                out += '?';
+                out += std::to_string(i + 1);
+            }
+            return out;
+        }
+
+        bool parseSchemaVersion(std::string_view text, int& outVersion) {
+            if (text.empty()) {
+                return false;
+            }
+            int value = 0;
+            const char* begin = text.data();
+            const char* end = text.data() + text.size();
+            auto res = std::from_chars(begin, end, value);
+            if (res.ec != std::errc{} || res.ptr != end || value < 0) {
+                return false;
+            }
+            outVersion = value;
+            return true;
         }
     }
 
@@ -866,24 +976,44 @@ WHERE track_bindings.locked = 0 OR excluded.bind_source = 4;
         return true;
     }
 
+    bool Db::markPathsAvailable(const std::vector<std::string>& pathKeys, bool available) {
+        if (pathKeys.empty()) {
+            return true;
+        }
+        Transaction tx(*this);
+        if (!tx.active()) {
+            return false;
+        }
+        Statement stmt = prepare("UPDATE local_files SET available = ?1, updated_at = ?2 WHERE path_key = ?3;");
+        if (!stmt.valid()) {
+            return false;
+        }
+        std::int64_t ts = nowMs();
+        int flag = available ? 1 : 0;
+        for (const std::string& pathKey : pathKeys) {
+            if (pathKey.empty()) {
+                continue;
+            }
+            if (!stmt.bindInt(1, flag) || !stmt.bindInt64(2, ts) || !stmt.bindText(3, pathKey)) {
+                setErrorFromDb();
+                return false;
+            }
+            if (stmt.step() != Statement::Step::Done) {
+                setErrorFromDb();
+                return false;
+            }
+            if (!stmt.reset()) {
+                setErrorFromDb();
+                return false;
+            }
+        }
+        return tx.commit();
+    }
+
     std::vector<LoadedEntry> Db::loadAll() {
         std::vector<LoadedEntry> out;
-        Statement stmt = prepare(R"SQL(
-SELECT
-    f.id, f.path_key, f.path, f.parent_dir, f.file_size, f.mtime_ns, f.ext,
-    f.source_kind, f.is_ncm, f.embedded_song_id, f.official_song_id, f.official_md5,
-    f.format, f.bitrate_kbps, f.sample_rate, f.bit_depth, f.channels, f.duration_ms,
-    f.quality_level, f.tag_title, f.tag_artists, f.tag_album, f.available, f.probed,
-    f.updated_at,
-    b.file_id, b.song_id, b.bind_source, b.confidence, b.locked, b.preferred, b.bound_at,
-    c.song_id, c.name, c.artists, c.artist_ids_json, c.artist_names_json,
-    c.translation, c.album, c.album_id, c.mv_id, c.cover, c.duration_ms, c.vip,
-    c.detail_synced, c.synced_at
-FROM local_files f
-LEFT JOIN track_bindings b ON b.file_id = f.id
-LEFT JOIN cloud_tracks c ON c.song_id = b.song_id
-ORDER BY f.id ASC;
-)SQL");
+        std::string sql = std::string(SELECT_LOADED_PREFIX) + "ORDER BY f.id ASC;";
+        Statement stmt = prepare(sql);
         if (!stmt.valid()) {
             return out;
         }
@@ -896,79 +1026,171 @@ ORDER BY f.id ASC;
                 setErrorFromDb();
                 break;
             }
-            LoadedEntry entry;
-            entry.file.id = stmt.colInt64(0);
-            entry.file.pathKey = stmt.colText(1);
-            entry.file.path = stmt.colText(2);
-            entry.file.parentDir = stmt.colText(3);
-            entry.file.fileSize = stmt.colInt64(4);
-            entry.file.mtimeNs = stmt.colInt64(5);
-            entry.file.ext = stmt.colText(6);
-            entry.file.sourceKind = (SourceKind) stmt.colInt(7);
-            entry.file.isNcm = stmt.colInt(8) != 0;
-            entry.file.embeddedSongId = stmt.colInt64(9);
-            entry.file.officialSongId = stmt.colInt64(10);
-            entry.file.officialMd5 = stmt.colText(11);
-            entry.file.format = stmt.colText(12);
-            entry.file.bitrateKbps = stmt.colInt(13);
-            entry.file.sampleRate = stmt.colInt(14);
-            entry.file.bitDepth = stmt.colInt(15);
-            entry.file.channels = stmt.colInt(16);
-            entry.file.durationMs = stmt.colInt64(17);
-            entry.file.qualityLevel = stmt.colInt(18);
-            entry.file.tagTitle = stmt.colText(19);
-            entry.file.tagArtists = stmt.colText(20);
-            entry.file.tagAlbum = stmt.colText(21);
-            entry.file.available = stmt.colInt(22) != 0;
-            entry.file.probed = stmt.colInt(23) != 0;
-            entry.file.updatedAt = stmt.colInt64(24);
+            out.push_back(readLoadedEntry(stmt));
+        }
+        return out;
+    }
 
-            if (!stmt.colIsNull(25)) {
-                BindingRecord binding;
-                binding.fileId = stmt.colInt64(25);
-                binding.songId = stmt.colInt64(26);
-                binding.bindSource = (BindSource) stmt.colInt(27);
-                binding.confidence = stmt.colInt(28);
-                binding.locked = stmt.colInt(29) != 0;
-                binding.preferred = stmt.colInt(30) != 0;
-                binding.boundAt = stmt.colInt64(31);
-                entry.binding = std::move(binding);
+    std::optional<LoadedEntry> Db::loadByFileId(std::int64_t fileId) {
+        if (fileId <= 0) {
+            return std::nullopt;
+        }
+        std::string sql = std::string(SELECT_LOADED_PREFIX) + "WHERE f.id = ?1;";
+        Statement stmt = prepare(sql);
+        if (!stmt.valid() || !stmt.bindInt64(1, fileId)) {
+            return std::nullopt;
+        }
+        Statement::Step s = stmt.step();
+        if (s == Statement::Step::Row) {
+            return readLoadedEntry(stmt);
+        }
+        if (s == Statement::Step::Error) {
+            setErrorFromDb();
+        }
+        return std::nullopt;
+    }
+
+    std::vector<LoadedEntry> Db::loadByFileIds(const std::vector<std::int64_t>& fileIds) {
+        std::vector<LoadedEntry> out;
+        if (fileIds.empty()) {
+            return out;
+        }
+        out.reserve(fileIds.size());
+        for (size_t offset = 0; offset < fileIds.size(); offset += IN_QUERY_BATCH_SIZE) {
+            size_t count = std::min(IN_QUERY_BATCH_SIZE, fileIds.size() - offset);
+            std::string sql = std::string(SELECT_LOADED_PREFIX) + "WHERE f.id IN (" + makePlaceholders(count) +
+                    ") ORDER BY f.id ASC;";
+            Statement stmt = prepare(sql);
+            if (!stmt.valid()) {
+                return out;
             }
-
-            if (!stmt.colIsNull(32)) {
-                CloudTrackRecord cloud;
-                cloud.songId = stmt.colInt64(32);
-                cloud.name = stmt.colText(33);
-                cloud.artists = stmt.colText(34);
-                cloud.artistIds = parseInt64Array(stmt.colText(35));
-                cloud.artistNames = parseStringArray(stmt.colText(36));
-                cloud.artistIds.resize(cloud.artistNames.size(), 0);
-                cloud.translation = stmt.colText(37);
-                cloud.album = stmt.colText(38);
-                cloud.albumId = stmt.colInt64(39);
-                cloud.mvId = stmt.colInt64(40);
-                cloud.cover = stmt.colText(41);
-                cloud.durationMs = stmt.colInt64(42);
-                cloud.vip = stmt.colInt(43) != 0;
-                cloud.detailSynced = stmt.colInt(44) != 0;
-                cloud.syncedAt = stmt.colInt64(45);
-                entry.cloud = std::move(cloud);
+            bool bound = true;
+            for (size_t i = 0; i < count; i++) {
+                if (!stmt.bindInt64((int) i + 1, fileIds[offset + i])) {
+                    setErrorFromDb();
+                    bound = false;
+                    break;
+                }
             }
+            if (!bound) {
+                return out;
+            }
+            for (;;) {
+                Statement::Step s = stmt.step();
+                if (s == Statement::Step::Done) {
+                    break;
+                }
+                if (s == Statement::Step::Error) {
+                    setErrorFromDb();
+                    return out;
+                }
+                out.push_back(readLoadedEntry(stmt));
+            }
+        }
+        return out;
+    }
 
-            out.push_back(std::move(entry));
+    std::vector<LoadedEntry> Db::loadBySongIds(const std::vector<std::int64_t>& songIds) {
+        std::vector<LoadedEntry> out;
+        if (songIds.empty()) {
+            return out;
+        }
+        for (size_t offset = 0; offset < songIds.size(); offset += IN_QUERY_BATCH_SIZE) {
+            size_t count = std::min(IN_QUERY_BATCH_SIZE, songIds.size() - offset);
+            std::string sql = std::string(SELECT_LOADED_PREFIX) + "WHERE b.song_id IN (" + makePlaceholders(count) +
+                    ") ORDER BY f.id ASC;";
+            Statement stmt = prepare(sql);
+            if (!stmt.valid()) {
+                return out;
+            }
+            bool bound = true;
+            for (size_t i = 0; i < count; i++) {
+                if (!stmt.bindInt64((int) i + 1, songIds[offset + i])) {
+                    setErrorFromDb();
+                    bound = false;
+                    break;
+                }
+            }
+            if (!bound) {
+                return out;
+            }
+            for (;;) {
+                Statement::Step s = stmt.step();
+                if (s == Statement::Step::Done) {
+                    break;
+                }
+                if (s == Statement::Step::Error) {
+                    setErrorFromDb();
+                    return out;
+                }
+                out.push_back(readLoadedEntry(stmt));
+            }
         }
         return out;
     }
 
     bool Db::migrate() {
+        bool hasMeta = false;
+        {
+            Statement q = prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta';");
+            if (!q.valid()) {
+                return false;
+            }
+            Statement::Step s = q.step();
+            if (s == Statement::Step::Error) {
+                setErrorFromDb();
+                return false;
+            }
+            hasMeta = (s == Statement::Step::Row);
+        }
+
+        int currentVersion = 0;
+        if (hasMeta) {
+            Statement q = prepare("SELECT value FROM meta WHERE key = 'schema_version';");
+            if (!q.valid()) {
+                return false;
+            }
+            Statement::Step s = q.step();
+            if (s == Statement::Step::Error) {
+                setErrorFromDb();
+                return false;
+            }
+            if (s == Statement::Step::Row) {
+                std::string raw = q.colText(0);
+                if (!parseSchemaVersion(raw, currentVersion)) {
+                    lastError_ = "本地数据库 schema 版本号无效：" + raw;
+                    return false;
+                }
+            }
+        }
+
+        if (currentVersion > SCHEMA_VERSION) {
+            lastError_ = "本地数据库 schema 版本过新（当前 " + std::to_string(currentVersion) + "，最高支持 " +
+                    std::to_string(SCHEMA_VERSION) + "），请升级程序";
+            return false;
+        }
+        if (currentVersion == SCHEMA_VERSION) {
+            return true;
+        }
+
         Transaction tx(*this);
         if (!tx.active()) {
             return false;
         }
-        if (!exec(SCHEMA_SQL)) {
-            return false;
+        while (currentVersion < SCHEMA_VERSION) {
+            switch (currentVersion) {
+                case 0:
+                    if (!exec(SCHEMA_SQL)) {
+                        return false;
+                    }
+                    currentVersion = 1;
+                    break;
+                default:
+                    lastError_ = "不支持的本地数据库 schema 迁移版本：" + std::to_string(currentVersion);
+                    return false;
+            }
         }
-        if (!setMeta("schema_version", std::to_string(SCHEMA_VERSION))) {
+        if (!setMeta("schema_version", std::to_string(currentVersion))) {
             return false;
         }
         return tx.commit();

@@ -11,5 +11,6 @@ public:
     virtual std::int64_t size() = 0;
     virtual float buffered() = 0;
     virtual bool failed() = 0;
+    virtual bool missingFile() { return false; }
     virtual void abort() = 0;
 };

@@ -34,15 +34,6 @@ namespace OfficialNeteaseImporter {
         std::string error;
     };
 
-    struct DetectedDir {
-        std::filesystem::path dir;
-        bool missingOfficialClient = false;
-        int matchedOffline = 0;
-        int totalOffline = 0;
-        int libraryInDir = 0;
-        std::string error;
-    };
-
     struct DirValidation {
         std::filesystem::path effectiveDir;
         std::filesystem::path detectedDir;
@@ -59,8 +50,8 @@ namespace OfficialNeteaseImporter {
 
     std::filesystem::path officialLibraryDirectory();
     void cleanupStaleTempDirs();
-    DetectedDir detectDownloadDirectory();
-    DirValidation resolveDownloadDirectory(const std::filesystem::path& configuredDir);
+    bool normalizeRelativePath(const std::string& rawRel, std::filesystem::path& outRelFs, std::string& outRelKey,
+                               size_t& outDepth);
     ImportResult load(const std::filesystem::path& downloadDir);
     ResolveAndLoadResult resolveAndLoad(const std::filesystem::path& configuredDir);
 }

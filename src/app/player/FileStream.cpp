@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <string>
+#include <system_error>
 
 namespace {
     bool seekTo(std::FILE* file, std::int64_t offset) {
@@ -19,17 +20,37 @@ namespace {
     }
 }
 
-FileStream::FileStream(const std::filesystem::path& path) {
+FileStream::FileStream(const std::filesystem::path& path) : path(path) {}
+
+FileStream::~FileStream() {
+    if (file != nullptr) {
+        std::fclose(file);
+    }
+}
+
+void FileStream::ensureOpen() {
+    if (initialized) {
+        return;
+    }
+    initialized = true;
     std::error_code error;
+    if (path.empty() || !std::filesystem::is_regular_file(path, error) || error) {
+        missing.store(true);
+        failure.store(true);
+        return;
+    }
     std::int64_t total = (std::int64_t) std::filesystem::file_size(path, error);
     if (error) {
-        failure = true;
+        if (!std::filesystem::is_regular_file(path, error)) {
+            missing.store(true);
+        }
+        failure.store(true);
         return;
     }
     if (lower(path.extension().string()) == ".ncm") {
         ncm = NcmFile::read(path);
         if (!ncm || ncm->audio >= total) {
-            failure = true;
+            failure.store(true);
             return;
         }
         base = ncm->audio;
@@ -40,17 +61,18 @@ FileStream::FileStream(const std::filesystem::path& path) {
 #else
     file = std::fopen(path.string().c_str(), "rb");
 #endif
-    failure = file == nullptr;
-}
-
-FileStream::~FileStream() {
-    if (file != nullptr) {
-        std::fclose(file);
+    if (file == nullptr) {
+        std::error_code checkErr;
+        if (!std::filesystem::is_regular_file(path, checkErr)) {
+            missing.store(true);
+        }
+        failure.store(true);
     }
 }
 
 int FileStream::read(std::uint8_t* buffer, int size) {
-    if (failure || file == nullptr) {
+    ensureOpen();
+    if (failure.load() || file == nullptr) {
         return -1;
     }
     std::int64_t left = length - position;
@@ -59,13 +81,13 @@ int FileStream::read(std::uint8_t* buffer, int size) {
     }
     int wanted = (int) std::min<std::int64_t>(size, left);
     if (!seekTo(file, base + position)) {
-        failure = true;
+        failure.store(true);
         return -1;
     }
     size_t got = std::fread(buffer, 1, (size_t) wanted, file);
     if (got == 0) {
         if (std::ferror(file) != 0) {
-            failure = true;
+            failure.store(true);
             return -1;
         }
         return 0;
@@ -78,6 +100,10 @@ int FileStream::read(std::uint8_t* buffer, int size) {
 }
 
 std::int64_t FileStream::seek(std::int64_t offset, int whence) {
+    ensureOpen();
+    if (failure.load()) {
+        return -1;
+    }
     std::int64_t target = offset;
     if (whence == SEEK_CUR) {
         target = position + offset;
@@ -94,15 +120,23 @@ std::int64_t FileStream::seek(std::int64_t offset, int whence) {
 }
 
 std::int64_t FileStream::size() {
+    ensureOpen();
+    if (failure.load()) {
+        return -1;
+    }
     return length;
 }
 
 float FileStream::buffered() {
-    return failure ? 0.0f : 1.0f;
+    return failure.load() ? 0.0f : 1.0f;
 }
 
 bool FileStream::failed() {
-    return failure;
+    return failure.load();
+}
+
+bool FileStream::missingFile() {
+    return missing.load();
 }
 
 void FileStream::abort() {}
