@@ -20,6 +20,7 @@
 #include "ui/imgui/screens/player/MiniLyrics.h"
 #include "ui/imgui/screens/player/MiniPlayer.h"
 #include "ui/imgui/screens/player/PlayerBar.h"
+#include "ui/imgui/screens/player/QueueRows.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
 #include "ui/imgui/screens/shell/Page.h"
 #include "ui/imgui/screens/shell/SvgIcon.h"
@@ -50,7 +51,6 @@ namespace MiniBar {
         constexpr float LINE_HOVER = 4.0f;
         constexpr float PROGRESS_HIT = 10.0f;
         constexpr float FADE_W = 12.0f;
-        constexpr double DOUBLE_CLICK = 0.35;
         constexpr double LYRIC_TRANS_SEC = 0.28;
 
         struct LyricSnapshot {
@@ -74,8 +74,7 @@ namespace MiniBar {
         float progressHoverFrac = 0.0f;
         float offset = 0.0f;
         float smooth = 0.0f;
-        size_t lastRow = (size_t) -1;
-        double lastClick = 0.0;
+        QueueRows rows;
         bool expanded = false;
         double lyricSwitchAt = -10.0;
         LyricSnapshot currentLyric;
@@ -88,6 +87,7 @@ namespace MiniBar {
 
         void toggleList() {
             MiniPlayer::beginMove();
+            rows = {};
             listed = !listed;
             center = listed;
             MiniPlayer::refresh();
@@ -391,8 +391,9 @@ namespace MiniBar {
             }
         }
 
-        bool row(size_t place, size_t index, const MusicSearch::Song& song, float y, float w, float top, float bottom) {
-            bool hovered =
+        bool row(size_t place, size_t index, const MusicSearch::Song& song, float y, float w, float top, float bottom,
+                 bool blocked) {
+            bool hovered = !blocked &&
                     NewUi::hit(6.0f, std::max(y, top), w - 12.0f, std::min(y + ROW_H, bottom) - std::max(y, top)) &&
                     y + ROW_H > top && y < bottom;
             float lit = UiState::motion("mini#row#" + std::to_string(song.id) + "#" + std::to_string(index),
@@ -439,12 +440,11 @@ namespace MiniBar {
                 NewUi::closeMenu();
                 MusicMenus::song(song, 0, NewUi::mouseX, NewUi::mouseY);
             }
+            if (hovered && !NewUi::rawHit(14.0f, cy - 12.0f, MusicRows::GLYPH_HIT, MusicRows::GLYPH_HIT)) {
+                rows.press(place, y);
+            }
             if (hovered && !locked && NewUi::click(6.0f, y, w - 12.0f, ROW_H)) {
-                double now = ImGui::GetTime();
-                bool twice = lastRow == index && now - lastClick < DOUBLE_CLICK;
-                lastRow = twice ? (size_t) -1 : index;
-                lastClick = now;
-                if (twice) {
+                if (rows.doubleClick(index)) {
                     UiSound::request(UiSound::TICK);
                     Player::jump(index);
                     return true;
@@ -474,6 +474,7 @@ namespace MiniBar {
             offset = std::clamp(offset, 0.0f, maxOffset);
             smooth = UiRender::snapLayout(UiRender::approach(smooth, offset, 18.0f));
             if (songs.empty()) {
+                rows = {};
                 const char* empty = "播放列表是空的";
                 float textW = UiFont::width(empty, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
                 UiRender::textLine(empty, (w - textW) * 0.5f, top, view, UiTheme::textMuted(), UiFont::MEDIUM,
@@ -481,22 +482,16 @@ namespace MiniBar {
                 return;
             }
             UiRender::scissor(0.0f, top, w, view);
-            size_t first = (size_t) std::max(0.0f, std::floor(smooth / ROW_H));
-            for (size_t i = first; i < songs.size(); i++) {
-                float y = top - smooth + (float) i * ROW_H;
-                if (y > bottom) {
-                    break;
-                }
-                size_t index = Player::slot(i);
-                if (index >= songs.size() || row(i, index, songs[index], y, w, top, bottom)) {
-                    break;
-                }
-            }
+            rows.draw({6.0f, top, w - 12.0f, bottom, ROW_H}, smooth, offset, maxOffset,
+                      !listed || !UiOverlays::isEmpty(), [&](size_t place, size_t index, float y, bool blocked) {
+                          return row(place, index, songs[index], y, w, top, bottom, blocked);
+                      });
             UiRender::unscissor();
         }
     }
 
     void reset() {
+        rows = {};
         listed = false;
         progressDragging = false;
         progressHoverFrac = 0.0f;
@@ -519,7 +514,7 @@ namespace MiniBar {
     }
 
     bool isDragArea(float x, float y) {
-        if (progressDragging || y < 0.0f || y >= BAR) {
+        if (rows.dragging() || progressDragging || y < 0.0f || y >= BAR) {
             return false;
         }
         for (const MainWindow::Rect& rect : controls) {
@@ -535,7 +530,7 @@ namespace MiniBar {
         expanded = h > BAR + 0.5f;
         UiRender::roundRect(0.0f, 0.0f, w, h, radius, UiTheme::shell());
         const MusicSearch::Song* song = Player::current();
-        bool blocked = !UiOverlays::isEmpty();
+        bool blocked = rows.holding() || !UiOverlays::isEmpty();
         bool over = !blocked && NewUi::hit(0.0f, 0.0f, w, BAR);
         float reveal = UiState::motion("mini#reveal", over ? 1.0f : 0.0f, 14.0f);
         cover(song, blocked);
