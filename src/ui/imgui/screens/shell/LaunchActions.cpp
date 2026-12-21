@@ -1,12 +1,12 @@
 #include "ui/imgui/screens/shell/LaunchActions.h"
 #include "app/music/Links.h"
-#include "app/music/LocalTags.h"
+#include "app/music/LocalMusic.h"
 #include "app/music/MusicApi.h"
 #include "app/music/MusicSearch.h"
+#include "app/music/Playlists.h"
 #include "app/player/Player.h"
 #include "app/system/LaunchArgs.h"
 #include "app/system/Notices.h"
-#include "app/system/Text.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
 
 #include <memory>
@@ -15,114 +15,96 @@
 
 namespace LaunchActions {
 
+    namespace {
+        void playAlbum(std::int64_t id) {
+            MusicApi::request<b_music_base_ncm::AlbumDetailResult>(
+                    [id](MusicApi::Client& client) { return client.get_album_detail(id); },
+                    [](MusicApi::Result<b_music_base_ncm::AlbumDetailResult> result) {
+                        if (!result || !result->is_success) {
+                            return;
+                        }
+                        std::vector<MusicSearch::Song> songs;
+                        for (const b_music_base_ncm::MusicDetail& detail : result->songs) {
+                            MusicSearch::Song song = MusicSearch::songFrom(detail);
+                            if (song.cover.empty()) {
+                                song.cover = result->pic_url;
+                            }
+                            songs.push_back(std::move(song));
+                        }
+                        if (!songs.empty()) {
+                            Player::playAll(songs);
+                        }
+                    });
+        }
+    }
+
     void apply() {
         const LaunchArgs::Options& options = LaunchArgs::current();
 
         if (!options.files.empty()) {
-            std::vector<MusicSearch::Song> songs;
-            songs.reserve(options.files.size());
-            for (const std::filesystem::path& path : options.files) {
-                MusicSearch::Song song = LocalTags::read(path);
-                song.file = Text::fromPath(path);
-                if (song.name.empty()) {
-                    song.name = Text::fromPath(path.stem());
-                }
-                if (song.name.empty()) {
-                    song.name = Text::fromPath(path.filename());
-                }
-                songs.push_back(std::move(song));
-            }
-            if (!songs.empty()) {
-                Player::playAll(songs);
-            }
+            LocalMusic::dropFiles(options.files);
         }
 
-        bool hasKnownSongLink = false;
-        bool hasSongOrShortLink = false;
+        bool autoPlay = options.autoPlay && options.files.empty();
+        if (options.links.empty()) {
+            if (autoPlay) {
+                Player::resume();
+            }
+            return;
+        }
+
+        auto claimed = std::make_shared<bool>(!autoPlay);
+        auto openTarget = [claimed](Links::Target target) {
+            bool play = false;
+            if (!*claimed && (target.kind == Links::Kind::Song || target.kind == Links::Kind::Playlist ||
+                              target.kind == Links::Kind::Album)) {
+                *claimed = true;
+                play = true;
+            }
+            switch (target.kind) {
+                case Links::Kind::Song: {
+                    std::int64_t id = target.id;
+                    MusicApi::request<b_music_base_ncm::MusicDetail>(
+                            [id](MusicApi::Client& client) { return client.get_song_detail(id); },
+                            [play](MusicApi::Result<b_music_base_ncm::MusicDetail> result) {
+                                if (result && result->song_id > 0) {
+                                    MusicSearch::Song song = MusicSearch::songFrom(*result);
+                                    MainWindow::showSong(song);
+                                    if (play) {
+                                        Player::playNow(song);
+                                    }
+                                } else {
+                                    Notices::add(Notices::Kind::Failed, "没找到这首歌", 2000);
+                                }
+                            });
+                    break;
+                }
+                case Links::Kind::Playlist:
+                    MainWindow::showPlaylist(target.id);
+                    if (play) {
+                        Playlists::tracks(target.id, Player::playAll);
+                    }
+                    break;
+                case Links::Kind::Album:
+                    MainWindow::showAlbum(target.id);
+                    if (play) {
+                        playAlbum(target.id);
+                    }
+                    break;
+                case Links::Kind::Artist: MainWindow::showArtist(target.id); break;
+                case Links::Kind::User: MainWindow::showUser(target.id); break;
+                case Links::Kind::Mv: MainWindow::showMv(target.id); break;
+                default: Notices::add(Notices::Kind::Failed, "没能识别这个链接", 2000); break;
+            }
+        };
+
         for (const std::string& link : options.links) {
             Links::Target target = Links::parse(link);
-            if (target.kind == Links::Kind::Song) {
-                hasKnownSongLink = true;
-                hasSongOrShortLink = true;
-            } else if (target.kind == Links::Kind::None && Links::shortened(link)) {
-                hasSongOrShortLink = true;
+            if (target.kind != Links::Kind::None) {
+                openTarget(target);
+            } else {
+                Links::resolve(link, openTarget);
             }
-        }
-
-        if (!options.links.empty()) {
-            bool autoPlaySong = options.autoPlay && options.files.empty();
-            auto playedSong = std::make_shared<bool>(false);
-            auto openTarget = [autoPlaySong, playedSong, hasKnownSongLink](Links::Target target) {
-                switch (target.kind) {
-                    case Links::Kind::Song: {
-                        std::int64_t id = target.id;
-                        MusicApi::request<b_music_base_ncm::MusicDetail>(
-                                [id](MusicApi::Client& client) { return client.get_song_detail(id); },
-                                [autoPlaySong, playedSong](MusicApi::Result<b_music_base_ncm::MusicDetail> result) {
-                                    if (result && result->song_id > 0) {
-                                        MusicSearch::Song song = MusicSearch::songFrom(*result);
-                                        MainWindow::showSong(song);
-                                        if (autoPlaySong && !*playedSong) {
-                                            *playedSong = true;
-                                            Player::playNow(song);
-                                        }
-                                    } else {
-                                        Notices::add(Notices::Kind::Failed, "没找到这首歌", 2000);
-                                    }
-                                });
-                        break;
-                    }
-                    case Links::Kind::Playlist:
-                        MainWindow::showPlaylist(target.id);
-                        if (autoPlaySong && !*playedSong && !hasKnownSongLink) {
-                            *playedSong = true;
-                            Player::resume();
-                        }
-                        break;
-                    case Links::Kind::Album:
-                        MainWindow::showAlbum(target.id);
-                        if (autoPlaySong && !*playedSong && !hasKnownSongLink) {
-                            *playedSong = true;
-                            Player::resume();
-                        }
-                        break;
-                    case Links::Kind::Artist:
-                        MainWindow::showArtist(target.id);
-                        if (autoPlaySong && !*playedSong && !hasKnownSongLink) {
-                            *playedSong = true;
-                            Player::resume();
-                        }
-                        break;
-                    case Links::Kind::User:
-                        MainWindow::showUser(target.id);
-                        if (autoPlaySong && !*playedSong && !hasKnownSongLink) {
-                            *playedSong = true;
-                            Player::resume();
-                        }
-                        break;
-                    case Links::Kind::Mv:
-                        MainWindow::showMv(target.id);
-                        if (autoPlaySong && !*playedSong && !hasKnownSongLink) {
-                            *playedSong = true;
-                            Player::resume();
-                        }
-                        break;
-                    default: Notices::add(Notices::Kind::Failed, "没能识别这个链接", 2000); break;
-                }
-            };
-
-            for (const std::string& link : options.links) {
-                Links::Target target = Links::parse(link);
-                if (target.kind != Links::Kind::None) {
-                    openTarget(target);
-                } else {
-                    Links::resolve(link, openTarget);
-                }
-            }
-        }
-
-        if (options.autoPlay && options.files.empty() && !hasSongOrShortLink) {
-            Player::resume();
         }
     }
 }

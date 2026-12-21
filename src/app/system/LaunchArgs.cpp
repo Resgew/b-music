@@ -303,7 +303,6 @@ namespace LaunchArgs {
 
     std::string versionText() {
         std::string out = std::string(AppInfo::NAME) + " " + About::versionLabel() + "\n";
-        out += "an open-source music player\n";
 
         auto appendSection = [&out](const char* title, const auto& links, bool parenthesizeValue) {
             out += "\n";
