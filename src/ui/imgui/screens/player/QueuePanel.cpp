@@ -90,11 +90,13 @@ namespace QueuePanel {
 
         void header(float x, float y, float w, bool blocked) {
             const std::vector<MusicSearch::Song>& songs = Player::queue();
-            UiRender::textLine("播放列表", x + 18.0f, y + 14.0f, 28.0f, UiTheme::textPrimary(), UiFont::BOLD, 16.0f);
-            float titleW = UiFont::width("播放列表", UiFont::BOLD, 16.0f);
+            bool temporary = Player::temporary();
+            const char* title = temporary ? "临时播放" : "播放列表";
+            UiRender::textLine(title, x + 18.0f, y + 14.0f, 28.0f, UiTheme::textPrimary(), UiFont::BOLD, 16.0f);
+            float titleW = UiFont::width(title, UiFont::BOLD, 16.0f);
             UiRender::textLine(std::to_string(songs.size()) + " 首", x + 18.0f + titleW + 10.0f, y + 14.0f, 28.0f,
                                UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_SMALL, 16.0f);
-            const std::string clear = "清空";
+            const std::string clear = temporary ? "返回原队列" : "清空";
             float clearW = UiFont::width(clear, UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
             float clearX = x + w - 18.0f - clearW;
             bool hovered = !blocked && NewUi::hit(clearX - 6.0f, y + 14.0f, clearW + 12.0f, 28.0f);

@@ -1162,8 +1162,13 @@ namespace PlayerBar {
     void controls(const std::string& scope, float cx, float cy, bool blocked, uint32_t rest, uint32_t hover) {
         Player::Mode mode = Player::mode();
         float modeX = cx - STEP * 2.0f;
-        if (MusicRows::shapeButton(scope + "#mode", (int) modeShape(mode), Player::modeName(mode), modeX, cy,
-                                   ICON_SIZE, rest, hover, blocked)) {
+        if (Player::temporary()) {
+            SvgIcon::draw(modeShape(mode), modeX, cy, ICON_SIZE * 1.15f, UiTheme::textFaint());
+            if (!blocked && NewUi::hit(modeX - HIT * 0.5f, cy - HIT * 0.5f, HIT, HIT)) {
+                Page::tooltip("临时播放期间按顺序播放", modeX - HIT * 0.5f, cy - HIT * 0.5f, HIT, HIT);
+            }
+        } else if (MusicRows::shapeButton(scope + "#mode", (int) modeShape(mode), Player::modeName(mode), modeX, cy,
+                                          ICON_SIZE, rest, hover, blocked)) {
             Player::setMode(Player::nextMode());
         } else if (!blocked && NewUi::rightClick && NewUi::hit(modeX - HIT * 0.5f, cy - HIT * 0.5f, HIT, HIT)) {
             NewUi::rightClick = false;

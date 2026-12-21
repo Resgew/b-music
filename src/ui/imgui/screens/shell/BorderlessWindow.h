@@ -70,6 +70,7 @@ public:
     void close();
     void setDarkMode(bool dark);
     void setCornerRadius(int logical);
+    int cornerRadius() const;
     void setIcons(HICON large, HICON compact);
     void setTitle(const std::wstring& title);
     bool pumpMessages();
@@ -87,7 +88,6 @@ private:
     bool composeAlpha(bool on);
     bool alphaPixels() const;
     int dpi() const;
-    int cornerRadius() const;
     int cornerPreference() const;
     void cutCorners();
     void syncShadow(const RECT* bounds, bool hiding = false);

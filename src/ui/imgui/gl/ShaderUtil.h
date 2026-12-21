@@ -55,6 +55,12 @@ namespace ShaderUtil {
         float radii[4];
     };
 
+    struct Dash {
+        float length;
+        float gap;
+        float phase = 0.0f;
+    };
+
     constexpr int PAINT_SOLID = 0;
     constexpr int PAINT_LINEAR = 1;
     constexpr int PAINT_RADIAL = 2;
@@ -102,7 +108,7 @@ namespace ShaderUtil {
     void roundRectRing(float x, float y, float width, float height, float radius, float thickness, uint32_t rgbaTop,
                        uint32_t rgbaBottom, int cornerMask, float fadeEnd, bool horizontal);
     void roundRectRing(float x, float y, float width, float height, float radius, float thickness, uint32_t rgbaTop,
-                       uint32_t rgbaBottom, int cornerMask, float fadeEnd, bool horizontal, float dash, float gap);
+                       uint32_t rgbaBottom, int cornerMask, float fadeEnd, bool horizontal, Dash dash);
     void roundRectShadow(float x, float y, float width, float height, float radius, float spread, float offsetY,
                          uint32_t rgba);
     void roundRectBloom(float x, float y, float width, float height, float radius, float spread, float intensity,
