@@ -3,10 +3,12 @@
 #include "app/system/Platform.h"
 
 #include <core/network/ca_bundle.hpp>
+#include <core/network/http.hpp>
 #include <curl/curl.h>
 
 #include <algorithm>
 #include <atomic>
+#include <mutex>
 
 namespace ProxyHttp {
 
@@ -16,6 +18,9 @@ namespace ProxyHttp {
         constexpr long TOTAL_SECONDS = 30;
 
         std::atomic<bool> routed{true};
+        std::mutex overrideMutex;
+        OverrideMode proxyOverrideMode = OverrideMode::None;
+        std::string proxyOverrideUrl;
 
         size_t collect(char* data, size_t size, size_t count, void* user) {
             static_cast<std::string*>(user)->append(data, size * count);
@@ -27,6 +32,55 @@ namespace ProxyHttp {
             std::uint64_t got = (std::uint64_t) std::max<curl_off_t>(0, done);
             std::uint64_t whole = (std::uint64_t) std::max<curl_off_t>(0, total);
             return progress(got, whole) ? 0 : 1;
+        }
+    }
+
+    void setOverride(OverrideMode mode, std::string url) {
+        std::string savedUrl = mode == OverrideMode::Custom ? url : std::string();
+        {
+            std::lock_guard<std::mutex> guard(overrideMutex);
+            proxyOverrideMode = mode;
+            proxyOverrideUrl = savedUrl;
+        }
+        if (mode == OverrideMode::Direct) {
+            b_music_base_ncm::set_global_proxy_override(b_music_base_ncm::GlobalProxyMode::Direct);
+        } else if (mode == OverrideMode::Custom) {
+            b_music_base_ncm::set_global_proxy_override(b_music_base_ncm::GlobalProxyMode::Custom, std::move(savedUrl));
+        } else {
+            b_music_base_ncm::set_global_proxy_override(b_music_base_ncm::GlobalProxyMode::None);
+        }
+    }
+
+    OverrideMode overrideMode() {
+        std::lock_guard<std::mutex> guard(overrideMutex);
+        return proxyOverrideMode;
+    }
+
+    std::string overrideUrl() {
+        std::lock_guard<std::mutex> guard(overrideMutex);
+        return proxyOverrideUrl;
+    }
+
+    void applyCurl(void* curl, bool allowSystemFallback) {
+        if (curl == nullptr) {
+            return;
+        }
+        auto* easy = static_cast<CURL*>(curl);
+        OverrideMode mode = OverrideMode::None;
+        std::string customUrl;
+        {
+            std::lock_guard<std::mutex> guard(overrideMutex);
+            mode = proxyOverrideMode;
+            customUrl = proxyOverrideUrl;
+        }
+        if (mode == OverrideMode::Direct) {
+            curl_easy_setopt(easy, CURLOPT_PROXY, "");
+            curl_easy_setopt(easy, CURLOPT_NOPROXY, "*");
+        } else if (mode == OverrideMode::Custom) {
+            curl_easy_setopt(easy, CURLOPT_PROXY, customUrl.c_str());
+        } else if (allowSystemFallback) {
+            std::string proxy = routed ? Platform::systemProxy() : std::string();
+            curl_easy_setopt(easy, CURLOPT_PROXY, proxy.c_str());
         }
     }
 
@@ -51,10 +105,11 @@ namespace ProxyHttp {
         if (curl == nullptr) {
             return out;
         }
-        std::string proxy = routed ? Platform::systemProxy() : std::string();
+        OverrideMode mode = overrideMode();
+        bool usedProxy = mode == OverrideMode::Custom || (mode == OverrideMode::None && routed && !Platform::systemProxy().empty());
         curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
         b_music_base_ncm::apply_system_ca(curl);
-        curl_easy_setopt(curl, CURLOPT_PROXY, proxy.c_str());
+        applyCurl(curl, true);
         curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
         curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
         curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, CONNECT_SECONDS);
@@ -68,7 +123,7 @@ namespace ProxyHttp {
         curl_easy_cleanup(curl);
         out.reached = code == CURLE_OK;
         out.fault = (int) code;
-        out.proxied = !proxy.empty();
+        out.proxied = usedProxy;
         if (!out.reached) {
             out.body.clear();
         }
@@ -81,10 +136,11 @@ namespace ProxyHttp {
         if (curl == nullptr) {
             return out;
         }
-        std::string proxy = routed ? Platform::systemProxy() : std::string();
+        OverrideMode mode = overrideMode();
+        bool usedProxy = mode == OverrideMode::Custom || (mode == OverrideMode::None && routed && !Platform::systemProxy().empty());
         curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
         b_music_base_ncm::apply_system_ca(curl);
-        curl_easy_setopt(curl, CURLOPT_PROXY, proxy.c_str());
+        applyCurl(curl, true);
         curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
         curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
         curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, CONNECT_SECONDS);
@@ -102,7 +158,7 @@ namespace ProxyHttp {
         curl_easy_cleanup(curl);
         out.reached = code == CURLE_OK;
         out.fault = (int) code;
-        out.proxied = !proxy.empty();
+        out.proxied = usedProxy;
         if (!out.reached) {
             out.body.clear();
         }

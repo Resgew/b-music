@@ -23,6 +23,8 @@
 namespace Paths {
 
     namespace {
+        std::filesystem::path customDataDir;
+
         std::filesystem::path findDataDirectory() {
 #if defined(_WIN32)
             PWSTR raw = nullptr;
@@ -56,7 +58,18 @@ namespace Paths {
         }
     }
 
+    void setDataDirectory(std::filesystem::path path) {
+        customDataDir = std::move(path);
+    }
+
+    bool hasCustomDataDirectory() {
+        return !customDataDir.empty();
+    }
+
     std::filesystem::path dataDirectory() {
+        if (!customDataDir.empty()) {
+            return customDataDir;
+        }
         static const std::filesystem::path found = findDataDirectory();
         return found;
     }

@@ -1,5 +1,6 @@
 #include <core/crypto/crypto.hpp>
 #include <core/network/ca_bundle.hpp>
+#include <core/network/http.hpp>
 #include <core/network/websocket.hpp>
 
 #include <curl/curl.h>
@@ -51,6 +52,7 @@ Result<void> WebSocket::connect(std::string_view host, int port,
   }
   handle_ = curl;
   apply_system_ca(curl);
+  apply_global_proxy_to_curl(curl);
   const std::string authority = std::string(host) + ":" + std::to_string(port);
   const std::string url = "https://" + authority + "/";
   curl_easy_setopt(curl, CURLOPT_URL, url.c_str());

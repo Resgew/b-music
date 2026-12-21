@@ -8,11 +8,16 @@
 #include <cctype>
 #include <cstdlib>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 
 namespace b_music_base_ncm {
 
 namespace {
+
+std::mutex g_proxy_mutex;
+GlobalProxyMode g_proxy_mode = GlobalProxyMode::None;
+std::string g_proxy_url;
 
 class CurlGlobalGuard {
 public:
@@ -273,6 +278,13 @@ Result<HttpResponse> HttpClient::raw_request(
     bool include_cookies) {
   ensure_curl_global();
   const HttpConfig cfg = config();
+  GlobalProxyMode global_mode = GlobalProxyMode::None;
+  std::string global_proxy;
+  {
+    std::lock_guard<std::mutex> lock(g_proxy_mutex);
+    global_mode = g_proxy_mode;
+    global_proxy = g_proxy_url;
+  }
 
   CURL *easy = curl_easy_init();
   if (easy == nullptr) {
@@ -295,9 +307,14 @@ Result<HttpResponse> HttpClient::raw_request(
   apply_system_ca(easy);
   curl_easy_setopt(easy, CURLOPT_ACCEPT_ENCODING, "gzip, deflate");
 
-  if (!cfg.proxy_url.empty()) {
+  if (cfg.disable_proxy || global_mode == GlobalProxyMode::Direct) {
+    curl_easy_setopt(easy, CURLOPT_PROXY, "");
+    curl_easy_setopt(easy, CURLOPT_NOPROXY, "*");
+  } else if (!cfg.proxy_url.empty()) {
     const std::string clean_proxy = trim_ascii(cfg.proxy_url);
     curl_easy_setopt(easy, CURLOPT_PROXY, clean_proxy.c_str());
+  } else if (global_mode == GlobalProxyMode::Custom && !global_proxy.empty()) {
+    curl_easy_setopt(easy, CURLOPT_PROXY, global_proxy.c_str());
   } else {
     const bool is_https = url_str.starts_with("https://");
     const char *env_p =
@@ -572,6 +589,36 @@ Result<HttpResponse> HttpClient::api_request(const ApiRequestOptions &options) {
   }
 
   return resp;
+}
+
+void set_global_proxy_override(GlobalProxyMode mode, std::string proxy_url) {
+  std::lock_guard<std::mutex> lock(g_proxy_mutex);
+  g_proxy_mode = mode;
+  if (mode == GlobalProxyMode::Custom) {
+    g_proxy_url = trim_ascii(proxy_url);
+  } else {
+    g_proxy_url.clear();
+  }
+}
+
+void apply_global_proxy_to_curl(void *curl) {
+  if (curl == nullptr) {
+    return;
+  }
+  GlobalProxyMode mode = GlobalProxyMode::None;
+  std::string url;
+  {
+    std::lock_guard<std::mutex> lock(g_proxy_mutex);
+    mode = g_proxy_mode;
+    url = g_proxy_url;
+  }
+  CURL *easy = static_cast<CURL *>(curl);
+  if (mode == GlobalProxyMode::Direct) {
+    curl_easy_setopt(easy, CURLOPT_PROXY, "");
+    curl_easy_setopt(easy, CURLOPT_NOPROXY, "*");
+  } else if (mode == GlobalProxyMode::Custom && !url.empty()) {
+    curl_easy_setopt(easy, CURLOPT_PROXY, url.c_str());
+  }
 }
 
 }
