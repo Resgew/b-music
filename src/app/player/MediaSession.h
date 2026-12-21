@@ -4,6 +4,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -27,6 +28,7 @@ public:
     MediaSession& operator=(const MediaSession&) = delete;
 
     static std::string local(const std::string& path);
+    static bool canDecode(const std::filesystem::path& path);
     static void retire(std::shared_ptr<MediaSession> session);
     static void reap(bool wait);
 
@@ -50,7 +52,7 @@ private:
 
     void run();
     bool open();
-    void close();
+    static bool openDecoder(Decoder& d, bool wantVideo, int threads);
     void applySeek(double target);
     bool writeAudio(const float* samples, int frames);
     bool pushFrame(Frame&& frame);

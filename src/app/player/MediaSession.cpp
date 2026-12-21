@@ -109,7 +109,13 @@ void MediaSession::reap(bool wait) {
 }
 
 struct MediaSession::Decoder {
-    std::uint8_t* ioBuffer = nullptr;
+    explicit Decoder(ByteSource& source, const std::atomic<bool>* stop = nullptr) : stream(source), stopping(stop) {}
+    Decoder(const Decoder&) = delete;
+    Decoder& operator=(const Decoder&) = delete;
+    ~Decoder();
+
+    ByteSource& stream;
+    const std::atomic<bool>* stopping;
     AVIOContext* io = nullptr;
     AVFormatContext* format = nullptr;
     AVCodecContext* audio = nullptr;
@@ -123,15 +129,39 @@ struct MediaSession::Decoder {
 };
 
 static void quiet() {
-    static bool done = false;
-    if (!done) {
-        done = true;
-        av_log_set_level(AV_LOG_QUIET);
-    }
+    static std::once_flag once;
+    std::call_once(once, [] { av_log_set_level(AV_LOG_QUIET); });
 }
 
 std::string MediaSession::local(const std::string& path) {
     return LOCAL_PREFIX + path;
+}
+
+bool MediaSession::canDecode(const std::filesystem::path& path) {
+    quiet();
+    FileStream stream(path);
+    Decoder d(stream);
+    if (stream.failed() || !openDecoder(d, false, 1)) {
+        return false;
+    }
+    for (int i = 0; i < 64; i++) {
+        int result = av_read_frame(d.format, d.packet);
+        if (result == AVERROR_EOF) {
+            avcodec_send_packet(d.audio, nullptr);
+        } else if (result < 0) {
+            break;
+        } else if (d.packet->stream_index == d.audioStream) {
+            avcodec_send_packet(d.audio, d.packet);
+        }
+        av_packet_unref(d.packet);
+        if (avcodec_receive_frame(d.audio, d.frame) == 0 && d.frame->nb_samples > 0) {
+            return true;
+        }
+        if (result == AVERROR_EOF) {
+            break;
+        }
+    }
+    return false;
 }
 
 MediaSession::MediaSession(std::string url, std::int64_t size, int sampleRate, bool video, double start, bool analyse)
@@ -166,15 +196,15 @@ MediaSession::~MediaSession() {
     if (worker.joinable()) {
         worker.join();
     }
-    close();
+    decoder.reset();
 }
 
 int MediaSession::readPacket(void* opaque, std::uint8_t* buffer, int size) {
-    MediaSession* self = (MediaSession*) opaque;
-    if (self->stopping) {
+    auto& d = *static_cast<Decoder*>(opaque);
+    if (d.stopping && *d.stopping) {
         return AVERROR_EXIT;
     }
-    int read = self->stream->read(buffer, size);
+    int read = d.stream.read(buffer, size);
     if (read > 0) {
         return read;
     }
@@ -182,23 +212,27 @@ int MediaSession::readPacket(void* opaque, std::uint8_t* buffer, int size) {
 }
 
 std::int64_t MediaSession::seekStream(void* opaque, std::int64_t offset, int whence) {
-    MediaSession* self = (MediaSession*) opaque;
+    auto& d = *static_cast<Decoder*>(opaque);
     if ((whence & AVSEEK_SIZE) != 0) {
-        return self->stream->size();
+        return d.stream.size();
     }
-    return self->stream->seek(offset, whence & ~AVSEEK_FORCE);
+    return d.stream.seek(offset, whence & ~AVSEEK_FORCE);
 }
 
-bool MediaSession::open() {
-    decoder = std::make_unique<Decoder>();
-    Decoder& d = *decoder;
-    d.ioBuffer = (std::uint8_t*) av_malloc(IO_BUFFER);
-    d.io = avio_alloc_context(d.ioBuffer, IO_BUFFER, 0, this, &MediaSession::readPacket, nullptr,
-                              &MediaSession::seekStream);
+bool MediaSession::openDecoder(Decoder& d, bool wantVideo, int threads) {
+    auto* buffer = (std::uint8_t*) av_malloc(IO_BUFFER);
+    if (!buffer) {
+        return false;
+    }
+    d.io = avio_alloc_context(buffer, IO_BUFFER, 0, &d, &MediaSession::readPacket, nullptr, &MediaSession::seekStream);
     if (d.io == nullptr) {
+        av_free(buffer);
         return false;
     }
     d.format = avformat_alloc_context();
+    if (!d.format) {
+        return false;
+    }
     d.format->pb = d.io;
     d.format->flags |= AVFMT_FLAG_CUSTOM_IO;
     if (avformat_open_input(&d.format, nullptr, nullptr, nullptr) < 0) {
@@ -222,7 +256,7 @@ bool MediaSession::open() {
             avcodec_free_context(&context);
             return nullptr;
         }
-        context->thread_count = 0;
+        context->thread_count = threads;
         context->pkt_timebase = d.format->streams[index]->time_base;
         if (avcodec_open2(context, codec, nullptr) < 0) {
             avcodec_free_context(&context);
@@ -239,6 +273,17 @@ bool MediaSession::open() {
     if (d.audio == nullptr) {
         return false;
     }
+    d.packet = av_packet_alloc();
+    d.frame = av_frame_alloc();
+    return d.packet && d.frame;
+}
+
+bool MediaSession::open() {
+    decoder = std::make_unique<Decoder>(*stream, &stopping);
+    Decoder& d = *decoder;
+    if (!openDecoder(d, wantVideo, 0)) {
+        return false;
+    }
     AVChannelLayout layout = d.audio->ch_layout;
     if (layout.order == AV_CHANNEL_ORDER_UNSPEC) {
         av_channel_layout_default(&layout, layout.nb_channels > 0 ? layout.nb_channels : 2);
@@ -249,8 +294,6 @@ bool MediaSession::open() {
         swr_init(d.resampler) < 0) {
         return false;
     }
-    d.packet = av_packet_alloc();
-    d.frame = av_frame_alloc();
     double seconds = d.format->duration > 0 ? (double) d.format->duration / AV_TIME_BASE : 0.0;
     if (seconds <= 0.0) {
         const AVStream* audioStream = d.format->streams[d.audioStream];
@@ -263,25 +306,19 @@ bool MediaSession::open() {
     return true;
 }
 
-void MediaSession::close() {
-    if (!decoder) {
-        return;
+MediaSession::Decoder::~Decoder() {
+    av_frame_free(&frame);
+    av_packet_free(&packet);
+    swr_free(&resampler);
+    avcodec_free_context(&audio);
+    avcodec_free_context(&video);
+    if (format != nullptr) {
+        avformat_close_input(&format);
     }
-    Decoder& d = *decoder;
-    av_frame_free(&d.frame);
-    av_packet_free(&d.packet);
-    swr_free(&d.resampler);
-    avcodec_free_context(&d.audio);
-    avcodec_free_context(&d.video);
-    if (d.format != nullptr) {
-        avformat_close_input(&d.format);
+    if (io != nullptr) {
+        av_freep(&io->buffer);
+        avio_context_free(&io);
     }
-    if (d.io != nullptr) {
-        av_freep(&d.io->buffer);
-        avio_context_free(&d.io);
-    }
-    decoder.reset();
-    stream.reset();
 }
 
 void MediaSession::applySeek(double target) {

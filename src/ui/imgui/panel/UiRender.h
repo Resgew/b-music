@@ -66,6 +66,7 @@ namespace UiRender {
     void hLine(float x0, float x1, float y, uint32_t rgba);
     void vLine(float x, float y0, float y1, uint32_t rgba);
     void dashedOutline(float x, float y, float w, float h, float radius, uint32_t rgba, float dash, float gap);
+    void dashedWindow(float w, float h, float radius, uint32_t fill, uint32_t outline, float phase);
     void line(float x0, float y0, float x1, float y1, uint32_t rgba, float thickness);
     void blur(float x, float y, float w, float h, float radius, float blurRadius);
     void blur(float x, float y, float w, float h, float radius, float blurRadius, bool recapture);

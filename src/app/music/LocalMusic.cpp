@@ -2,6 +2,7 @@
 #include "app/music/Downloads.h"
 #include "app/music/LocalTags.h"
 #include "app/music/Together.h"
+#include "app/player/MediaSession.h"
 #include "app/player/MvPlayer.h"
 #include "app/player/Player.h"
 #include "app/system/AsyncTasks.h"
@@ -16,6 +17,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
 #include <deque>
 #include <exception>
@@ -209,12 +211,6 @@ namespace LocalMusic {
 #endif
         }
 
-        bool audio(const std::filesystem::path& path) {
-            std::string extension = Text::extension(path);
-            return std::any_of(std::begin(EXTENSIONS), std::end(EXTENSIONS),
-                               [&](const char* known) { return extension == known; });
-        }
-
         void receive(unsigned generation, std::vector<MusicSearch::Song> songs) {
             if (generation != dropGeneration) {
                 return;
@@ -252,8 +248,7 @@ namespace LocalMusic {
                             if (stop.stop_requested() || generation != dropGeneration) {
                                 return {};
                             }
-                            std::error_code error;
-                            if (!std::filesystem::is_regular_file(path, error)) {
+                            if (checkDrop(path) != DropStatus::Playable) {
                                 continue;
                             }
                             try {
@@ -332,7 +327,7 @@ namespace LocalMusic {
                             }
                             const std::filesystem::directory_entry& entry = *it;
                             std::error_code status;
-                            if (!entry.is_regular_file(status) || !audio(entry.path())) {
+                            if (!entry.is_regular_file(status) || !hasAudioExtension(entry.path())) {
                                 continue;
                             }
                             std::string id = identity(entry.path());
@@ -380,10 +375,52 @@ namespace LocalMusic {
         }
     }
 
+    bool hasAudioExtension(const std::filesystem::path& path) {
+        std::string extension = Text::extension(path);
+        return std::any_of(std::begin(EXTENSIONS), std::end(EXTENSIONS),
+                           [&](const char* known) { return extension == known; });
+    }
+
+    const char* dropRestriction() {
+        if (MvPlayer::active()) {
+            return "请退出 MV 后再拖入音乐";
+        }
+        return Together::active() ? "请退出一起听后再拖入音乐" : nullptr;
+    }
+
+    DropStatus checkDrop(const std::filesystem::path& path) {
+        std::error_code error;
+        auto status = std::filesystem::status(path, error);
+        if (error || !std::filesystem::exists(status)) {
+            return DropStatus::Unknown;
+        }
+        if (!std::filesystem::is_regular_file(status)) {
+            return DropStatus::Unplayable;
+        }
+        try {
+            if (hasAudioExtension(path) && MediaSession::canDecode(path)) {
+                return DropStatus::Playable;
+            }
+#ifdef _WIN32
+            auto file = _wfopen(path.c_str(), L"rb");
+#else
+            auto file = std::fopen(path.c_str(), "rb");
+#endif
+            if (!file) {
+                return DropStatus::Unknown;
+            }
+            std::fgetc(file);
+            bool failed = std::ferror(file) != 0;
+            std::fclose(file);
+            return failed ? DropStatus::Unknown : DropStatus::Unplayable;
+        } catch (const std::exception&) {
+            return DropStatus::Unknown;
+        }
+    }
+
     void dropFiles(std::vector<std::filesystem::path> files) {
-        if (MvPlayer::active() || Together::active()) {
-            Notices::add(Notices::Kind::Info,
-                         MvPlayer::active() ? "请退出 MV 后再拖入音乐" : "请退出一起听后再拖入音乐", 2000);
+        if (const char* reason = dropRestriction()) {
+            Notices::add(Notices::Kind::Info, reason, 2000);
             return;
         }
         if (!dropping()) {
@@ -396,7 +433,7 @@ namespace LocalMusic {
         }
         bool duplicate = false;
         for (auto& path : files) {
-            if (!path.is_absolute() || !audio(path)) {
+            if (!path.is_absolute() || !hasAudioExtension(path)) {
                 continue;
             }
             if (!dropPaths.insert(identity(path)).second) {
