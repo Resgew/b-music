@@ -33,6 +33,64 @@ namespace SettingsScreen::detail {
         using spec::Row;
         using spec::RowKind;
 
+        constexpr const char* SOURCES_ID = "settings#unblockSources";
+
+        struct SourceChoice final : Choice {
+            SourceChoice() : Choice(SOURCES_ID) {}
+
+            std::vector<std::string> options() override {
+                std::vector<std::string> out;
+                for (const auto& source : Player::sourceOptions().sources) {
+                    out.emplace_back(source.id);
+                }
+                return out;
+            }
+
+            bool multi() override {
+                return true;
+            }
+
+            std::string optionLabel(const std::string& option) override {
+                const auto* source = Player::sourceOptions().find(option);
+                return source ? source->name : option;
+            }
+
+            bool selected(const std::string& option) override {
+                const auto* source = Player::sourceOptions().find(option);
+                return source && source->enabled;
+            }
+
+            void choose(const std::string& option) override {
+                const auto* source = Player::sourceOptions().find(option);
+                if (source && Player::unblock()) {
+                    Player::setSourceEnabled(source->provider, !source->enabled);
+                }
+            }
+
+            std::string label() override {
+                std::string text;
+                for (const auto& source : Player::sourceOptions().sources) {
+                    if (source.enabled) {
+                        if (!text.empty()) {
+                            text += " → ";
+                        }
+                        text += source.name;
+                    }
+                }
+                return text.empty() ? "全部停用" : text;
+            }
+
+            bool reorderable() override {
+                return true;
+            }
+
+            void reorder(int from, int to) override {
+                if (Player::unblock() && from >= 0 && to >= 0) {
+                    Player::moveSource((size_t) from, (size_t) to);
+                }
+            }
+        };
+
         const char* effectKeywords(const char* key) {
             std::string_view sv(key);
             if (sv == "lyricBackgroundMotion") {
@@ -236,18 +294,41 @@ namespace SettingsScreen::detail {
                                      "漫游 推荐 口味 熟悉 探索 roam taste", DEVICE_W),
                      };
                  }},
-                {"playback.source", "音源",
-                 [] {
-                     return std::vector<Row>{
-                             Row::toggle(
-                                     "settings#unblock", "无版权和试听歌曲使用其他音源",
-                                     [] { return Player::unblock(); }, [](bool on) { Player::setUnblock(on); },
-                                     "解封 音源 无版权 灰歌 替换 unblock source"),
-                             Row::toggle(
-                                     "settings#allowTrial", "允许播放试听片段", [] { return Player::allowTrial(); },
-                                     [](bool on) { Player::setAllowTrial(on); }, "试听 片段 VIP 音源 trial preview"),
-                     };
-                 }},
+                {.id = "playback.source",
+                 .caption = "音源",
+                 .rows =
+                         [] {
+                             return std::vector<Row>{
+                                     Row::toggle(
+                                             "settings#unblock", "无版权和试听歌曲使用其他音源",
+                                             [] { return Player::unblock(); }, [](bool on) { Player::setUnblock(on); },
+                                             "解封 音源 无版权 灰歌 替换 unblock source"),
+                                     Row::custom(
+                                             SOURCES_ID, "自定义其他音源",
+                                             "音源 优先级 排序 酷我 Kuwo GDStudio Toubiec source",
+                                             [](float y, bool blocked) {
+                                                 const std::string label = "自定义其他音源";
+                                                 bool enabled = Player::unblock();
+                                                 float alpha = UiRender::alphaMul;
+                                                 if (!enabled) {
+                                                     UiRender::alphaMul *= 0.45f;
+                                                 }
+                                                 Page::label(label, y);
+                                                 float width = std::clamp(Page::controlRight() - afterLabel(label),
+                                                                          0.0f, 210.0f);
+                                                 select(SOURCES_ID, std::make_shared<SourceChoice>(), y,
+                                                        blocked || !enabled, width);
+                                                 UiRender::alphaMul = alpha;
+                                             },
+                                             RowKind::Select),
+                                     Row::toggle(
+                                             "settings#allowTrial", "允许播放试听片段",
+                                             [] { return Player::allowTrial(); },
+                                             [](bool on) { Player::setAllowTrial(on); },
+                                             "试听 片段 VIP 音源 trial preview"),
+                             };
+                         },
+                 .keepOrder = true},
                 {"playback.local", "本地播放",
                  [] {
                      return std::vector<Row>{

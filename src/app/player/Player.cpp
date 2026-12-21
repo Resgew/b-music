@@ -19,7 +19,6 @@
 #include "app/system/Text.h"
 
 #include <core/audio/automix.hpp>
-#include <core/unblock/unblock.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -68,13 +67,14 @@ namespace Player {
         unsigned selection = 0;
         bool copyrightNotified = false;
         bool checkingCopyright = false;
-        bool trialEnabled = true;
+        PlaybackSource::Options sourceSettings;
         bool balanceEnabled = false;
         std::string outputName;
         Mode playMode = Mode::Loop;
         Quality preferred = Quality::Exhigh;
 
         std::string delivered;
+        std::string pendingSource;
         bool trialClip = false;
         std::string likeLabel;
         int failures = 0;
@@ -540,6 +540,7 @@ namespace Player {
             hijackCloudUnavailable = false;
             heardLocal = false;
             delivered.clear();
+            pendingSource.clear();
             trialClip = false;
             official = false;
             if (session) {
@@ -950,7 +951,7 @@ namespace Player {
                 resumeAt = startAt;
                 return true;
             }
-            if (!SongRights::missing(list[at])) {
+            if (!SongRights::blocked(list[at])) {
                 return false;
             }
             if (allowHijack && tryHijack(list[at].id, startAt, preferred, true)) {
@@ -971,6 +972,20 @@ namespace Player {
             return true;
         }
 
+        void notifySource() {
+            if (pendingSource.empty() || status != State::Playing || at >= list.size() || !session->opened() ||
+                session->buffering() || session->ended()) {
+                return;
+            }
+            auto [missing, checking] = SongRights::status(list[at]);
+            if (checking) {
+                return;
+            }
+            std::string message = missing ? "该歌曲无版权，已切换至" : "已切换至";
+            Notices::add(Notices::Kind::Info, message + pendingSource + "源", 3000);
+            pendingSource.clear();
+        }
+
         void resolveCloudAndPlay(int serial, double startAt, bool allowHijack) {
             Quality quality = preferred;
             MusicDetail detail = PlaybackSource::detail(list[at]);
@@ -987,8 +1002,7 @@ namespace Player {
                         if (at >= list.size() || handleCopyright(serial, begin, allowHijack)) {
                             return;
                         }
-                        bool cloudFailed = !result || result->url.empty() ||
-                                (!unblock() && !result->source.empty() && result->source != "ncm");
+                        bool cloudFailed = !result || result->url.empty() || !sourceSettings.allows(result->source);
                         bool cloudTrial = !cloudFailed && result->free_trial;
                         bool cloudAlternate = !cloudFailed && !result->source.empty() && result->source != "ncm";
                         if (allowHijack && (cloudFailed || cloudTrial || cloudAlternate) &&
@@ -1004,6 +1018,14 @@ namespace Player {
                                     saveQueue();
                                     return;
                                 }
+                            }
+                        }
+                        if (cloudFailed && hijackMode == LocalHijackMode::Off && SongRights::missing(list[at])) {
+                            std::string downloaded = bestDownloadPath(list[at].id);
+                            if (!downloaded.empty()) {
+                                openLocal(downloaded, begin);
+                                saveQueue();
+                                return;
                             }
                         }
                         if (cloudFailed) {
@@ -1032,6 +1054,11 @@ namespace Player {
                                                                                 : std::string("其他音源");
                         trialClip = info.free_trial;
                         official = info.source == "ncm";
+                        if (cloudAlternate && !trialClip) {
+                            if (const auto* source = sourceSettings.find(info.source)) {
+                                pendingSource = source->name;
+                            }
+                        }
                         if (trialClip) {
                             Notices::add(Notices::Kind::Info, "这首歌目前只能试听片段", 3000);
                         }
@@ -1076,7 +1103,7 @@ namespace Player {
                 resumeAt = begin;
                 return;
             }
-            if (SongRights::missing(list[at])) {
+            if (SongRights::blocked(list[at])) {
                 if (!cloudUnavail && tryHijack(list[at].id, begin, preferred, true)) {
                     countLikes(serial, list[at].id);
                     saveQueue();
@@ -1144,14 +1171,17 @@ namespace Player {
             saveQueue();
         }
 
+        void saveSources() {
+            SongRights::setUnblock(sourceSettings.canUnblock());
+            sourceSettings.save();
+        }
+
         void persist() {
             nlohmann::json& data = Config::data();
             data["volume"] = volumeLevel;
             data["muted"] = mute;
             data["fade"] = fadeEnabled;
             data["playbackSpeed"] = playbackSpeed;
-            data["unblock"] = unblock();
-            data["allowTrial"] = trialEnabled;
             data["automix"] = automixEnabled;
             data["previousAction"] = (int) prevAction;
             data["localHijackMode"] = (int) hijackMode;
@@ -1394,7 +1424,7 @@ namespace Player {
                 });
                 return;
             }
-            if (!heardLocal && SongRights::missing(list[at])) {
+            if (!heardLocal && SongRights::blocked(list[at])) {
                 skipCopyright(false);
                 return;
             }
@@ -1461,11 +1491,11 @@ namespace Player {
                 localPath = to.file;
                 localLabel = "本地文件";
             } else {
-                bool cloudMissing = SongRights::missing(to);
+                bool cloudBlocked = SongRights::blocked(to);
                 std::optional<LocalIndex::HijackMatch> match = LocalIndex::resolveForPlayback(
-                        toId, quality, toHijackPolicy(hijackMode), cloudMissing, &failedLocalPaths);
+                        toId, quality, toHijackPolicy(hijackMode), cloudBlocked, &failedLocalPaths);
                 if (!match) {
-                    match = resolveDownloadFallback(toId, quality, hijackMode, cloudMissing);
+                    match = resolveDownloadFallback(toId, quality, hijackMode, cloudBlocked);
                 }
                 if (match) {
                     useLocal = true;
@@ -1476,7 +1506,7 @@ namespace Player {
                     if (toLength <= 0.0 && match->durationMs > 0) {
                         toLength = (double) match->durationMs;
                     }
-                } else if (cloudMissing) {
+                } else if (cloudBlocked) {
                     blend.stage = Blend::Stage::Off;
                     return;
                 }
@@ -1643,7 +1673,7 @@ namespace Player {
             activeLocalFile = blend.localDirect ? blend.localPath : std::string();
             hijackStartAt = blend.localHijack ? session->position() : 0.0;
             hijackTargetQuality = preferred;
-            hijackCloudUnavailable = SongRights::missing(list[at]);
+            hijackCloudUnavailable = SongRights::blocked(list[at]);
             cloudFallbackTried = false;
             heard = 0.0;
             heardAt = session->position();
@@ -1654,6 +1684,7 @@ namespace Player {
                                 : levelName(blend.info.level);
             trialClip = false;
             official = !toLocal;
+            pendingSource.clear();
             likeLabel.clear();
             pendingSeek = -1.0;
             confirming = true;
@@ -1861,8 +1892,8 @@ namespace Player {
         mute = data.value("muted", false);
         fadeEnabled = data.value("fade", false);
         playbackSpeed = std::clamp(data.value("playbackSpeed", 1.0), 0.5, 2.0);
-        SongRights::setUnblock(data.value("unblock", true));
-        trialEnabled = data.value("allowTrial", true);
+        sourceSettings.load();
+        SongRights::setUnblock(sourceSettings.canUnblock());
         automixEnabled = data.value("automix", false);
         prevAction = (PreviousAction) std::clamp(data.value("previousAction", (int) PreviousAction::Restart), 0,
                                                  PREVIOUS_ACTION_COUNT - 1);
@@ -1963,6 +1994,7 @@ namespace Player {
             skip("这首歌播放失败");
             return;
         }
+        notifySource();
         listen();
         tendBlend();
         if (status == State::Playing && session->ended()) {
@@ -1997,8 +2029,12 @@ namespace Player {
         status = State::Idle;
     }
 
-    bool copyrightLocked(const MusicSearch::Song& song) {
+    bool copyrightMissing(const MusicSearch::Song& song) {
         return SongRights::missing(song) && !hasLocalFallback(song) && !hasAnyDownload(song.id);
+    }
+
+    bool copyrightLocked(const MusicSearch::Song& song) {
+        return !SongRights::unblock() && copyrightMissing(song);
     }
 
     void playAll(const std::vector<MusicSearch::Song>& songs) {
@@ -2566,25 +2602,49 @@ namespace Player {
     }
 
     bool unblock() {
-        return SongRights::unblock();
+        return sourceSettings.alternate;
     }
 
     void setUnblock(bool value) {
-        SongRights::setUnblock(value);
-        persist();
+        sourceSettings.alternate = value;
+        saveSources();
+    }
+
+    void setSourceEnabled(PlaybackSource::Provider provider, bool enabled) {
+        for (auto& source : sourceSettings.sources) {
+            if (source.provider == provider && source.enabled != enabled) {
+                source.enabled = enabled;
+                saveSources();
+                return;
+            }
+        }
+    }
+
+    void moveSource(size_t from, size_t to) {
+        auto& order = sourceSettings.sources;
+        if (from >= order.size() || to >= order.size() || from == to) {
+            return;
+        }
+        auto begin = order.begin();
+        if (from < to) {
+            std::rotate(begin + from, begin + from + 1, begin + to + 1);
+        } else {
+            std::rotate(begin + to, begin + from, begin + from + 1);
+        }
+        saveSources();
     }
 
     bool allowTrial() {
-        return trialEnabled;
+        return sourceSettings.allowTrial;
     }
 
     void setAllowTrial(bool value) {
-        trialEnabled = value;
-        persist();
+        sourceSettings.allowTrial = value;
+        saveSources();
     }
 
-    PlaybackSource::Options sourceOptions() {
-        return {unblock(), trialEnabled};
+    const PlaybackSource::Options& sourceOptions() {
+        return sourceSettings;
     }
 
     bool volumeBalance() {

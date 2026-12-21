@@ -134,7 +134,7 @@ namespace RecognizeDialog {
         }
 
         bool songRow(const MusicSearch::Song& song, float x, float y, float w, bool blocked) {
-            bool locked = Player::copyrightLocked(song);
+            auto [missing, locked] = MusicRows::copyrightHint(&song);
             if (locked && !blocked && NewUi::hit(x, y, w, ROW_H)) {
                 Page::tooltip("无版权", x, y, w, ROW_H);
             }
@@ -147,7 +147,7 @@ namespace RecognizeDialog {
             thumb(song.cover, x + 8.0f, y + (ROW_H - THUMB) * 0.5f);
             float left = x + 8.0f + TEXT_X;
             float room = w - (left - x) - 12.0f;
-            auto title = MusicRows::songTitle(song.name, locked, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room);
+            auto title = MusicRows::songTitle(song.name, missing, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room);
             UiRender::textLine(title, left, y + 9.0f, 18.0f, locked ? UiTheme::textFaint() : UiTheme::textPrimary(),
                                UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
             float cursor = left;

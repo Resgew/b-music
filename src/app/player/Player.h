@@ -27,6 +27,7 @@ namespace Player {
     void poll();
     void stop();
 
+    bool copyrightMissing(const MusicSearch::Song& song);
     bool copyrightLocked(const MusicSearch::Song& song);
     void playAll(const std::vector<MusicSearch::Song>& songs);
     void play(const std::vector<MusicSearch::Song>& songs, size_t index);
@@ -78,9 +79,11 @@ namespace Player {
     double speed();
     bool unblock();
     void setUnblock(bool value);
+    void setSourceEnabled(PlaybackSource::Provider provider, bool enabled);
+    void moveSource(size_t from, size_t to);
     bool allowTrial();
     void setAllowTrial(bool value);
-    PlaybackSource::Options sourceOptions();
+    const PlaybackSource::Options& sourceOptions();
     void setSpeed(double value);
     bool volumeBalance();
     void setVolumeBalance(bool value);

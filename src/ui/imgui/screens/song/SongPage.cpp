@@ -186,8 +186,8 @@ namespace SongPage {
             MusicRows::cover(song.cover, left, y, COVER, COVER_RADIUS, Icon::MUSIC);
             float x = left + COVER + TEXT_GAP;
             float room = std::max(0.0f, right - x);
-            bool locked = Player::copyrightLocked(song);
-            auto title = MusicRows::songTitle(song.name, locked, UiFont::BOLD, TITLE_SIZE, room);
+            auto [missing, locked] = MusicRows::copyrightHint(&song);
+            auto title = MusicRows::songTitle(song.name, missing, UiFont::BOLD, TITLE_SIZE, room);
             UiSelection::textLine(title, x, y, TITLE_H, locked ? UiTheme::textFaint() : UiTheme::textPrimary(),
                                   UiFont::BOLD, TITLE_SIZE);
             float lineY = y + ARTIST_Y;

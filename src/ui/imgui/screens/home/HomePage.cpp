@@ -137,8 +137,8 @@ namespace HomePage {
             }
             for (size_t i = 0; i < songs.size() && i < PREVIEW_ROWS; i++) {
                 float lineY = y + PREVIEW_TOP + (float) i * PREVIEW_LINE;
-                bool locked = Player::copyrightLocked(songs[i]);
-                auto name = MusicRows::songTitle(songs[i].name, locked, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room);
+                auto [missing, locked] = MusicRows::copyrightHint(&songs[i]);
+                auto name = MusicRows::songTitle(songs[i].name, missing, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room);
                 auto ink = locked ? UiTheme::textFaint() : UiTheme::textSecondary();
                 UiRender::textLine(name, textX, lineY, PREVIEW_LINE, ink, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
                 float artistX = textX + UiFont::width(name, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) + 8.0f;

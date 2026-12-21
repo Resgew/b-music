@@ -99,8 +99,15 @@ namespace MusicRows {
         float size = 0.0f;
     };
 
-    std::string songTitle(const std::string& name, bool locked, int font, float size, float width);
-    float queueTitle(const MusicSearch::Song& song, bool locked, float x, float y, float h, float room, int font,
+    struct CopyrightHint {
+        bool missing = false;
+        bool locked = false;
+    };
+
+    CopyrightHint copyrightHint(const MusicSearch::Song* song);
+    std::string songTitle(const std::string& name, bool missing);
+    std::string songTitle(const std::string& name, bool missing, int font, float size, float width);
+    float queueTitle(const MusicSearch::Song& song, bool missing, float x, float y, float h, float room, int font,
                      uint32_t ink);
     std::string clock(std::int64_t ms);
     std::string amount(std::int64_t value);

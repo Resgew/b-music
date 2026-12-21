@@ -1,9 +1,11 @@
 #include "app/music/Downloads.h"
+#include "app/music/AudioProbe.h"
 #include "app/music/AudioTags.h"
 #include "app/music/CoverCache.h"
 #include "app/music/LocalTags.h"
 #include "app/music/MusicApi.h"
 #include "app/music/NcmFile.h"
+#include "app/music/PlaybackSource.h"
 #include "app/music/SongJson.h"
 #include "app/music/SongRights.h"
 #include "app/player/Player.h"
@@ -26,7 +28,6 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <span>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -51,6 +52,7 @@ namespace Downloads {
             std::mutex lock;
             std::string error;
             std::string path;
+            std::string sourceName;
         };
 
         std::vector<Task> list;
@@ -403,6 +405,13 @@ namespace Downloads {
             b_music_base_ncm::apply_system_ca(curl);
             ProxyHttp::applyCurl(curl, false);
             curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+#if LIBCURL_VERSION_NUM >= 0x075500
+            curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https");
+            curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+#else
+            curl_easy_setopt(curl, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+            curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+#endif
             curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
             curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
             curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 256L);
@@ -457,6 +466,11 @@ namespace Downloads {
                 fail(progress, status >= 400 ? "服务器拒绝了下载请求" : "下载中断，请重试");
                 return;
             }
+            if (!progress->sourceName.empty() && !AudioProbe::probe(part).valid) {
+                std::filesystem::remove(part, error);
+                fail(progress, "音源未返回有效音频");
+                return;
+            }
             progress->phase.store(PHASE_TAGGING);
             if (auto image = CoverCache::load(cover)) {
                 info.cover = image->bytes;
@@ -493,26 +507,13 @@ namespace Downloads {
             task.done = 0;
             task.total = 0;
             std::uint64_t id = task.id;
-            std::int64_t song = task.song.id;
-            int quality = task.quality;
+            auto song = PlaybackSource::detail(task.song);
+            auto options = Player::sourceOptions();
+            auto level = (b_music_base_ncm::AudioLevel) task.quality;
             int serial = generation;
             MusicApi::request<b_music_base_ncm::PlayUrlInfo>(
-                    [song, quality](MusicApi::Client& client) -> MusicApi::Result<b_music_base_ncm::PlayUrlInfo> {
-                        auto level = (b_music_base_ncm::AudioLevel) quality;
-                        std::string_view encode = quality >= (int) Player::Quality::Lossless ? "flac" : "mp3";
-                        auto direct = client.get_song_download_url(song, level, encode);
-                        if (direct && !direct->url.empty() && !direct->free_trial) {
-                            return direct;
-                        }
-                        std::int64_t ids[1] = {song};
-                        auto played = client.get_songs_play_url(std::span<const std::int64_t>(ids, 1), level, encode);
-                        if (played && !played->empty() && !played->front().url.empty()) {
-                            return played->front();
-                        }
-                        if (direct) {
-                            return direct;
-                        }
-                        return direct.error();
+                    [song, level, options](MusicApi::Client& client) {
+                        return PlaybackSource::resolveDownload(client, song, level, options);
                     },
                     [id, serial](MusicApi::Result<b_music_base_ncm::PlayUrlInfo> result) {
                         if (serial != generation) {
@@ -522,16 +523,26 @@ namespace Downloads {
                         if (task == nullptr || task->state != State::Resolving) {
                             return;
                         }
-                        if (!result || result->url.empty()) {
+                        if (SongRights::blocked(task->song)) {
                             task->state = State::Failed;
-                            task->error =
-                                    !result ? MusicApi::describe(result.error()) : std::string("没有可下载的音源");
+                            task->error = "无版权";
                             tasksRevision++;
                             return;
                         }
-                        if (result->free_trial) {
+                        if (!result) {
                             task->state = State::Failed;
-                            task->error = "只能试听片段，无法下载";
+                            switch (result.error().code) {
+                                case b_music_base_ncm::Errc::Unsupported: task->error = "只能试听片段，无法下载"; break;
+                                case b_music_base_ncm::Errc::NotFound: task->error = "没有可下载的音源"; break;
+                                default: task->error = MusicApi::describe(result.error()); break;
+                            }
+                            tasksRevision++;
+                            return;
+                        }
+                        const auto& options = Player::sourceOptions();
+                        const auto* source = options.find(result->source);
+                        if (source && !options.allows(result->source)) {
+                            task->state = State::Queued;
                             tasksRevision++;
                             return;
                         }
@@ -540,6 +551,9 @@ namespace Downloads {
                         task->state = State::Running;
                         tasksRevision++;
                         auto progress = std::make_shared<Progress>();
+                        if (source) {
+                            progress->sourceName = source->name;
+                        }
                         progress->total.store(result->size);
                         active[id] = progress;
                         lastBytes[id] = 0;
@@ -608,7 +622,7 @@ namespace Downloads {
             SongRights::whenReady(song, [song] { add(song); });
             return;
         }
-        if (SongRights::missing(song)) {
+        if (SongRights::blocked(song)) {
             Notices::add(Notices::Kind::Failed, "无版权", 3000);
             return;
         }
@@ -624,7 +638,7 @@ namespace Downloads {
         size_t added = 0;
         size_t locked = 0;
         for (const MusicSearch::Song& song : songs) {
-            if (Player::copyrightLocked(song)) {
+            if (SongRights::blocked(song) && !downloaded(song.id)) {
                 locked++;
             } else if (queue(song)) {
                 added++;
@@ -819,6 +833,10 @@ namespace Downloads {
                         task->done = task->total = std::max(task->total, done);
                         task->finished = now();
                         task->speed = 0.0;
+                        if (!progress->sourceName.empty()) {
+                            Notices::add(Notices::Kind::Done,
+                                         "《" + task->song.name + "》已通过" + progress->sourceName + "源下载", 3000);
+                        }
                     } else if (phase == PHASE_FAILED) {
                         task->state = State::Failed;
                         task->error = progress->error;
@@ -870,7 +888,13 @@ namespace Downloads {
             if (slots <= 0) {
                 break;
             }
-            if (task.state == State::Queued) {
+            if (task.state == State::Queued && !SongRights::pending(task.song)) {
+                if (SongRights::blocked(task.song)) {
+                    task.state = State::Failed;
+                    task.error = "无版权";
+                    tasksRevision++;
+                    continue;
+                }
                 begin(task);
                 slots--;
             }

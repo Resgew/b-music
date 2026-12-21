@@ -178,14 +178,14 @@ namespace SearchOverlay {
             std::string trail;
             std::string note;
             std::string extra;
-            bool locked = false;
+            MusicRows::CopyrightHint copyright;
         };
 
         bool row(const Row& item, int index, int count, float x, float y, float w, bool blocked) {
-            if (item.locked && !blocked && NewUi::hit(x, y, w, ROW_H)) {
+            if (item.copyright.locked && !blocked && NewUi::hit(x, y, w, ROW_H)) {
                 Page::tooltip("无版权", x, y, w, ROW_H);
             }
-            blocked = blocked || item.locked;
+            blocked = blocked || item.copyright.locked;
             bool hovered = !blocked && NewUi::hit(x, y, w, ROW_H);
             float lit = UiState::motion("search#row#" + item.id, hovered ? 1.0f : 0.0f, 20.0f);
             if (lit > 0.001f) {
@@ -203,8 +203,9 @@ namespace SearchOverlay {
             bool single = item.detail.empty() && item.extra.empty();
             float titleY = single ? y : y + 7.0f;
             float titleH = single ? ROW_H : 18.0f;
-            auto title = MusicRows::songTitle(item.title, item.locked, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room);
-            auto ink = item.locked ? UiTheme::textFaint() : UiTheme::textPrimary();
+            auto title = MusicRows::songTitle(item.title, item.copyright.missing, UiFont::MEDIUM,
+                                              UiWidgets::TEXT_CONTROL, room);
+            auto ink = item.copyright.locked ? UiTheme::textFaint() : UiTheme::textPrimary();
             UiRender::textLine(title, x + TEXT_X, titleY, titleH, ink, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
             float noteX = x + TEXT_X + UiFont::width(title, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) + 6.0f;
             float textEnd = x + TEXT_X + room;
@@ -278,7 +279,7 @@ namespace SearchOverlay {
                         duration(song.durationMs),
                         song.translation,
                         std::string()};
-                row.locked = Player::copyrightLocked(song);
+                row.copyright = MusicRows::copyrightHint(&song);
                 if (song.album != song.name) {
                     row.extra = song.album;
                 }

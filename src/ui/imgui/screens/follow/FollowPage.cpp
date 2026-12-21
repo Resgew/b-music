@@ -189,7 +189,7 @@ namespace FollowPage {
 
         void resourceCard(const Events::Item& item, float x, float y, float width, bool blocked) {
             float w = std::min(width, RESOURCE_W);
-            bool locked = item.resource == "song" && Player::copyrightLocked(item.song);
+            auto [missing, locked] = MusicRows::copyrightHint(item.resource == "song" ? &item.song : nullptr);
             if (locked && !blocked && NewUi::hit(x, y, w, RESOURCE_H)) {
                 Page::tooltip("无版权", x, y, w, RESOURCE_H);
             }
@@ -205,7 +205,7 @@ namespace FollowPage {
             MusicRows::cover(item.resourceCover, x + 8.0f, coverY, RESOURCE_COVER, 6.0f, glyph);
             float textX = x + 8.0f + RESOURCE_COVER + 12.0f;
             float room = std::max(0.0f, x + w - 12.0f - textX);
-            auto title = MusicRows::songTitle(item.resourceName, locked, UiFont::MEDIUM, UiWidgets::TEXT_BODY, room);
+            auto title = MusicRows::songTitle(item.resourceName, missing, UiFont::MEDIUM, UiWidgets::TEXT_BODY, room);
             UiRender::textLine(title, textX, y + 12.0f, 22.0f, locked ? UiTheme::textFaint() : UiTheme::textPrimary(),
                                UiFont::MEDIUM, UiWidgets::TEXT_BODY);
             if (!item.resourceDetail.empty()) {
