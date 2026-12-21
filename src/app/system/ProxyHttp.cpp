@@ -3,6 +3,7 @@
 #include "app/system/Platform.h"
 
 #include <core/network/ca_bundle.hpp>
+#include <core/network/http.hpp>
 #include <curl/curl.h>
 
 #include <algorithm>
@@ -35,9 +36,19 @@ namespace ProxyHttp {
     }
 
     void setOverride(OverrideMode mode, std::string url) {
-        std::lock_guard<std::mutex> guard(overrideMutex);
-        proxyOverrideMode = mode;
-        proxyOverrideUrl = mode == OverrideMode::Custom ? std::move(url) : std::string();
+        std::string savedUrl = mode == OverrideMode::Custom ? url : std::string();
+        {
+            std::lock_guard<std::mutex> guard(overrideMutex);
+            proxyOverrideMode = mode;
+            proxyOverrideUrl = savedUrl;
+        }
+        if (mode == OverrideMode::Direct) {
+            b_music_base_ncm::set_global_proxy_override(b_music_base_ncm::GlobalProxyMode::Direct);
+        } else if (mode == OverrideMode::Custom) {
+            b_music_base_ncm::set_global_proxy_override(b_music_base_ncm::GlobalProxyMode::Custom, std::move(savedUrl));
+        } else {
+            b_music_base_ncm::set_global_proxy_override(b_music_base_ncm::GlobalProxyMode::None);
+        }
     }
 
     OverrideMode overrideMode() {
@@ -64,6 +75,7 @@ namespace ProxyHttp {
         }
         if (mode == OverrideMode::Direct) {
             curl_easy_setopt(easy, CURLOPT_PROXY, "");
+            curl_easy_setopt(easy, CURLOPT_NOPROXY, "*");
         } else if (mode == OverrideMode::Custom) {
             curl_easy_setopt(easy, CURLOPT_PROXY, customUrl.c_str());
         } else if (allowSystemFallback) {

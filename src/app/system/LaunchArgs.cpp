@@ -99,6 +99,11 @@ namespace LaunchArgs {
                     error = std::string("选项 ") + std::string(name) + " 缺少参数值";
                     return false;
                 }
+                const std::string& next = args[index + 1];
+                if (next.size() > 1 && next.front() == '-') {
+                    error = std::string("选项 ") + std::string(name) + " 缺少参数值";
+                    return false;
+                }
                 outValue = args[++index];
                 return true;
             }

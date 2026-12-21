@@ -23,6 +23,16 @@ enum class HttpMethod : std::uint8_t {
   Put = 2,
 };
 
+enum class GlobalProxyMode : std::uint8_t {
+  None = 0,
+  Direct = 1,
+  Custom = 2,
+};
+
+void set_global_proxy_override(GlobalProxyMode mode,
+                               std::string proxy_url = {});
+void apply_global_proxy_to_curl(void *curl);
+
 struct HttpConfig {
   long connect_timeout_ms = 20000;
   long read_timeout_ms = 20000;

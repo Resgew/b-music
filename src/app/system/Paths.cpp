@@ -62,6 +62,10 @@ namespace Paths {
         customDataDir = std::move(path);
     }
 
+    bool hasCustomDataDirectory() {
+        return !customDataDir.empty();
+    }
+
     std::filesystem::path dataDirectory() {
         if (!customDataDir.empty()) {
             return customDataDir;

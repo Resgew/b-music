@@ -1054,6 +1054,9 @@ namespace ImGuiApp {
                     minimizeWindow();
                 }
             }
+            if (trayForced && IsWindowVisible(window.hwnd)) {
+                trayForced = false;
+            }
             bool wantTray = Appearance::closeToTray() || trayForced;
             if (wantTray != trayShown) {
                 if (trayShown) {
