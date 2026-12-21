@@ -27,6 +27,7 @@ namespace {
     // The main window also receives the tray callback at WM_APP + 71.
     constexpr UINT MODAL_TICK = WM_APP + 72;
     constexpr UINT_PTR MODAL_TIMER = 0x7A02;
+    constexpr double LAYER_FRAME_MS = 1000.0 / 30.0;
     constexpr COLORREF DWMWA_COLOR_NONE_ = 0xFFFFFFFE;
     const wchar_t* const CLASS_NAME = L"b-launcher.window";
 
@@ -174,6 +175,11 @@ public:
             }
         }
         armed = next;
+    }
+
+    void postpone(Clock::duration wait) {
+        next = std::max(next, Clock::now() + wait);
+        arm();
     }
 
     void advance(Clock::time_point started, double interval) {
@@ -846,6 +852,9 @@ void BorderlessWindow::releaseResize() {
 void BorderlessWindow::renderModal() {
     auto started = ModalTimer::Clock::now();
     double interval = onModalFrame();
+    if (resizeSurface && resizeSurface->hasLayer()) {
+        interval = std::max(interval, LAYER_FRAME_MS);
+    }
     if (modalTimer) {
         modalTimer->advance(started, interval);
     }
@@ -855,7 +864,11 @@ void BorderlessWindow::tickModal() {
     if (!modalTimer || !onModalFrame || IsIconic(hwnd)) {
         return;
     }
-    if (inModalFrame || !modalTimer->due()) {
+    if (inModalFrame) {
+        modalTimer->postpone(std::chrono::milliseconds(USER_TIMER_MINIMUM));
+        return;
+    }
+    if (!modalTimer->due()) {
         modalTimer->arm();
         return;
     }
@@ -1000,14 +1013,16 @@ LRESULT BorderlessWindow::handle(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_WINDOWPOSCHANGED: {
             LRESULT result = DefWindowProcW(hwnd, msg, wParam, lParam);
             const auto* position = reinterpret_cast<const WINDOWPOS*>(lParam);
-            if (inSizeMove && !inModalFrame && (position->flags & SWP_NOSIZE) == 0) {
+            bool resized = inSizeMove && !inModalFrame && (position->flags & SWP_NOSIZE) == 0;
+            if (resized) {
                 // WM_SIZE invalidated the client. Present after both its size and
                 // position notifications have completed, before the next resize.
                 UpdateWindow(hwnd);
-            } else if (modalTimer && (position->flags & SWP_NOMOVE) == 0) {
-                tickModal();
             }
             syncShadow(nullptr, (position->flags & SWP_HIDEWINDOW) != 0);
+            if (!resized && modalTimer && (position->flags & SWP_NOMOVE) == 0) {
+                tickModal();
+            }
             return result;
         }
         case WM_NCCALCSIZE:

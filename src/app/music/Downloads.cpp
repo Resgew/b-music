@@ -12,6 +12,7 @@
 #include "app/system/Platform.h"
 #include "app/system/Store.h"
 #include "app/system/TaskThreads.h"
+#include "app/system/Text.h"
 
 #include <core/network/ca_bundle.hpp>
 #include <curl/curl.h>
@@ -215,33 +216,34 @@ namespace Downloads {
                     dir, std::filesystem::directory_options::skip_permission_denied, error);
             std::filesystem::recursive_directory_iterator end;
             for (; !error && it != end; it.increment(error)) {
-                const std::filesystem::directory_entry& entry = *it;
-                std::error_code status;
-                if (it.depth() >= ADOPT_DEPTH && entry.is_directory(status)) {
-                    it.disable_recursion_pending();
-                    continue;
+                try {
+                    const std::filesystem::directory_entry& entry = *it;
+                    std::error_code status;
+                    if (it.depth() >= ADOPT_DEPTH && entry.is_directory(status)) {
+                        it.disable_recursion_pending();
+                        continue;
+                    }
+                    std::string extension = Text::extension(entry.path());
+                    if (!entry.is_regular_file(status) ||
+                        (extension != ".mp3" && extension != ".flac" && extension != ".m4a")) {
+                        continue;
+                    }
+                    std::string path = toUtf8(entry.path());
+                    if (known.count(pathKey(path)) != 0) {
+                        continue;
+                    }
+                    Task task;
+                    task.id = nextId++;
+                    task.song = LocalTags::read(entry.path());
+                    task.path = path;
+                    task.total = task.done = (std::int64_t) entry.file_size(status);
+                    task.quality = estimate(extension, task.total, task.song.durationMs);
+                    task.finished = epochOf(entry.last_write_time(status));
+                    task.state = State::Done;
+                    list.push_back(std::move(task));
+                    added = true;
+                } catch (const std::exception&) {
                 }
-                std::string extension = entry.path().extension().string();
-                std::transform(extension.begin(), extension.end(), extension.begin(),
-                               [](unsigned char c) { return (char) std::tolower(c); });
-                if (!entry.is_regular_file(status) ||
-                    (extension != ".mp3" && extension != ".flac" && extension != ".m4a")) {
-                    continue;
-                }
-                std::string path = toUtf8(entry.path());
-                if (known.count(pathKey(path)) != 0) {
-                    continue;
-                }
-                Task task;
-                task.id = nextId++;
-                task.song = LocalTags::read(entry.path());
-                task.path = path;
-                task.total = task.done = (std::int64_t) entry.file_size(status);
-                task.quality = estimate(extension, task.total, task.song.durationMs);
-                task.finished = epochOf(entry.last_write_time(status));
-                task.state = State::Done;
-                list.push_back(std::move(task));
-                added = true;
             }
             if (!added) {
                 return;

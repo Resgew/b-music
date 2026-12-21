@@ -1593,32 +1593,44 @@ namespace UiFont {
     }
 
     static int namedInstance(const unsigned char* data, size_t size, int face, int weight) {
-        if ((face >> 16) != 0 || weight <= 0) {
+        if (weight <= 0) {
             return face;
         }
+        int base = face & 0xFFFF;
+        FT_UInt wanted = (FT_UInt) (face >> 16);
         FT_Library library = nullptr;
         if (FT_Init_FreeType(&library) != 0) {
             return face;
         }
         int result = face;
         FT_Face loaded = nullptr;
-        if (FT_New_Memory_Face(library, data, (FT_Long) size, face, &loaded) == 0) {
+        if (FT_New_Memory_Face(library, data, (FT_Long) size, base, &loaded) == 0) {
             FT_MM_Var* axes = nullptr;
             if (FT_HAS_MULTIPLE_MASTERS(loaded) && FT_Get_MM_Var(loaded, &axes) == 0) {
+                if (wanted > axes->num_namedstyles) {
+                    result = base;
+                }
                 for (FT_UInt axis = 0; axis < axes->num_axis; axis++) {
                     if (axes->axis[axis].tag != FT_MAKE_TAG('w', 'g', 'h', 't')) {
                         continue;
                     }
+                    if (wanted > 0 && wanted <= axes->num_namedstyles &&
+                        std::fabs(axes->namedstyle[wanted - 1].coords[axis] / 65536.0 - weight) < 1.0) {
+                        break;
+                    }
+                    result = base;
                     double best = 1.0e9;
                     for (FT_UInt i = 0; i < axes->num_namedstyles; i++) {
                         double distance = std::fabs(axes->namedstyle[i].coords[axis] / 65536.0 - weight);
                         if (distance < best) {
                             best = distance;
-                            result = face | (int) ((i + 1) << 16);
+                            result = base | (int) ((i + 1) << 16);
                         }
                     }
                 }
                 FT_Done_MM_Var(library, axes);
+            } else {
+                result = base;
             }
             FT_Done_Face(loaded);
         }

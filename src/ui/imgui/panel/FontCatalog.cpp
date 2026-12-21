@@ -12,6 +12,7 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <type_traits>
 #include <utility>
 
 #if defined(_WIN32)
@@ -304,7 +305,15 @@ namespace FontCatalog {
         }
 
         bool fontFile(const std::filesystem::path& path) {
-            std::string extension = lowered(path.extension().string());
+            std::string extension;
+            for (auto c : path.extension().native()) {
+                auto code = static_cast<std::make_unsigned_t<decltype(c)>>(c);
+                if (code >= 0x80) {
+                    return false;
+                }
+                extension.push_back((char) code);
+            }
+            extension = lowered(extension);
             return extension == ".ttf" || extension == ".otf" || extension == ".ttc" || extension == ".otc";
         }
 
@@ -764,9 +773,6 @@ namespace FontCatalog {
                     } else if (lowered(style).find(lowered(sub)) == std::string::npos) {
                         style = sub + " " + style;
                     }
-                } else if (lowered(names.family.text) != lowered(names.wideFamily.text) &&
-                           (style.empty() || isGenericRegular(style))) {
-                    style = names.family.text;
                 }
             }
             if (style.empty()) {
@@ -934,8 +940,11 @@ namespace FontCatalog {
             if (FT_Init_FreeType(&library) == 0) {
                 std::set<std::string> seen;
                 auto considerFile = [&](const std::filesystem::path& path) {
-                    if (seen.insert(canonicalKey(path)).second) {
-                        scanFile(library, path, found);
+                    try {
+                        if (seen.insert(canonicalKey(path)).second) {
+                            scanFile(library, path, found);
+                        }
+                    } catch (const std::exception&) {
                     }
                 };
                 constexpr auto walkOpts = std::filesystem::directory_options::skip_permission_denied |

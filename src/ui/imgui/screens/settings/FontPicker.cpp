@@ -65,6 +65,22 @@ namespace FontPicker {
             return out;
         }
 
+        bool sameFace(int saved, int listed) {
+            return saved == listed || ((saved >> 16) == 0 && (saved & 0xFFFF) == (listed & 0xFFFF));
+        }
+
+        bool holds(const FontCatalog::Family& family) {
+            if (picked.file.empty()) {
+                return false;
+            }
+            if (picked.name == family.name) {
+                return true;
+            }
+            return std::any_of(family.styles.begin(), family.styles.end(), [](const FontCatalog::Style& style) {
+                return style.file == picked.file && sameFace(picked.face, style.face);
+            });
+        }
+
         void preview() {
             UiFont::LyricFont font;
             font.file = picked.file;
@@ -88,7 +104,7 @@ namespace FontPicker {
             familyLane = Lane();
             if (reveal && needle.empty() && !picked.file.empty()) {
                 for (size_t i = 0; i < shown.size(); i++) {
-                    if (families[(size_t) shown[i]].name == picked.name) {
+                    if (holds(families[(size_t) shown[i]])) {
                         float limit = std::max(0.0f, (float) (shown.size() + 1) * ROW - LIST_H);
                         float at = std::clamp(((float) i - 2.0f) * ROW, 0.0f, limit);
                         familyLane.target = at;
@@ -195,7 +211,7 @@ namespace FontPicker {
                 }
                 int index = shown[(size_t) (i - (leading ? 1 : 0))];
                 const FontCatalog::Family& family = all[(size_t) index];
-                bool selected = !picked.file.empty() && picked.name == family.name;
+                bool selected = holds(family);
                 if (row("fontPicker#family#" + std::to_string(index), family.name, x, rowY, rowW, selected,
                         inside) &&
                     !selected) {
@@ -220,7 +236,7 @@ namespace FontPicker {
             }
             const FontCatalog::Family* family = nullptr;
             for (const FontCatalog::Family& item : FontCatalog::families()) {
-                if (item.name == picked.name) {
+                if (holds(item)) {
                     family = &item;
                     break;
                 }
@@ -229,6 +245,17 @@ namespace FontPicker {
                 return;
             }
             int count = (int) family->styles.size();
+            int chosen = -1;
+            for (int pass = 0; pass < 2 && chosen < 0; pass++) {
+                for (int i = 0; i < count; i++) {
+                    const FontCatalog::Style& style = family->styles[(size_t) i];
+                    if (style.file == picked.file && sameFace(picked.face, style.face) &&
+                        style.weight == picked.weight && (pass == 1 || style.name == picked.style)) {
+                        chosen = i;
+                        break;
+                    }
+                }
+            }
             float content = (float) count * ROW;
             float offset = scroll(styleLane, x, y, w, LIST_H, content);
             bool inside = NewUi::hit(x, y, w, LIST_H);
@@ -240,10 +267,7 @@ namespace FontPicker {
                     continue;
                 }
                 const FontCatalog::Style& style = family->styles[(size_t) i];
-                bool sameFace = picked.face == style.face ||
-                        ((picked.face >> 16) == 0 && (picked.face & 0xFFFF) == (style.face & 0xFFFF));
-                bool selected = picked.file == style.file && sameFace && picked.weight == style.weight &&
-                        picked.style == style.name;
+                bool selected = i == chosen;
                 if (row("fontPicker#style#" + std::to_string(i), style.name, x, rowY, rowW, selected, inside) &&
                     !selected) {
                     choose(*family, style);

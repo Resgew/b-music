@@ -1115,7 +1115,7 @@ namespace MiniPlayer {
             CardPalette pal = cardPalette(song);
             UiRender::roundRectGradientV(0.0f, 0.0f, w, h, radius, pal.top, pal.bottom);
             bool controlsBlocked = blocked || queueRows.holding();
-            bool windowHovered = !controlsBlocked && NewUi::hit(0.0f, 0.0f, w, h);
+            bool windowHovered = !blocked && NewUi::hit(0.0f, 0.0f, w, h);
             drawCardHeader(song, w, controlsBlocked || volumeOpen);
             if (bodyMode != Mode::Card) {
                 bool bodyBlocked = blocked || volumeOpen || bodyMode != mode;

@@ -1,5 +1,8 @@
 #include "app/system/Text.h"
 
+#include <cctype>
+#include <type_traits>
+
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -47,5 +50,17 @@ namespace Text {
     std::string fromPath(const std::filesystem::path& path) {
         std::u8string text = path.u8string();
         return std::string(text.begin(), text.end());
+    }
+
+    std::string extension(const std::filesystem::path& path) {
+        std::string out;
+        for (auto c : path.extension().native()) {
+            auto code = static_cast<std::make_unsigned_t<decltype(c)>>(c);
+            if (code >= 0x80) {
+                return {};
+            }
+            out.push_back((char) std::tolower((int) code));
+        }
+        return out;
     }
 }

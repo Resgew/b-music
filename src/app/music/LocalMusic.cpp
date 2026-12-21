@@ -3,6 +3,7 @@
 #include "app/music/LocalTags.h"
 #include "app/system/Config.h"
 #include "app/system/Platform.h"
+#include "app/system/Text.h"
 
 #include <core/crypto/crypto.hpp>
 #include <nlohmann/json.hpp>
@@ -194,7 +195,7 @@ namespace LocalMusic {
         }
 
         bool audio(const std::filesystem::path& path) {
-            std::string extension = lower(path.extension().string());
+            std::string extension = Text::extension(path);
             return std::any_of(std::begin(EXTENSIONS), std::end(EXTENSIONS),
                                [&](const char* known) { return extension == known; });
         }
@@ -254,32 +255,35 @@ namespace LocalMusic {
                             root, std::filesystem::directory_options::skip_permission_denied, error);
                     std::filesystem::recursive_directory_iterator end;
                     for (; !error && it != end; it.increment(error)) {
-                        if (cancel) {
-                            return out;
+                        try {
+                            if (cancel) {
+                                return out;
+                            }
+                            const std::filesystem::directory_entry& entry = *it;
+                            std::error_code status;
+                            if (!entry.is_regular_file(status) || !audio(entry.path())) {
+                                continue;
+                            }
+                            std::string id = identity(entry.path());
+                            if (!seen.insert(id).second) {
+                                continue;
+                            }
+                            Track track;
+                            track.size = (std::int64_t) entry.file_size(status);
+                            track.modified = (std::int64_t) entry.last_write_time(status).time_since_epoch().count();
+                            auto known = previous.find(id);
+                            if (known != previous.end() && known->second.size == track.size &&
+                                known->second.modified == track.modified) {
+                                track.song = known->second.song;
+                            } else {
+                                track.song = LocalTags::read(entry.path());
+                                track.song.file = toUtf8(entry.path());
+                            }
+                            out.cache[id] = track;
+                            out.tracks.push_back(std::move(track));
+                            counted++;
+                        } catch (const std::exception&) {
                         }
-                        const std::filesystem::directory_entry& entry = *it;
-                        std::error_code status;
-                        if (!entry.is_regular_file(status) || !audio(entry.path())) {
-                            continue;
-                        }
-                        std::string id = identity(entry.path());
-                        if (!seen.insert(id).second) {
-                            continue;
-                        }
-                        Track track;
-                        track.size = (std::int64_t) entry.file_size(status);
-                        track.modified = (std::int64_t) entry.last_write_time(status).time_since_epoch().count();
-                        auto known = previous.find(id);
-                        if (known != previous.end() && known->second.size == track.size &&
-                            known->second.modified == track.modified) {
-                            track.song = known->second.song;
-                        } else {
-                            track.song = LocalTags::read(entry.path());
-                            track.song.file = toUtf8(entry.path());
-                        }
-                        out.cache[id] = track;
-                        out.tracks.push_back(std::move(track));
-                        counted++;
                     }
                 }
             }
