@@ -10,6 +10,7 @@
 #include "app/system/Config.h"
 #include "app/system/Notices.h"
 #include "app/system/Platform.h"
+#include "app/system/ProxyHttp.h"
 #include "app/system/Store.h"
 #include "app/system/TaskThreads.h"
 #include "app/system/Text.h"
@@ -400,6 +401,7 @@ namespace Downloads {
         void configure(CURL* curl, const std::string& url) {
             curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
             b_music_base_ncm::apply_system_ca(curl);
+            ProxyHttp::applyCurl(curl, false);
             curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
             curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
             curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);

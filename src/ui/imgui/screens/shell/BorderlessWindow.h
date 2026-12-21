@@ -59,6 +59,7 @@ public:
     void setMinimumSize(int clientWidth, int clientHeight);
     void destroy();
     void show(bool maximized = false);
+    void showMinimized();
     void minimize();
     void setTextArea(float x, float y, float h, bool ime = true);
     void clearTextArea();

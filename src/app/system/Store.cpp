@@ -13,6 +13,11 @@
 #include <dpapi.h>
 
 #include "app/system/Text.h"
+
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <system_error>
 #else
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -31,6 +36,13 @@ namespace Store {
     namespace {
         const wchar_t* const STORE_KEY = L"Software\\BMUSIC";
 
+        std::filesystem::path fileOf(const std::string& name) {
+            if (name.empty() || name.find_first_of("/\\") != std::string::npos || name == "." || name == "..") {
+                return {};
+            }
+            return Paths::dataDirectory() / name;
+        }
+
         std::optional<std::string> crypt(const std::string& input, bool encrypt) {
             DATA_BLOB in = {(DWORD) input.size(), (BYTE*) input.data()};
             DATA_BLOB out = {};
@@ -47,6 +59,17 @@ namespace Store {
     }
 
     std::optional<std::string> load(const std::string& name) {
+        if (Paths::hasCustomDataDirectory()) {
+            std::filesystem::path file = fileOf(name);
+            if (file.empty()) {
+                return std::nullopt;
+            }
+            std::ifstream in(file, std::ios::binary);
+            if (!in) {
+                return std::nullopt;
+            }
+            return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
         HKEY key = nullptr;
         if (RegOpenKeyExW(HKEY_CURRENT_USER, STORE_KEY, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) {
             return std::nullopt;
@@ -76,6 +99,32 @@ namespace Store {
     }
 
     bool save(const std::string& name, const std::string& data, bool text) {
+        if (Paths::hasCustomDataDirectory()) {
+            std::filesystem::path file = fileOf(name);
+            std::error_code ec;
+            if (file.empty() || (std::filesystem::create_directories(file.parent_path(), ec), ec)) {
+                return false;
+            }
+            std::filesystem::path temp = file;
+            temp += ".tmp";
+            bool wrote = false;
+            {
+                std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+                if (!out) {
+                    return false;
+                }
+                if (!data.empty()) {
+                    out.write(data.data(), static_cast<std::streamsize>(data.size()));
+                }
+                out.flush();
+                wrote = static_cast<bool>(out);
+            }
+            if (!wrote || !MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+                std::filesystem::remove(temp, ec);
+                return false;
+            }
+            return true;
+        }
         HKEY key = nullptr;
         if (RegCreateKeyExW(HKEY_CURRENT_USER, STORE_KEY, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) !=
             ERROR_SUCCESS) {
@@ -96,6 +145,15 @@ namespace Store {
     }
 
     bool remove(const std::string& name) {
+        if (Paths::hasCustomDataDirectory()) {
+            std::filesystem::path file = fileOf(name);
+            if (file.empty()) {
+                return false;
+            }
+            std::error_code ec;
+            std::filesystem::remove(file, ec);
+            return !ec;
+        }
         HKEY key = nullptr;
         if (RegOpenKeyExW(HKEY_CURRENT_USER, STORE_KEY, 0, KEY_SET_VALUE, &key) != ERROR_SUCCESS) {
             return true;

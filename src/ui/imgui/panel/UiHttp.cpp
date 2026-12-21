@@ -1,8 +1,12 @@
 #include "UiHttp.h"
 
+#include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cwchar>
+#include <mutex>
 #include <optional>
+#include <string_view>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -12,13 +16,92 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+
 #include <winhttp.h>
 #else
 #include <core/network/ca_bundle.hpp>
-#include <curl/curl.h>
 #endif
 
+#include <curl/curl.h>
+
 namespace UiHttp {
+
+    namespace {
+        std::mutex proxyLock;
+        bool proxyDisabled = false;
+        std::string proxyUrl;
+
+        bool getWithCurl(const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers,
+                         int timeoutMs, size_t maxBytes, std::vector<unsigned char>& out, int& status,
+                         std::stop_token stop, bool disableProxy, const std::string& customProxy) {
+            static const bool curlInitialized = curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK;
+            (void) curlInitialized;
+
+            struct Sink {
+                std::vector<unsigned char>* out;
+                size_t maxBytes;
+                const std::stop_token* stop;
+                bool overflow = false;
+            };
+            CURL* curl = curl_easy_init();
+            if (curl == nullptr) {
+                return false;
+            }
+            Sink sink{&out, maxBytes, &stop};
+            curl_slist* list = nullptr;
+            for (const auto& header : headers) {
+                list = curl_slist_append(list, (header.first + ": " + header.second).c_str());
+            }
+            curl_write_callback write = [](char* data, size_t size, size_t count, void* user) -> size_t {
+                Sink* target = (Sink*) user;
+                size_t bytes = size * count;
+                if (target->maxBytes > 0 && bytes > target->maxBytes - target->out->size()) {
+                    target->overflow = true;
+                    return 0;
+                }
+                target->out->insert(target->out->end(), (unsigned char*) data, (unsigned char*) data + bytes);
+                return bytes;
+            };
+            curl_xferinfo_callback progress = [](void* user, curl_off_t, curl_off_t, curl_off_t, curl_off_t) -> int {
+                return ((Sink*) user)->stop->stop_requested() ? 1 : 0;
+            };
+            curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+#if !defined(_WIN32)
+            b_music_base_ncm::apply_system_ca(curl);
+#endif
+            if (disableProxy) {
+                curl_easy_setopt(curl, CURLOPT_PROXY, "");
+                curl_easy_setopt(curl, CURLOPT_NOPROXY, "*");
+            } else if (!customProxy.empty()) {
+                curl_easy_setopt(curl, CURLOPT_PROXY, customProxy.c_str());
+            }
+            curl_easy_setopt(curl, CURLOPT_HTTPHEADER, list);
+            curl_easy_setopt(curl, CURLOPT_USERAGENT, "Java/17");
+            curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+            curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+            curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, (long) timeoutMs);
+            curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, (long) timeoutMs);
+            curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
+            curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write);
+            curl_easy_setopt(curl, CURLOPT_WRITEDATA, &sink);
+            curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+            curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, progress);
+            curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &sink);
+            CURLcode code = curl_easy_perform(curl);
+            long response = 0;
+            curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response);
+            curl_slist_free_all(list);
+            curl_easy_cleanup(curl);
+            status = (int) response;
+            return code == CURLE_OK && !sink.overflow && !stop.stop_requested();
+        }
+    }
+
+    void setProxyOverride(bool disable, const std::string& url) {
+        std::lock_guard<std::mutex> guard(proxyLock);
+        proxyDisabled = disable;
+        proxyUrl = disable ? std::string() : url;
+    }
 
 #if defined(_WIN32)
     static std::wstring utf8_to_wide(const std::string& text) {
@@ -34,21 +117,119 @@ namespace UiHttp {
         return out;
     }
 
-    static HINTERNET sharedSession() {
-        static HINTERNET session = [] {
-            HINTERNET opened = WinHttpOpen(L"Java/17", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
+    static bool isDigits(std::string_view text) {
+        return !text.empty() &&
+                std::all_of(text.begin(), text.end(), [](unsigned char c) { return std::isdigit(c) != 0; });
+    }
+
+    static bool extractWinHttpProxy(const std::string& url, std::string& hostPort) {
+        std::string lowerPrefix;
+        size_t prefixLen = std::min<size_t>(url.size(), 8);
+        lowerPrefix.reserve(prefixLen);
+        for (size_t i = 0; i < prefixLen; ++i) {
+            lowerPrefix.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(url[i]))));
+        }
+
+        std::string_view rest;
+        if (lowerPrefix.starts_with("http://")) {
+            rest = std::string_view(url).substr(7);
+        } else if (lowerPrefix.starts_with("https://")) {
+            rest = std::string_view(url).substr(8);
+        } else {
+            return false;
+        }
+
+        while (!rest.empty() && rest.back() == '/') {
+            rest.remove_suffix(1);
+        }
+        if (rest.empty()) {
+            return false;
+        }
+        for (unsigned char c : rest) {
+            if (c < 0x20 || c == 0x7F || std::isspace(c) != 0 || c == '@' || c == '/' || c == '?' || c == '#') {
+                return false;
+            }
+        }
+
+        if (rest.front() == '[') {
+            size_t close = rest.find(']');
+            if (close == std::string_view::npos || close <= 1) {
+                return false;
+            }
+            if (close + 1 < rest.size()) {
+                if (rest[close + 1] != ':' || !isDigits(rest.substr(close + 2))) {
+                    return false;
+                }
+            }
+        } else {
+            size_t colon = rest.find(':');
+            if (colon != std::string_view::npos) {
+                if (colon == 0 || rest.find(':', colon + 1) != std::string_view::npos) {
+                    return false;
+                }
+                if (!isDigits(rest.substr(colon + 1))) {
+                    return false;
+                }
+            }
+        }
+
+        hostPort.assign(rest.data(), rest.size());
+        return true;
+    }
+
+    static HINTERNET openWinHttpSession(bool disable, const std::string& winHttpHostPort) {
+        static std::mutex sessionLock;
+        static HINTERNET defaultSession = nullptr;
+        static HINTERNET directSession = nullptr;
+        static HINTERNET namedSession = nullptr;
+        static std::string namedHostPort;
+
+        std::lock_guard<std::mutex> guard(sessionLock);
+        HINTERNET* slot = &defaultSession;
+        if (disable) {
+            slot = &directSession;
+        } else if (!winHttpHostPort.empty()) {
+            if (namedSession != nullptr && namedHostPort == winHttpHostPort) {
+                return namedSession;
+            }
+            std::wstring named = utf8_to_wide(winHttpHostPort);
+            HINTERNET opened = WinHttpOpen(L"Java/17", WINHTTP_ACCESS_TYPE_NAMED_PROXY, named.c_str(),
                                            WINHTTP_NO_PROXY_BYPASS, 0);
+            if (!opened) {
+                return nullptr;
+            }
+            DWORD connections = 16;
+            WinHttpSetOption(opened, WINHTTP_OPTION_MAX_CONNS_PER_SERVER, &connections, sizeof(connections));
+            if (namedSession != nullptr) {
+                WinHttpCloseHandle(namedSession);
+            }
+            namedSession = opened;
+            namedHostPort = winHttpHostPort;
+            return namedSession;
+        }
+
+        if (*slot != nullptr) {
+            return *slot;
+        }
+
+        HINTERNET opened = nullptr;
+        if (disable) {
+            opened = WinHttpOpen(L"Java/17", WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME,
+                                 WINHTTP_NO_PROXY_BYPASS, 0);
+        } else {
+            opened = WinHttpOpen(L"Java/17", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
+                                 WINHTTP_NO_PROXY_BYPASS, 0);
             if (!opened) {
                 opened = WinHttpOpen(L"Java/17", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
                                      WINHTTP_NO_PROXY_BYPASS, 0);
             }
-            if (opened) {
-                DWORD connections = 16;
-                WinHttpSetOption(opened, WINHTTP_OPTION_MAX_CONNS_PER_SERVER, &connections, sizeof(connections));
-            }
-            return opened;
-        }();
-        return session;
+        }
+        if (opened) {
+            DWORD connections = 16;
+            WinHttpSetOption(opened, WINHTTP_OPTION_MAX_CONNS_PER_SERVER, &connections, sizeof(connections));
+            *slot = opened;
+        }
+        return *slot;
     }
 
     static bool responseLength(HINTERNET request, int status, std::optional<uint64_t>& length) {
@@ -79,7 +260,31 @@ namespace UiHttp {
         out.clear();
         status = 0;
         if (stop.stop_requested()) return false;
+
+        bool disable = false;
+        std::string customUrl;
+        {
+            std::lock_guard<std::mutex> guard(proxyLock);
+            disable = proxyDisabled;
+            customUrl = proxyUrl;
+        }
+
 #if defined(_WIN32)
+        std::string winHttpHostPort;
+        if (!disable && !customUrl.empty()) {
+            if (!extractWinHttpProxy(customUrl, winHttpHostPort)) {
+                return getWithCurl(url, headers, timeoutMs, maxBytes, out, status, stop, false, customUrl);
+            }
+        }
+
+        HINTERNET session = openWinHttpSession(disable, winHttpHostPort);
+        if (!session) {
+            if (!disable && !customUrl.empty()) {
+                return getWithCurl(url, headers, timeoutMs, maxBytes, out, status, stop, false, customUrl);
+            }
+            return false;
+        }
+
         std::wstring wide = utf8_to_wide(url);
         URL_COMPONENTS parts;
         ZeroMemory(&parts, sizeof(parts));
@@ -97,10 +302,6 @@ namespace UiHttp {
             return false;
         }
         std::wstring target = std::wstring(path, parts.dwUrlPathLength) + std::wstring(extra, parts.dwExtraInfoLength);
-        HINTERNET session = sharedSession();
-        if (!session) {
-            return false;
-        }
         bool ok = false;
         HINTERNET connection =
                 WinHttpConnect(session, std::wstring(host, parts.dwHostNameLength).c_str(), parts.nPort, 0);
@@ -152,55 +353,7 @@ namespace UiHttp {
         }
         return ok && !stop.stop_requested();
 #else
-        struct Sink {
-            std::vector<unsigned char>* out;
-            size_t maxBytes;
-            const std::stop_token* stop;
-            bool overflow = false;
-        };
-        CURL* curl = curl_easy_init();
-        if (curl == nullptr) {
-            return false;
-        }
-        Sink sink{&out, maxBytes, &stop};
-        curl_slist* list = nullptr;
-        for (const auto& header : headers) {
-            list = curl_slist_append(list, (header.first + ": " + header.second).c_str());
-        }
-        curl_write_callback write = [](char* data, size_t size, size_t count, void* user) -> size_t {
-            Sink* target = (Sink*) user;
-            size_t bytes = size * count;
-            if (target->maxBytes > 0 && bytes > target->maxBytes - target->out->size()) {
-                target->overflow = true;
-                return 0;
-            }
-            target->out->insert(target->out->end(), (unsigned char*) data, (unsigned char*) data + bytes);
-            return bytes;
-        };
-        curl_xferinfo_callback progress = [](void* user, curl_off_t, curl_off_t, curl_off_t, curl_off_t) -> int {
-            return ((Sink*) user)->stop->stop_requested() ? 1 : 0;
-        };
-        curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-        b_music_base_ncm::apply_system_ca(curl);
-        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, list);
-        curl_easy_setopt(curl, CURLOPT_USERAGENT, "Java/17");
-        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-        curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, (long) timeoutMs);
-        curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, (long) timeoutMs);
-        curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
-        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write);
-        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &sink);
-        curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
-        curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, progress);
-        curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &sink);
-        CURLcode code = curl_easy_perform(curl);
-        long response = 0;
-        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response);
-        curl_slist_free_all(list);
-        curl_easy_cleanup(curl);
-        status = (int) response;
-        return code == CURLE_OK && !sink.overflow && !stop.stop_requested();
+        return getWithCurl(url, headers, timeoutMs, maxBytes, out, status, stop, disable, customUrl);
 #endif
     }
 

@@ -23,12 +23,23 @@ enum class HttpMethod : std::uint8_t {
   Put = 2,
 };
 
+enum class GlobalProxyMode : std::uint8_t {
+  None = 0,
+  Direct = 1,
+  Custom = 2,
+};
+
+void set_global_proxy_override(GlobalProxyMode mode,
+                               std::string proxy_url = {});
+void apply_global_proxy_to_curl(void *curl);
+
 struct HttpConfig {
   long connect_timeout_ms = 20000;
   long read_timeout_ms = 20000;
   bool follow_redirects = true;
   bool verify_tls = true;
   std::string proxy_url;
+  bool disable_proxy = false;
   std::string app_ver = "2.10.11";
   std::string app_ver_full = "3.1.44.205670";
   std::string device_id =

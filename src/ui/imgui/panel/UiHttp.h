@@ -7,6 +7,7 @@
 
 namespace UiHttp {
 
+    void setProxyOverride(bool disable, const std::string& url);
     // Cancellation is observed between WinHTTP calls; existing phase timeouts remain.
     bool get(const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers, int timeoutMs,
              size_t maxBytes, std::vector<unsigned char>& out, int& status, std::stop_token stop = {});
