@@ -419,6 +419,22 @@ namespace UiRender {
                          ((uint32_t) alpha << 24) | 0xFFFFFFu, 0xF, 6.0f, recapture);
     }
 
+    void beginBlurLayer() {
+        flush();
+        ShaderUtil::beginBlurLayer();
+        flush();
+    }
+
+    void endBlurLayer() {
+        flush();
+        ShaderUtil::endBlurLayer();
+        flush();
+    }
+
+    void blurLayerRegion(float x, float y, float w, float h, float blurRadius, float weight) {
+        ShaderUtil::blurLayer(transformX(x), transformY(y), transformW(w), transformW(h), blurRadius, weight);
+    }
+
     void queueBlur(float x, float y, float w, float h, float radius, float blurRadius, bool recapture, int cornerMask) {
         int alpha = Ui::round(255 * std::max(0.0f, std::min(1.0f, alphaMul)));
         if (alpha == 0) {

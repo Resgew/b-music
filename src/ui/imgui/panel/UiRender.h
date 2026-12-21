@@ -72,6 +72,9 @@ namespace UiRender {
     void blur(float x, float y, float w, float h, float radius, float blurRadius, bool recapture, int cornerMask);
     void gaussianBlur(float x, float y, float w, float h, float radius, float blurRadius);
     void gaussianBlur(float x, float y, float w, float h, float radius, float blurRadius, bool recapture);
+    void beginBlurLayer();
+    void endBlurLayer();
+    void blurLayerRegion(float x, float y, float w, float h, float blurRadius, float weight);
     void queueBlur(float x, float y, float w, float h, float radius, float blurRadius, bool recapture, int cornerMask);
     void bloom(float x, float y, float w, float h, float radius, float spread, float intensity, uint32_t rgba);
     void queueBloom(float x, float y, float w, float h, float radius, float spread, float intensity, uint32_t rgba);

@@ -409,14 +409,14 @@ uniform vec4  u_holeRadii;
 in vec2 v_uv;
 out vec4 fragColor;
 
-vec4 sampleBlurred(vec2 uv, float radius, float gamma) {
+vec4 sampleBlurred(vec2 uv, float radius, float gamma, float supportScale) {
     float sigma = max(radius, 0.5);
     float lod = clamp(floor(log2(sigma)) - 1.0, 0.0, 6.0);
     float scale = exp2(lod);
     float sigmaLod = sigma / scale;
     vec2 texel = scale / u_screenSize;
 
-    float support = min(ceil(sigmaLod * 2.0), 8.0);
+    float support = min(ceil(sigmaLod * supportScale), 8.0);
     float twoSigmaSq = 2.0 * sigmaLod * sigmaLod;
 
     vec4 sum = vec4(0.0);
@@ -454,7 +454,13 @@ void main() {
     if (maskAlpha < 0.001) discard;
 
     vec2 screenUV = gl_FragCoord.xy / u_screenSize;
-    vec4 blurred = u_direct > 0.5 ? texture(u_screen, screenUV) : sampleBlurred(screenUV, u_blurRadius, u_gamma);
+    if (u_direct > 1.5) {
+        vec4 sharp = texture(u_screen, screenUV);
+        vec4 soft = sampleBlurred(screenUV, u_blurRadius, u_gamma, 2.5);
+        fragColor = mix(sharp, soft, u_tint.a) * maskAlpha;
+        return;
+    }
+    vec4 blurred = u_direct > 0.5 ? texture(u_screen, screenUV) : sampleBlurred(screenUV, u_blurRadius, u_gamma, 2.0);
 
     fragColor = vec4(blurred.rgb * u_tint.rgb, maskAlpha * u_tint.a);
 }
@@ -1596,6 +1602,147 @@ void main() {
         clearHole(s, p);
     }
 
+    struct BlurLayerTarget {
+        GLuint fbo = 0;
+        GLuint texture = 0;
+        int width = 0;
+        int height = 0;
+        GLint savedDrawFbo = 0;
+        GLint savedReadFbo = 0;
+        bool active = false;
+    };
+
+    static std::unordered_map<void*, BlurLayerTarget> blurLayers;
+
+    static BlurLayerTarget& currentBlurLayer() {
+        return blurLayers[currentContext()];
+    }
+
+    static bool ensureBlurLayerTarget(BlurLayerTarget& target, int w, int h) {
+        if (w <= 0 || h <= 0) {
+            return false;
+        }
+        if (target.fbo != 0 && target.texture != 0 && target.width == w && target.height == h) {
+            return true;
+        }
+        if (target.texture != 0) {
+            DeleteTextures(1, &target.texture);
+            target.texture = 0;
+        }
+        if (target.fbo != 0) {
+            DeleteFramebuffers(1, &target.fbo);
+            target.fbo = 0;
+        }
+        GenTextures(1, &target.texture);
+        ActiveTexture(UGL_TEXTURE0);
+        BindTexture(UGL_TEXTURE_2D, target.texture);
+        int mipLevels = 1;
+        int mw = w;
+        int mh = h;
+        while (mw > 1 || mh > 1) {
+            mw = std::max(1, mw / 2);
+            mh = std::max(1, mh / 2);
+            mipLevels++;
+        }
+        int lw = w;
+        int lh = h;
+        for (int i = 0; i < mipLevels; i++) {
+            TexImage2D(UGL_TEXTURE_2D, i, UGL_RGBA8, lw, lh, 0, UGL_RGBA, UGL_UNSIGNED_BYTE, nullptr);
+            lw = std::max(1, lw / 2);
+            lh = std::max(1, lh / 2);
+        }
+        TexParameteri(UGL_TEXTURE_2D, UGL_TEXTURE_MIN_FILTER, UGL_LINEAR_MIPMAP_LINEAR);
+        TexParameteri(UGL_TEXTURE_2D, UGL_TEXTURE_MAG_FILTER, UGL_LINEAR);
+        TexParameteri(UGL_TEXTURE_2D, UGL_TEXTURE_WRAP_S, UGL_CLAMP_TO_EDGE);
+        TexParameteri(UGL_TEXTURE_2D, UGL_TEXTURE_WRAP_T, UGL_CLAMP_TO_EDGE);
+        TexParameteri(UGL_TEXTURE_2D, UGL_TEXTURE_BASE_LEVEL, 0);
+        TexParameteri(UGL_TEXTURE_2D, UGL_TEXTURE_MAX_LEVEL, mipLevels - 1);
+
+        GLint prevDraw = 0;
+        GLint prevRead = 0;
+        GetIntegerv(UGL_DRAW_FRAMEBUFFER_BINDING, &prevDraw);
+        GetIntegerv(UGL_READ_FRAMEBUFFER_BINDING, &prevRead);
+        GenFramebuffers(1, &target.fbo);
+        BindFramebuffer(UGL_FRAMEBUFFER, target.fbo);
+        FramebufferTexture2D(UGL_FRAMEBUFFER, UGL_COLOR_ATTACHMENT0, UGL_TEXTURE_2D, target.texture, 0);
+        bool complete = CheckFramebufferStatus == nullptr ||
+                CheckFramebufferStatus(UGL_FRAMEBUFFER) == UGL_FRAMEBUFFER_COMPLETE;
+        BindFramebuffer(UGL_DRAW_FRAMEBUFFER, (GLuint) prevDraw);
+        BindFramebuffer(UGL_READ_FRAMEBUFFER, (GLuint) prevRead);
+        if (!complete) {
+            DeleteFramebuffers(1, &target.fbo);
+            DeleteTextures(1, &target.texture);
+            target.fbo = 0;
+            target.texture = 0;
+            target.width = 0;
+            target.height = 0;
+            return false;
+        }
+        target.width = w;
+        target.height = h;
+        return true;
+    }
+
+    static void beginLayer() {
+        BlurLayerTarget& target = currentBlurLayer();
+        if (!ensureBlurLayerTarget(target, fbWidth, fbHeight)) {
+            target.active = false;
+            return;
+        }
+        GetIntegerv(UGL_DRAW_FRAMEBUFFER_BINDING, &target.savedDrawFbo);
+        GetIntegerv(UGL_READ_FRAMEBUFFER_BINDING, &target.savedReadFbo);
+        BindFramebuffer(UGL_FRAMEBUFFER, target.fbo);
+        bool scissor = IsEnabled(UGL_SCISSOR_TEST) != 0;
+        Disable(UGL_SCISSOR_TEST);
+        ClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+        Clear(UGL_COLOR_BUFFER_BIT);
+        if (scissor) {
+            Enable(UGL_SCISSOR_TEST);
+        }
+        target.active = true;
+    }
+
+    static void endLayer() {
+        BlurLayerTarget& target = currentBlurLayer();
+        if (!target.active) {
+            return;
+        }
+        ActiveTexture(UGL_TEXTURE0);
+        BindTexture(UGL_TEXTURE_2D, target.texture);
+        GenerateMipmap(UGL_TEXTURE_2D);
+        BindFramebuffer(UGL_DRAW_FRAMEBUFFER, (GLuint) target.savedDrawFbo);
+        BindFramebuffer(UGL_READ_FRAMEBUFFER, (GLuint) target.savedReadFbo);
+        target.active = false;
+    }
+
+    static void drawBlurLayer(const Prim& p) {
+        if (!ensureBlurShader()) {
+            return;
+        }
+        BlurLayerTarget& target = currentBlurLayer();
+        if (target.texture == 0 || target.width <= 0 || target.height <= 0) {
+            return;
+        }
+        Enable(UGL_BLEND);
+        BlendEquation(UGL_FUNC_ADD);
+        BlendFuncSeparate(UGL_ONE, UGL_ONE_MINUS_SRC_ALPHA, UGL_ONE, UGL_ONE_MINUS_SRC_ALPHA);
+        ActiveTexture(UGL_TEXTURE0);
+        BindTexture(UGL_TEXTURE_2D, target.texture);
+        use(blurShader);
+        const Shader& s = blurShader;
+        Uniform4f(s["u_rect"], p.f[0], p.f[1], p.f[2], p.f[3]);
+        Uniform2f(s["u_screenSize"], (float) target.width, (float) target.height);
+        Uniform2f(s["u_rectSize"], p.f[2], p.f[3]);
+        Uniform1f(s["u_radius"], 0.0f);
+        Uniform4f(s["u_corner"], 0.0f, 0.0f, 0.0f, 0.0f);
+        Uniform1f(s["u_blurRadius"], std::max(1.0f, p.f[5] / 2.0f));
+        Uniform1f(s["u_gamma"], 6.0f);
+        Uniform4f(s["u_tint"], 1.0f, 1.0f, 1.0f, std::clamp(p.f[6], 0.0f, 1.0f));
+        Uniform1f(s["u_direct"], 2.0f);
+        DrawArrays(UGL_TRIANGLES, 0, 6);
+        defaultBlend();
+    }
+
     static void drawKawase(const Prim& p, int frame, const float* extra) {
         if (!ensureDualKawase() || !ensureBlurShader()) {
             Prim fallback = p;
@@ -2151,6 +2298,11 @@ void main() {
         float clipMaxX = (cmd->ClipRect.z - header->displayPosX) * header->fbScaleX;
         float clipMaxY = (cmd->ClipRect.w - header->displayPosY) * header->fbScaleY;
         if (clipMaxX <= clipMinX || clipMaxY <= clipMinY) {
+            for (int i = 0; i < header->count; i++) {
+                if (prims[i].kind == LAYER_END) {
+                    endLayer();
+                }
+            }
             return;
         }
         Enable(UGL_SCISSOR_TEST);
@@ -2177,6 +2329,9 @@ void main() {
                 case SHELL: drawShell(p); break;
                 case PAINT: drawPaint(p, extra); break;
                 case CUSTOM: drawCustom(p, extra, header); break;
+                case LAYER_BEGIN: beginLayer(); break;
+                case LAYER_END: endLayer(); break;
+                case BLUR_LAYER: drawBlurLayer(p); break;
                 default: break;
             }
         }
@@ -2370,6 +2525,21 @@ void main() {
         p.c[0] = tintRgba;
         p.i[0] = cornerMask;
         p.i[1] = recapture ? 1 : 0;
+        submit(p);
+    }
+
+    void beginBlurLayer() {
+        submit(make(LAYER_BEGIN));
+    }
+
+    void endBlurLayer() {
+        submit(make(LAYER_END));
+    }
+
+    void blurLayer(float x, float y, float w, float h, float blurRadius, float weight) {
+        Prim p = makeRect(BLUR_LAYER, x, y, w, h);
+        p.f[5] = blurRadius;
+        p.f[6] = weight;
         submit(p);
     }
 

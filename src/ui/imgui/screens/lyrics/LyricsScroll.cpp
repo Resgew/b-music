@@ -619,19 +619,6 @@ namespace LyricsScroll {
             return BLUR_STEPS[std::min(distance, BLUR_COUNT) - 1];
         }
 
-        void blurRegion(float x, float y, float w, float h, float amount, float k, bool& first) {
-            float sigma = amount * k * SIGMA_SCALE;
-            float weight = std::clamp(sigma / SIGMA_MIN, 0.0f, 1.0f);
-            if (weight <= 0.01f) {
-                return;
-            }
-            float saved = UiRender::alphaMul;
-            UiRender::alphaMul = saved * weight;
-            UiRender::gaussianBlur(x, y, w, h, 6.0f, std::max(sigma, SIGMA_MIN) * 2.0f, first);
-            UiRender::alphaMul = saved;
-            first = false;
-        }
-
         float progressOf(const Token& token, double ms) {
             if (token.duration <= 0) {
                 return ms >= token.start ? 1.0f : 0.0f;
@@ -1383,6 +1370,36 @@ namespace LyricsScroll {
             edges.band = std::max(1.0f, h * EDGE_FADE);
             edges.strength = 1.0f;
             UiFont::setFade(edges);
+            struct BlurredItem {
+                size_t index = 0;
+                float top = 0.0f;
+                float span = 0.0f;
+                bool live = false;
+            };
+            std::vector<BlurredItem> blurredItems;
+            auto drawLyricText = [&](const Item& item, float top, bool live) {
+                if (item.credit) {
+                    drawRows(item.rows, left, top, m.creditRowH, UiFont::SCROLL_NOTE, m.creditSize, 0.42f * fadeIn);
+                    return;
+                }
+                float extraAlpha = (item.dim * 0.92f + (0.74f - item.dim * 0.92f) * item.focus) * fadeIn;
+                if (item.backing) {
+                    if (options.words && synced && item.dynamic && item.focus > 0.01f) {
+                        drawBack(item, left, top, ms, live, fadeIn, m);
+                    } else {
+                        drawRows(item.rows, left, top, m.backRowH, UiFont::SCROLL_NOTE, m.backSize, extraAlpha);
+                    }
+                    drawRows(item.extra, left, top, m.noteRowH, UiFont::SCROLL_NOTE, m.noteSize, extraAlpha * 0.82f);
+                    return;
+                }
+                if (options.words && item.dynamic && item.focus > 0.01f) {
+                    drawDynamic(item, left, top, ms, live, fadeIn, m);
+                } else {
+                    drawRows(item.rows, left, top, m.rowH, UiFont::SCROLL_LYRIC, m.size,
+                             (item.dim + (1.0f - item.dim) * item.focus) * fadeIn);
+                }
+                drawRows(item.extra, left, top, m.extraRowH, UiFont::SCROLL_NOTE, m.extraSize, extraAlpha);
+            };
             for (size_t i = 0; i < items.size(); i++) {
                 Item& item = items[i];
                 int distance = highlight < 0 ? (int) i + 1 : std::abs((int) i - highlight);
@@ -1432,28 +1449,58 @@ namespace LyricsScroll {
                     }
                     continue;
                 }
-                if (item.credit) {
-                    drawRows(item.rows, left, top, m.creditRowH, UiFont::SCROLL_NOTE, m.creditSize, 0.42f * fadeIn);
-                    continue;
-                }
                 bool live = (int) i == highlight || sung || sameStart;
-                float extraAlpha = (item.dim * 0.92f + (0.74f - item.dim * 0.92f) * item.focus) * fadeIn;
-                if (item.backing) {
-                    if (options.words && synced && item.dynamic && item.focus > 0.01f) {
-                        drawBack(item, left, top, ms, live, fadeIn, m);
-                    } else {
-                        drawRows(item.rows, left, top, m.backRowH, UiFont::SCROLL_NOTE, m.backSize, extraAlpha);
-                    }
-                    drawRows(item.extra, left, top, m.noteRowH, UiFont::SCROLL_NOTE, m.noteSize, extraAlpha * 0.82f);
+                if (!item.credit && item.blur > 0.01f) {
+                    blurredItems.push_back({i, top, span, live});
                     continue;
                 }
-                if (options.words && item.dynamic && item.focus > 0.01f) {
-                    drawDynamic(item, left, top, ms, live, fadeIn, m);
-                } else {
-                    drawRows(item.rows, left, top, m.rowH, UiFont::SCROLL_LYRIC, m.size,
-                             (item.dim + (1.0f - item.dim) * item.focus) * fadeIn);
+                drawLyricText(item, top, live);
+            }
+            if (!blurredItems.empty()) {
+                UiRender::beginBlurLayer();
+                for (const BlurredItem& entry : blurredItems) {
+                    const Item& item = items[entry.index];
+                    lineShift = (item.y - item.goal) + (browseShown - (browsing ? browse : 0.0f));
+                    rowSpan = item.right ? w - PAD_X * 2.0f : 0.0f;
+                    UiFont::setShift(lineShift);
+                    drawLyricText(item, entry.top, entry.live);
                 }
-                drawRows(item.extra, left, top, m.extraRowH, UiFont::SCROLL_NOTE, m.extraSize, extraAlpha);
+                UiRender::endBlurLayer();
+                lineShift = 0.0f;
+                rowSpan = 0.0f;
+                UiFont::setShift(0.0f);
+                float k = UiRender::uiScale * UiRender::pixelScale();
+                for (size_t j = 0; j < blurredItems.size(); j++) {
+                    const BlurredItem& entry = blurredItems[j];
+                    const Item& item = items[entry.index];
+                    if (entry.span < 1.0f || entry.top + entry.span < viewTop || entry.top > viewBottom) {
+                        continue;
+                    }
+                    float sigmaLogical = item.blur * SIGMA_SCALE;
+                    float sigma = sigmaLogical * k;
+                    float weight = std::clamp(sigma / SIGMA_MIN, 0.0f, 1.0f);
+                    float basePad = std::min((item.backing ? m.backGap : m.gap) * 0.45f, m.size * 0.4f);
+                    float padX = std::max(basePad, sigmaLogical * 3.0f + 4.0f);
+                    float padY = std::max(basePad, sigmaLogical * 2.5f + 2.0f);
+                    float y0 = entry.top - padY;
+                    float y1 = entry.top + entry.span + padY;
+                    if (j > 0) {
+                        float prevBottom = blurredItems[j - 1].top + blurredItems[j - 1].span;
+                        y0 = std::max(y0, (prevBottom + entry.top) * 0.5f);
+                    }
+                    if (j + 1 < blurredItems.size()) {
+                        float nextTop = blurredItems[j + 1].top;
+                        y1 = std::min(y1, (entry.top + entry.span + nextTop) * 0.5f);
+                    }
+                    y0 = std::max(viewTop, y0);
+                    y1 = std::min(viewBottom, y1);
+                    if (y1 - y0 < 1.0f) {
+                        continue;
+                    }
+                    float regionX = left + (item.right ? std::max(0.0f, w - PAD_X * 2.0f - item.width) : 0.0f) - padX;
+                    UiRender::blurLayerRegion(regionX, y0, item.width + padX * 2.0f, y1 - y0,
+                                              std::max(sigma, SIGMA_MIN) * 2.0f, weight);
+                }
             }
             lineShift = 0.0f;
             rowSpan = 0.0f;
@@ -1484,26 +1531,6 @@ namespace LyricsScroll {
                            !UiOverlays::blocks(NewUi::mouseX, NewUi::mouseY)) {
                     NewUi::rightClick = false;
                 }
-            }
-            float k = UiRender::uiScale * UiRender::pixelScale();
-            bool first = true;
-            for (Item& item : items) {
-                if (item.blur <= 0.05f) {
-                    continue;
-                }
-                float top = y + item.y + browseShown;
-                float span = item.interlude ? item.height * item.shown : item.height;
-                if (span < 1.0f || top + span < viewTop || top > viewBottom) {
-                    continue;
-                }
-                float pad = std::min((item.backing ? m.backGap : m.gap) * 0.45f, m.size * 0.4f);
-                float y0 = std::max(viewTop, top - pad);
-                float y1 = std::min(viewBottom, top + span + pad);
-                if (y1 - y0 < 1.0f) {
-                    continue;
-                }
-                float regionX = left + (item.right ? std::max(0.0f, w - PAD_X * 2.0f - item.width) : 0.0f) - pad;
-                blurRegion(regionX, y0, item.width + pad * 2.0f, y1 - y0, item.blur, k, first);
             }
             UiRender::unscissor();
             if (clicked >= 0) {
