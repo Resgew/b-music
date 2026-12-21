@@ -29,6 +29,7 @@ struct HttpConfig {
   bool follow_redirects = true;
   bool verify_tls = true;
   std::string proxy_url;
+  bool disable_proxy = false;
   std::string app_ver = "2.10.11";
   std::string app_ver_full = "3.1.44.205670";
   std::string device_id =

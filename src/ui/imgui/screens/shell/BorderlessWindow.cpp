@@ -668,6 +668,10 @@ void BorderlessWindow::show(bool maximized) {
     UpdateWindow(hwnd);
 }
 
+void BorderlessWindow::showMinimized() {
+    ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+}
+
 void BorderlessWindow::allowIme(bool on) {
     if (hwnd == nullptr || on == imeOn) {
         return;

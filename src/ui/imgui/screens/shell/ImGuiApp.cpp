@@ -8,6 +8,7 @@
 #include "ui/imgui/screens/shell/BorderlessWindow.h"
 #include "ui/imgui/screens/shell/Covers.h"
 #include "ui/imgui/screens/shell/Hotkeys.h"
+#include "ui/imgui/screens/shell/LaunchActions.h"
 #include "ui/imgui/screens/shell/Logo.h"
 #include "ui/imgui/screens/shell/MiniAnchor.h"
 #include "ui/imgui/screens/shell/SvgIcon.h"
@@ -32,6 +33,7 @@
 #include "app/system/AppInfo.h"
 #include "app/system/Config.h"
 #include "app/system/Json.h"
+#include "app/system/LaunchArgs.h"
 #include "app/system/Services.h"
 #include "app/system/Text.h"
 
@@ -41,6 +43,7 @@
 #include "ui/imgui/panel/NewUi.h"
 #include "ui/imgui/panel/Notifications.h"
 #include "ui/imgui/panel/UiFont.h"
+#include "ui/imgui/panel/UiHttp.h"
 #include "ui/imgui/panel/UiImages.h"
 #include "ui/imgui/panel/UiIme.h"
 #include "ui/imgui/panel/UiRender.h"
@@ -586,6 +589,8 @@ namespace {
 namespace ImGuiApp {
 
     int run() {
+        const LaunchArgs::Options& launch = LaunchArgs::current();
+        UiHttp::setProxyOverride(launch.proxyMode == LaunchArgs::ProxyMode::Direct, launch.proxyUrl);
         SetProcessDPIAware();
         HDC screen = GetDC(nullptr);
         float dpiScale = GetDeviceCaps(screen, LOGPIXELSX) / 96.0f;
@@ -634,7 +639,10 @@ namespace ImGuiApp {
         Hotkeys::setHost(window.hwnd);
         MediaControls::start(window.hwnd);
         TaskbarControls::attach(window.hwnd);
+        LaunchActions::apply();
         bool shown = false;
+        bool trayForced = launch.startInTray;
+        bool startMinimized = launch.startMinimized;
         bool windowLight = false;
         auto lastInput = std::chrono::steady_clock::now();
         auto lastCompact = std::chrono::steady_clock::now();
@@ -919,7 +927,11 @@ namespace ImGuiApp {
             icons.follow(window);
             if (!shown) {
                 shown = true;
-                window.show(startMaximized);
+                if (startMinimized) {
+                    window.showMinimized();
+                } else {
+                    window.show(startMaximized && !MiniPlayer::active());
+                }
             }
             refreshTaskbar();
             if (UiTheme::isLight() != windowLight) {
@@ -1010,6 +1022,21 @@ namespace ImGuiApp {
         auto nextMain = std::chrono::steady_clock::now();
         auto lastOverlay = std::chrono::steady_clock::now();
 
+        if (launch.startMini) {
+            MiniPlayer::enter();
+            applyMini();
+            MiniPlayer::takeChange();
+        }
+        if (trayForced) {
+            showTray(window.hwnd, icons.compact);
+            if (trayShown) {
+                shown = true;
+            } else {
+                trayForced = false;
+                startMinimized = true;
+            }
+        }
+
         while (window.pumpMessages()) {
             if (Appearance::updateWindowTitle(windowTitle)) {
                 window.setTitle(Text::widen(windowTitle));
@@ -1027,7 +1054,8 @@ namespace ImGuiApp {
                     minimizeWindow();
                 }
             }
-            if (Appearance::closeToTray() != trayShown) {
+            bool wantTray = Appearance::closeToTray() || trayForced;
+            if (wantTray != trayShown) {
                 if (trayShown) {
                     hideTray(window.hwnd);
                     if (!IsWindowVisible(window.hwnd)) {

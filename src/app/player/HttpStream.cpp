@@ -1,5 +1,6 @@
 #include "app/player/HttpStream.h"
 #include "app/system/Paths.h"
+#include "app/system/ProxyHttp.h"
 
 #include <core/network/ca_bundle.hpp>
 #include <curl/curl.h>
@@ -266,6 +267,7 @@ bool HttpStream::transfer(std::int64_t start, long& status) {
     std::string range = std::to_string(start) + "-";
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     b_music_base_ncm::apply_system_ca(curl);
+    ProxyHttp::applyCurl(curl, false);
     curl_easy_setopt(curl, CURLOPT_RANGE, range.c_str());
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);

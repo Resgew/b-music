@@ -295,7 +295,9 @@ Result<HttpResponse> HttpClient::raw_request(
   apply_system_ca(easy);
   curl_easy_setopt(easy, CURLOPT_ACCEPT_ENCODING, "gzip, deflate");
 
-  if (!cfg.proxy_url.empty()) {
+  if (cfg.disable_proxy) {
+    curl_easy_setopt(easy, CURLOPT_PROXY, "");
+  } else if (!cfg.proxy_url.empty()) {
     const std::string clean_proxy = trim_ascii(cfg.proxy_url);
     curl_easy_setopt(easy, CURLOPT_PROXY, clean_proxy.c_str());
   } else {

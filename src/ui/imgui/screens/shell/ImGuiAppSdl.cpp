@@ -5,6 +5,7 @@
 #include "ui/imgui/screens/shell/Background.h"
 #include "ui/imgui/screens/shell/Covers.h"
 #include "ui/imgui/screens/shell/Hotkeys.h"
+#include "ui/imgui/screens/shell/LaunchActions.h"
 #include "ui/imgui/screens/shell/Logo.h"
 #include "ui/imgui/screens/shell/MiniAnchor.h"
 #include "ui/imgui/screens/shell/SvgIcon.h"
@@ -27,6 +28,7 @@
 #include "app/system/AppInfo.h"
 #include "app/system/Config.h"
 #include "app/system/Json.h"
+#include "app/system/LaunchArgs.h"
 #include "app/system/Services.h"
 
 #include "ui/imgui/gl/UiGL.h"
@@ -35,6 +37,7 @@
 #include "ui/imgui/panel/NewUi.h"
 #include "ui/imgui/panel/Notifications.h"
 #include "ui/imgui/panel/UiFont.h"
+#include "ui/imgui/panel/UiHttp.h"
 #include "ui/imgui/panel/UiImages.h"
 #include "ui/imgui/panel/UiInput.h"
 #include "ui/imgui/panel/UiRender.h"
@@ -231,6 +234,8 @@ namespace {
 namespace ImGuiApp {
 
     int run() {
+        const LaunchArgs::Options& launch = LaunchArgs::current();
+        UiHttp::setProxyOverride(launch.proxyMode == LaunchArgs::ProxyMode::Direct, launch.proxyUrl);
         SDL_SetHint(SDL_HINT_APP_ID, AppInfo::ID);
         SDL_SetHint(SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR, "0");
         SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
@@ -289,10 +294,12 @@ namespace ImGuiApp {
         };
 #endif
         Services::start();
+        LaunchActions::apply();
         MediaControls::start(nullptr);
         window.imguiContext = ImGui::GetCurrentContext();
         uint32_t iconAccent = 0;
         bool shown = false;
+        bool startMinimized = launch.startMinimized || launch.startInTray;
         auto lastInput = std::chrono::steady_clock::now();
         auto lastCompact = std::chrono::steady_clock::now();
         bool released = false;
@@ -453,7 +460,12 @@ namespace ImGuiApp {
             }
             if (!shown) {
                 shown = true;
-                window.show(startMaximized);
+                if (startMinimized) {
+                    window.show(false);
+                    window.minimize();
+                } else {
+                    window.show(startMaximized && !MiniPlayer::active());
+                }
             }
             if (Hotkeys::takeWindowRequest()) {
                 MainWindow::minimizeRequested = true;
@@ -513,6 +525,12 @@ namespace ImGuiApp {
             window.hide();
             exiting = true;
         };
+
+        if (launch.startMini) {
+            MiniPlayer::enter();
+            applyMini();
+            MiniPlayer::takeChange();
+        }
 
         while (window.pumpMessages() && !exiting) {
             if (Appearance::updateWindowTitle(windowTitle)) {

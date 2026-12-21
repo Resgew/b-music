@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cwchar>
+#include <mutex>
 #include <optional>
 
 #if defined(_WIN32)
@@ -20,6 +21,18 @@
 
 namespace UiHttp {
 
+    namespace {
+        std::mutex proxyLock;
+        bool proxyDisabled = false;
+        std::string proxyUrl;
+    }
+
+    void setProxyOverride(bool disable, const std::string& url) {
+        std::lock_guard<std::mutex> guard(proxyLock);
+        proxyDisabled = disable;
+        proxyUrl = disable ? std::string() : url;
+    }
+
 #if defined(_WIN32)
     static std::wstring utf8_to_wide(const std::string& text) {
         if (text.empty()) {
@@ -36,9 +49,38 @@ namespace UiHttp {
 
     static HINTERNET sharedSession() {
         static HINTERNET session = [] {
-            HINTERNET opened = WinHttpOpen(L"Java/17", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
-                                           WINHTTP_NO_PROXY_BYPASS, 0);
-            if (!opened) {
+            bool disable = false;
+            std::string url;
+            {
+                std::lock_guard<std::mutex> guard(proxyLock);
+                disable = proxyDisabled;
+                url = proxyUrl;
+            }
+            HINTERNET opened = nullptr;
+            if (disable) {
+                opened = WinHttpOpen(L"Java/17", WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME,
+                                     WINHTTP_NO_PROXY_BYPASS, 0);
+            } else if (!url.empty()) {
+                std::string stripped;
+                if (url.starts_with("http://")) {
+                    stripped = url.substr(7);
+                } else if (url.starts_with("https://")) {
+                    stripped = url.substr(8);
+                }
+                while (!stripped.empty() && stripped.back() == '/') {
+                    stripped.pop_back();
+                }
+                if (!stripped.empty()) {
+                    std::wstring named = utf8_to_wide(stripped);
+                    opened = WinHttpOpen(L"Java/17", WINHTTP_ACCESS_TYPE_NAMED_PROXY, named.c_str(),
+                                         WINHTTP_NO_PROXY_BYPASS, 0);
+                }
+            }
+            if (!opened && !disable) {
+                opened = WinHttpOpen(L"Java/17", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
+                                     WINHTTP_NO_PROXY_BYPASS, 0);
+            }
+            if (!opened && !disable) {
                 opened = WinHttpOpen(L"Java/17", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
                                      WINHTTP_NO_PROXY_BYPASS, 0);
             }
@@ -182,6 +224,14 @@ namespace UiHttp {
         };
         curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
         b_music_base_ncm::apply_system_ca(curl);
+        {
+            std::lock_guard<std::mutex> guard(proxyLock);
+            if (proxyDisabled) {
+                curl_easy_setopt(curl, CURLOPT_PROXY, "");
+            } else if (!proxyUrl.empty()) {
+                curl_easy_setopt(curl, CURLOPT_PROXY, proxyUrl.c_str());
+            }
+        }
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, list);
         curl_easy_setopt(curl, CURLOPT_USERAGENT, "Java/17");
         curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);

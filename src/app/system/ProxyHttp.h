@@ -14,6 +14,12 @@ namespace ProxyHttp {
         bool proxied = false;
     };
 
+    enum class OverrideMode { None, Direct, Custom };
+
+    void setOverride(OverrideMode mode, std::string url = {});
+    OverrideMode overrideMode();
+    std::string overrideUrl();
+    void applyCurl(void* curl, bool allowSystemFallback = false);
     void start();
     bool enabled();
     void setEnabled(bool on);

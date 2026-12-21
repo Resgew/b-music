@@ -1,5 +1,6 @@
 #include "app/music/Links.h"
 #include "app/music/MusicApi.h"
+#include "app/system/ProxyHttp.h"
 
 #include <core/network/ca_bundle.hpp>
 #include <curl/curl.h>
@@ -83,6 +84,7 @@ namespace Links {
                 }
                 curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
                 b_music_base_ncm::apply_system_ca(curl);
+                ProxyHttp::applyCurl(curl, false);
                 curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);
                 curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
                 curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);

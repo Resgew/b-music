@@ -1,4 +1,5 @@
 #include "app/music/MusicApi.h"
+#include "app/system/ProxyHttp.h"
 #include "app/system/Store.h"
 
 #include <optional>
@@ -11,6 +12,22 @@ namespace MusicApi {
         std::shared_ptr<Client> instance;
         std::unique_ptr<AsyncTasks> tasks;
         std::uint64_t generation = 0;
+
+        void applyProxyOverride(Client& client) {
+            ProxyHttp::OverrideMode mode = ProxyHttp::overrideMode();
+            if (mode == ProxyHttp::OverrideMode::None) {
+                return;
+            }
+            auto cfg = client.http().config();
+            if (mode == ProxyHttp::OverrideMode::Direct) {
+                cfg.disable_proxy = true;
+                cfg.proxy_url.clear();
+            } else if (mode == ProxyHttp::OverrideMode::Custom) {
+                cfg.disable_proxy = false;
+                cfg.proxy_url = ProxyHttp::overrideUrl();
+            }
+            client.http().set_config(std::move(cfg));
+        }
 
         void restoreSession() {
             std::optional<std::string> sealed = Store::load(SESSION);
@@ -56,6 +73,9 @@ namespace MusicApi {
     }
 
     void setClient(std::shared_ptr<Client> client) {
+        if (client != nullptr) {
+            applyProxyOverride(*client);
+        }
         instance = std::move(client);
         ++generation;
     }
@@ -103,6 +123,7 @@ namespace MusicApi {
         auto sealed = Store::load(name);
         auto json = sealed ? Store::unprotect(*sealed) : std::nullopt;
         auto next = std::make_shared<Client>();
+        applyProxyOverride(*next);
         if (!json || !next->cookies().import_session_json(*json)) {
             return nullptr;
         }
