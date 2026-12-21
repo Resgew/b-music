@@ -81,6 +81,9 @@ namespace ImGuiFreeType
     // dark backgrounds, which plain (non-linear) blending otherwise renders thin and stair-stepped. Set before glyphs load.
     IMGUI_API void                      SetCoverageGamma(float gamma);
 
+    // [b-music] Encode an explicit variable-font weight (1..1000) in the upper 16 bits of ImFontConfig::FontLoaderFlags.
+    static inline unsigned int          WeightFlag(int weight) { return weight > 0 ? ((unsigned int)(weight > 1000 ? 1000 : weight) << 16) : 0u; }
+
     // Obsolete names (will be removed)
 #ifndef IMGUI_DISABLE_OBSOLETE_FUNCTIONS
     //IMGUI_API const ImFontBuilderIO* GetBuilderForFreeType(); // Renamed/changed in 1.92. Change 'io.Fonts->FontBuilderIO = ImGuiFreeType::GetBuilderForFreeType()' to 'io.Fonts->SetFontLoader(ImGuiFreeType::GetFontLoader())' if you need runtime selection.
