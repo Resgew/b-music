@@ -28,6 +28,7 @@
 #include "app/player/MediaControls.h"
 #include "app/player/Player.h"
 #include "app/music/Checkin.h"
+#include "app/music/LocalMusic.h"
 #include "app/music/Together.h"
 #include "app/system/AppInfo.h"
 #include "app/system/Config.h"
@@ -59,9 +60,12 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -89,6 +93,24 @@ namespace {
         entry.hWnd = hwnd;
         entry.uID = TRAY_ID;
         return entry;
+    }
+
+    void dropMusic(HDROP drop) {
+        std::unique_ptr<std::remove_pointer_t<HDROP>, decltype(&DragFinish)> guard(drop, DragFinish);
+        if (MiniPlayer::active()) {
+            return;
+        }
+        std::vector<std::filesystem::path> files;
+        UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+        for (UINT i = 0; i < count; ++i) {
+            UINT length = DragQueryFileW(drop, i, nullptr, 0);
+            std::wstring path((size_t) length + 1, L'\0');
+            if (length && DragQueryFileW(drop, i, path.data(), length + 1) == length) {
+                path.resize(length);
+                files.emplace_back(std::move(path));
+            }
+        }
+        LocalMusic::dropFiles(std::move(files));
     }
 
     void showTray(HWND hwnd, HICON icon) {
@@ -655,7 +677,13 @@ namespace ImGuiApp {
             }
             ShowWindow(window.hwnd, SW_HIDE);
         };
+        DragAcceptFiles(window.hwnd, TRUE);
         window.onMessage = [&](UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& result) {
+            if (msg == WM_DROPFILES) {
+                dropMusic(reinterpret_cast<HDROP>(wParam));
+                result = 0;
+                return true;
+            }
             if (msg == TRAY_MESSAGE) {
                 UINT event = LOWORD(lParam);
                 if (event == WM_LBUTTONUP || event == WM_LBUTTONDBLCLK) {
@@ -757,6 +785,7 @@ namespace ImGuiApp {
                 int x = bounds.left;
                 if (!miniShown) {
                     miniShown = true;
+                    DragAcceptFiles(window.hwnd, FALSE);
                     if (Appearance::rememberWindow() && IsWindowVisible(window.hwnd) && storeWindow(window, scale)) {
                         Config::save();
                     }
@@ -791,6 +820,7 @@ namespace ImGuiApp {
                 return;
             }
             miniShown = false;
+            DragAcceptFiles(window.hwnd, TRUE);
             Config::data()["miniX"] = (int) bounds.left;
             Config::data()["miniBottom"] = miniAnchor.bottom(restingH, up);
             Config::save();
@@ -1116,6 +1146,7 @@ namespace ImGuiApp {
         NewUi::hooks.openMenu = nullptr;
         window.onModalFrame = nullptr;
         window.onClose = nullptr;
+        DragAcceptFiles(window.hwnd, FALSE);
         window.onMessage = nullptr;
         Config::save();
 

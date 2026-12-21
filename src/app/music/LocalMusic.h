@@ -3,6 +3,7 @@
 #include "app/music/MusicSearch.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,9 @@ namespace LocalMusic {
 
     void poll();
     void stop();
+    void dropFiles(std::vector<std::filesystem::path> files);
+    bool dropping();
+    void cancelDrops();
     void refresh();
     bool scanning();
     bool scanned();

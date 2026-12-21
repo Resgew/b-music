@@ -1,7 +1,12 @@
 #include "app/music/LocalMusic.h"
 #include "app/music/Downloads.h"
 #include "app/music/LocalTags.h"
+#include "app/music/Together.h"
+#include "app/player/MvPlayer.h"
+#include "app/player/Player.h"
+#include "app/system/AsyncTasks.h"
 #include "app/system/Config.h"
+#include "app/system/Notices.h"
 #include "app/system/Platform.h"
 #include "app/system/Text.h"
 
@@ -12,6 +17,8 @@
 #include <atomic>
 #include <cctype>
 #include <cstdlib>
+#include <deque>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -22,6 +29,10 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace LocalMusic {
 
@@ -58,6 +69,13 @@ namespace LocalMusic {
         bool done = false;
         int changes = 0;
 
+        std::atomic_uint dropGeneration = 0;
+        AsyncTasks dropTasks;
+        std::deque<std::filesystem::path> pendingFiles;
+        std::unordered_set<std::string> dropPaths;
+        bool reading = false;
+        bool accepted = false;
+
         std::filesystem::path fromUtf8(const std::string& text) {
             return std::filesystem::path(std::u8string(text.begin(), text.end()));
         }
@@ -65,12 +83,6 @@ namespace LocalMusic {
         std::string toUtf8(const std::filesystem::path& path) {
             std::u8string text = path.u8string();
             return std::string(text.begin(), text.end());
-        }
-
-        std::string lower(std::string text) {
-            std::transform(text.begin(), text.end(), text.begin(),
-                           [](unsigned char c) { return (char) std::tolower(c); });
-            return text;
         }
 
         bool directory(const std::filesystem::path& path) {
@@ -187,17 +199,76 @@ namespace LocalMusic {
         }
 
         std::string identity(const std::filesystem::path& path) {
-            std::string text = toUtf8(path.lexically_normal());
+            auto normal = path.lexically_normal();
 #ifdef _WIN32
-            text = lower(text);
+            std::wstring text = normal.native();
+            CharLowerBuffW(text.data(), (DWORD) text.size());
+            return Text::narrow(text);
+#else
+            return toUtf8(normal);
 #endif
-            return text;
         }
 
         bool audio(const std::filesystem::path& path) {
             std::string extension = Text::extension(path);
             return std::any_of(std::begin(EXTENSIONS), std::end(EXTENSIONS),
                                [&](const char* known) { return extension == known; });
+        }
+
+        void receive(unsigned generation, std::vector<MusicSearch::Song> songs) {
+            if (generation != dropGeneration) {
+                return;
+            }
+            reading = false;
+            if (!songs.empty()) {
+                accepted = true;
+                Player::playTemporary(std::move(songs));
+            }
+            if (pendingFiles.empty()) {
+                dropPaths.clear();
+                if (!accepted) {
+                    Notices::add(Notices::Kind::Info, "没有可播放的音乐文件", 2000);
+                }
+            }
+        }
+
+        void readDropped() {
+            if (reading || pendingFiles.empty()) {
+                return;
+            }
+            // Start playback as soon as the first track is ready, then append in batches.
+            size_t count = Player::temporary() ? 32 : 1;
+            std::vector<std::filesystem::path> files;
+            while (!pendingFiles.empty() && files.size() < count) {
+                files.push_back(std::move(pendingFiles.front()));
+                pendingFiles.pop_front();
+            }
+            unsigned generation = dropGeneration;
+            reading = true;
+            dropTasks.run(
+                    [generation, files = std::move(files)](std::stop_token stop) -> AsyncTasks::Continuation {
+                        std::vector<MusicSearch::Song> songs;
+                        for (const auto& path : files) {
+                            if (stop.stop_requested() || generation != dropGeneration) {
+                                return {};
+                            }
+                            std::error_code error;
+                            if (!std::filesystem::is_regular_file(path, error)) {
+                                continue;
+                            }
+                            try {
+                                auto song = LocalTags::read(path);
+                                song.file = toUtf8(path);
+                                songs.push_back(std::move(song));
+                            } catch (const std::exception&) {
+                                continue;
+                            }
+                        }
+                        return [generation, songs = std::move(songs)]() mutable {
+                            receive(generation, std::move(songs));
+                        };
+                    },
+                    [generation](const std::string&) { return [generation] { receive(generation, {}); }; });
         }
 
         std::string folded(const std::string& text) {
@@ -309,7 +380,56 @@ namespace LocalMusic {
         }
     }
 
+    void dropFiles(std::vector<std::filesystem::path> files) {
+        if (MvPlayer::active() || Together::active()) {
+            Notices::add(Notices::Kind::Info,
+                         MvPlayer::active() ? "请退出 MV 后再拖入音乐" : "请退出一起听后再拖入音乐", 2000);
+            return;
+        }
+        if (!dropping()) {
+            accepted = false;
+            if (Player::temporary()) {
+                for (const auto& song : Player::queue()) {
+                    dropPaths.insert(identity(fromUtf8(song.file)));
+                }
+            }
+        }
+        bool duplicate = false;
+        for (auto& path : files) {
+            if (!path.is_absolute() || !audio(path)) {
+                continue;
+            }
+            if (!dropPaths.insert(identity(path)).second) {
+                duplicate = true;
+                continue;
+            }
+            pendingFiles.push_back(std::move(path));
+        }
+        if (!dropping()) {
+            dropPaths.clear();
+            Notices::add(Notices::Kind::Info, duplicate ? "歌曲已在临时列表中" : "没有可播放的音乐文件", 2000);
+            return;
+        }
+        readDropped();
+    }
+
+    bool dropping() {
+        return reading || !pendingFiles.empty();
+    }
+
+    void cancelDrops() {
+        if (!dropping()) {
+            return;
+        }
+        ++dropGeneration;
+        pendingFiles.clear();
+        dropPaths.clear();
+        reading = false;
+    }
+
     void poll() {
+        dropTasks.poll();
+        readDropped();
         std::optional<Outcome> result;
         {
             std::lock_guard<std::mutex> guard(lock);
@@ -370,6 +490,8 @@ namespace LocalMusic {
     }
 
     void stop() {
+        cancelDrops();
+        dropTasks.stop();
         cancel = true;
         if (worker.joinable()) {
             worker.join();

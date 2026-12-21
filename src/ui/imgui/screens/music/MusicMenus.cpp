@@ -118,7 +118,7 @@ namespace MusicMenus {
                                     })->enabledIf(available));
                     items.push_back(ActionMenuItem::make("下一首播放", Icon::LIST_MUSIC, [target] {
                                         Player::playNext({target});
-                                    })->enabledIf(available));
+                                    })->enabledIf([available] { return !Player::temporary() && available(); }));
                     if (target.id > 0) {
                         items.push_back(ActionMenuItem::make("歌曲详情", Icon::INFO,
                                                              [target] { MainWindow::showSong(target, true); }));
@@ -260,8 +260,9 @@ namespace MusicMenus {
                             ActionMenuItem::make("查看歌单", Icon::LIST_MUSIC, [id] { MainWindow::showPlaylist(id); }));
                     items.push_back(
                             ActionMenuItem::make("播放", Icon::PLAY, [id] { Playlists::tracks(id, Player::playAll); }));
-                    items.push_back(ActionMenuItem::make("下一首播放", Icon::LIST_ORDERED,
-                                                         [id] { Playlists::tracks(id, Player::playNext); }));
+                    items.push_back(ActionMenuItem::make("下一首播放", Icon::LIST_ORDERED, [id] {
+                                        Playlists::tracks(id, Player::playNext);
+                                    })->enabledIf([] { return !Player::temporary(); }));
                     items.push_back(separator());
                     if (Account::signedIn() && !Appearance::hideCommunity()) {
                         items.push_back(ActionMenuItem::make("分享", Icon::SHARE)

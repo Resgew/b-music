@@ -22,6 +22,7 @@
 #include "ui/imgui/screens/theme/ThemeSounds.h"
 #include "ui/imgui/theme/ThemeStyle.h"
 #include "app/music/Checkin.h"
+#include "app/music/LocalMusic.h"
 #include "app/player/MediaControls.h"
 #include "app/music/Together.h"
 #include "app/system/AppInfo.h"
@@ -53,9 +54,11 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -289,6 +292,11 @@ namespace ImGuiApp {
         };
 #endif
         Services::start();
+        window.onDrop = [](std::vector<std::filesystem::path> files, int, int) {
+            if (!MiniPlayer::active()) {
+                LocalMusic::dropFiles(std::move(files));
+            }
+        };
         MediaControls::start(nullptr);
         window.imguiContext = ImGui::GetCurrentContext();
         uint32_t iconAccent = 0;
@@ -567,6 +575,7 @@ namespace ImGuiApp {
         }
 
         NewUi::hooks.openMenu = nullptr;
+        window.onDrop = nullptr;
         window.onClose = nullptr;
         Config::save();
 
