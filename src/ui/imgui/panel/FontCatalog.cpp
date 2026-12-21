@@ -306,7 +306,8 @@ namespace FontCatalog {
 
         bool fontFile(const std::filesystem::path& path) {
             std::string extension;
-            for (auto c : path.extension().native()) {
+            const std::filesystem::path suffix = path.extension();
+            for (auto c : suffix.native()) {
                 auto code = static_cast<std::make_unsigned_t<decltype(c)>>(c);
                 if (code >= 0x80) {
                     return false;
