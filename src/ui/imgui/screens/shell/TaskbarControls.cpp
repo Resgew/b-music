@@ -11,6 +11,7 @@
 #include "app/system/SystemColors.h"
 #include "app/system/Text.h"
 
+#include <GL/gl.h>
 #include <dwmapi.h>
 #include <shobjidl.h>
 
@@ -68,28 +69,32 @@ namespace TaskbarControls {
             return SUCCEEDED(result) ? (int) std::min(size.cx, size.cy) : 0;
         }
 
-        bool publishThumbnail() {
+        HBITMAP createDib(int width, int height, void** bits) {
+            BITMAPINFO info{};
+            info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+            info.bmiHeader.biWidth = width;
+            info.bmiHeader.biHeight = height;
+            info.bmiHeader.biPlanes = 1;
+            info.bmiHeader.biBitCount = 32;
+            return CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, bits, nullptr, 0);
+        }
+
+        HBITMAP coverBitmap(int limit) {
             auto image = cover;
-            if (!host || !image || thumbnailLimit <= 0) {
-                return false;
+            if (!image || limit <= 0) {
+                return nullptr;
             }
             int crop = std::min(image->width, image->height);
-            int side = std::min(thumbnailLimit, crop);
+            int side = std::min(limit, crop);
             Pixels scaled = Pixels::resized(*image, (image->width - crop) / 2, (image->height - crop) / 2, crop, crop,
                                             side, side);
             if (scaled.rgba.empty()) {
-                return false;
+                return nullptr;
             }
-            BITMAPINFO info{};
-            info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-            info.bmiHeader.biWidth = side;
-            info.bmiHeader.biHeight = -side;
-            info.bmiHeader.biPlanes = 1;
-            info.bmiHeader.biBitCount = 32;
             void* bits = nullptr;
-            HBITMAP bitmap = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+            HBITMAP bitmap = createDib(side, -side, &bits);
             if (!bitmap) {
-                return false;
+                return nullptr;
             }
             auto* out = static_cast<unsigned char*>(bits);
             for (size_t i = 0; i < scaled.rgba.size(); i += 4) {
@@ -98,6 +103,14 @@ namespace TaskbarControls {
                 out[i + 1] = scaled.rgba[i + 1] * alpha / 255;
                 out[i + 2] = scaled.rgba[i] * alpha / 255;
                 out[i + 3] = alpha;
+            }
+            return bitmap;
+        }
+
+        bool publishThumbnail() {
+            HBITMAP bitmap = coverBitmap(thumbnailLimit);
+            if (!bitmap) {
+                return false;
             }
             HRESULT result = DwmSetIconicThumbnail(host, bitmap, 0);
             DeleteObject(bitmap);
@@ -328,6 +341,38 @@ namespace TaskbarControls {
     bool thumbnail(LPARAM size) {
         thumbnailLimit = std::min(HIWORD(size), LOWORD(size));
         return publishThumbnail();
+    }
+
+    void livePreview(int width, int height, bool framed, bool frameReady) {
+        if (!host || !cover || width <= 0 || height <= 0) {
+            return;
+        }
+        if (frameReady && wglGetCurrentContext()) {
+            // A bottom-up DIB matches the OpenGL row order. Read before the back buffer is swapped.
+            void* bits = nullptr;
+            if (HBITMAP bitmap = createDib(width, height, &bits)) {
+                // Ignore errors left by earlier draw calls when checking the readback.
+                glGetError();
+                glPushClientAttrib(GL_CLIENT_PIXEL_STORE_BIT);
+                glPixelStorei(GL_PACK_ALIGNMENT, 4);
+                glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+                glPixelStorei(GL_PACK_SKIP_ROWS, 0);
+                glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
+                glReadPixels(0, 0, width, height, GL_BGRA_EXT, GL_UNSIGNED_BYTE, bits);
+                glPopClientAttrib();
+                DWORD flags = framed ? DWM_SIT_DISPLAYFRAME : 0;
+                bool sent = glGetError() == GL_NO_ERROR &&
+                        SUCCEEDED(DwmSetIconicLivePreviewBitmap(host, bitmap, nullptr, flags));
+                DeleteObject(bitmap);
+                if (sent) {
+                    return;
+                }
+            }
+        }
+        if (HBITMAP bitmap = coverBitmap(std::min(width, height))) {
+            DwmSetIconicLivePreviewBitmap(host, bitmap, nullptr, 0);
+            DeleteObject(bitmap);
+        }
     }
 
     bool message(WPARAM wParam) {

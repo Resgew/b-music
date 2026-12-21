@@ -66,6 +66,7 @@ public:
     bool maximized() const;
     bool sizing() const;
     bool preparingResize() const;
+    void renderOffscreen();
     void close();
     void setDarkMode(bool dark);
     void setCornerRadius(int logical);
