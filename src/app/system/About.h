@@ -30,6 +30,7 @@ namespace About {
             {"libcurl", "curl License", "https://curl.se"},
             {"zlib-ng", "zlib License", "https://github.com/zlib-ng/zlib-ng"},
             {"JSON for Modern C++", "MIT", "https://github.com/nlohmann/json"},
+            {"SQLite", "Public Domain", "https://sqlite.org"},
 #if !defined(_WIN32)
             {"SDL", "zlib License", "https://www.libsdl.org"},
 #endif

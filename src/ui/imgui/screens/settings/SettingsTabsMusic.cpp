@@ -120,18 +120,18 @@ namespace SettingsScreen::detail {
         }
 
         void officialDownloadDirRow(float y, bool blocked) {
-            const std::string label = "官方下载目录";
+            const std::string label = "网易云下载目录";
             Page::label(label, y);
             auto officialDir = std::make_shared<TextBinding>(
                     "settings#localOfficialDir", [] { return LocalMusic::officialDownloadDir(); },
-                    [](const std::string& text) { LocalMusic::setOfficialDownloadDir(text); }, "留空自动识别");
+                    [](const std::string& text) { LocalMusic::setOfficialDownloadDir(text); }, "留空时自动查找");
             officialDir->limit = 260;
             const std::string choose = "选择";
             float chooseW = Page::buttonWidth(choose, Icon::FOLDER_OPEN);
             float chooseX = Page::controlRight() - chooseW;
             if (Page::button("settings#chooseLocalOfficialDir", choose, chooseX, y + Page::FIELD_Y, chooseW, false,
                              blocked, Icon::FOLDER_OPEN, Page::FIELD_H)) {
-                FileDialog::openFolder("选择网易云官方下载目录", [](const std::vector<std::filesystem::path>& folders) {
+                FileDialog::openFolder("选择网易云下载目录", [](const std::vector<std::filesystem::path>& folders) {
                     if (!folders.empty()) {
                         std::u8string text = folders.front().u8string();
                         LocalMusic::setOfficialDownloadDir(std::string(text.begin(), text.end()));
@@ -150,7 +150,7 @@ namespace SettingsScreen::detail {
         }
 
         void detectedOfficialDirRow(float y, bool blocked) {
-            const std::string label = "自动识别目录";
+            const std::string label = "自动找到的目录";
             Page::label(label, y);
             std::string detected = LocalMusic::detectedOfficialDownloadDir();
             float room = std::max(40.0f, Page::controlRight() - afterLabel(label));
@@ -252,7 +252,7 @@ namespace SettingsScreen::detail {
                  [] {
                      return std::vector<Row>{
                              Row::select(
-                                     "settings#localHijackMode", "本地文件播放劫持",
+                                     "settings#localHijackMode", "优先播放本地文件",
                                      [] {
                                          return ModeBinding::mapped<Player::LocalHijackMode>(
                                                  "settings#localHijackMode", [] { return Player::localHijackMode(); },
@@ -268,22 +268,12 @@ namespace SettingsScreen::detail {
                                                   {Player::LocalHijackMode::Off,
                                                    Player::localHijackModeName(Player::LocalHijackMode::Off)}});
                                      },
-                                     "本地 播放 劫持 优先 音质 替换 local hijack", DEVICE_W),
+                                     "本地 播放 优先 音质 替换 文件 local", DEVICE_W),
                              Row::toggle(
-                                     "settings#localHijackReport", "本地劫持时上报听歌记录",
+                                     "settings#localHijackReport", "播放本地文件时上报听歌记录",
                                      [] { return Player::localHijackReport(); },
                                      [](bool on) { Player::setLocalHijackReport(on); },
-                                     "本地 劫持 听歌 记录 上报 打卡 scrobble report"),
-                             Row::toggle(
-                                     "settings#localAutoSyncOfficial", "网易云官方下载库自动同步",
-                                     [] { return LocalMusic::autoSyncOfficial(); },
-                                     [](bool on) { LocalMusic::setAutoSyncOfficial(on); },
-                                     "本地 同步 官方 下载 库 网易云 sync official"),
-                             Row::toggle(
-                                     "settings#localScanOnStart", "启动时扫描全部本地文件夹",
-                                     [] { return LocalMusic::scanOnStart(); },
-                                     [](bool on) { LocalMusic::setScanOnStart(on); },
-                                     "本地 启动 扫描 文件夹 全量 local scan startup"),
+                                     "本地 文件 听歌 记录 上报 打卡 排行 report"),
                      };
                  }},
         };
@@ -475,18 +465,6 @@ namespace SettingsScreen::detail {
                              Row::action(
                                      "settings#openFolder", "打开下载目录", "打开", Icon::FOLDER_OPEN,
                                      [] { Downloads::openFolder(); }, "打开 下载 文件夹 open folder"),
-                             Row::custom(
-                                     "settings#localOfficialDir", "官方下载目录",
-                                     "本地 官方 下载 目录 文件夹 路径 official dir folder",
-                                     [](float y, bool blocked) { officialDownloadDirRow(y, blocked); }, RowKind::Text),
-                             Row::custom(
-                                     "settings#localOfficialDirDetected", "自动识别目录",
-                                     "本地 官方 下载 目录 自动 识别 路径 official detected dir",
-                                     [](float y, bool blocked) { detectedOfficialDirRow(y, blocked); }, RowKind::Custom,
-                                     [] {
-                                         return LocalMusic::officialDownloadDir().empty() &&
-                                                 !LocalMusic::detectedOfficialDownloadDir().empty();
-                                     }),
                              Row::action(
                                      "settings#resetFolder", "恢复默认位置", "恢复", Icon::REFRESH,
                                      [] {
@@ -494,6 +472,33 @@ namespace SettingsScreen::detail {
                                          Config::save();
                                      },
                                      "恢复 默认 下载 位置 reset folder"),
+                     };
+                 }},
+                {"downloads.local", "本地音乐",
+                 [] {
+                     return std::vector<Row>{
+                             Row::custom(
+                                     "settings#localOfficialDir", "网易云下载目录",
+                                     "本地 官方 下载 目录 文件夹 路径 official dir folder",
+                                     [](float y, bool blocked) { officialDownloadDirRow(y, blocked); }, RowKind::Text),
+                             Row::custom(
+                                     "settings#localOfficialDirDetected", "自动找到的目录",
+                                     "本地 官方 下载 目录 自动 识别 路径 official detected dir",
+                                     [](float y, bool blocked) { detectedOfficialDirRow(y, blocked); }, RowKind::Custom,
+                                     [] {
+                                         return LocalMusic::officialDownloadDir().empty() &&
+                                                 !LocalMusic::detectedOfficialDownloadDir().empty();
+                                     }),
+                             Row::toggle(
+                                     "settings#localAutoSyncOfficial", "自动同步网易云下载",
+                                     [] { return LocalMusic::autoSyncOfficial(); },
+                                     [](bool on) { LocalMusic::setAutoSyncOfficial(on); },
+                                     "本地 同步 下载 网易云 客户端 sync"),
+                             Row::toggle(
+                                     "settings#localScanOnStart", "启动时扫描全部本地文件夹",
+                                     [] { return LocalMusic::scanOnStart(); },
+                                     [](bool on) { LocalMusic::setScanOnStart(on); },
+                                     "本地 启动 扫描 文件夹 全量 local scan startup"),
                      };
                  }},
         };

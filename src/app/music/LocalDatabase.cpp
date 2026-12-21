@@ -414,8 +414,7 @@ WHERE track_bindings.locked = 0 OR excluded.bind_source = ?8;
         if (ec) {
             return 0;
         }
-        auto sys = std::chrono::clock_cast<std::chrono::system_clock>(ft);
-        return std::chrono::duration_cast<std::chrono::nanoseconds>(sys.time_since_epoch()).count();
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(ft.time_since_epoch()).count();
     }
 
     Statement::Statement(sqlite3* db, sqlite3_stmt* stmt) : db_(db), stmt_(stmt) {}
@@ -1158,15 +1157,14 @@ WHERE track_bindings.locked = 0 OR excluded.bind_source = ?8;
             if (s == Statement::Step::Row) {
                 std::string raw = q.colText(0);
                 if (!parseSchemaVersion(raw, currentVersion)) {
-                    lastError_ = "本地数据库 schema 版本号无效：" + raw;
+                    lastError_ = "本地音乐记录已损坏";
                     return false;
                 }
             }
         }
 
         if (currentVersion > SCHEMA_VERSION) {
-            lastError_ = "本地数据库 schema 版本过新（当前 " + std::to_string(currentVersion) + "，最高支持 " +
-                    std::to_string(SCHEMA_VERSION) + "），请升级程序";
+            lastError_ = "本地音乐记录来自更新的版本，请更新 B Music";
             return false;
         }
         if (currentVersion == SCHEMA_VERSION) {
@@ -1186,7 +1184,7 @@ WHERE track_bindings.locked = 0 OR excluded.bind_source = ?8;
                     currentVersion = 1;
                     break;
                 default:
-                    lastError_ = "不支持的本地数据库 schema 迁移版本：" + std::to_string(currentVersion);
+                    lastError_ = "本地音乐记录无法升级";
                     return false;
             }
         }

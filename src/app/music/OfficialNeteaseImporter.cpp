@@ -451,7 +451,7 @@ namespace OfficialNeteaseImporter {
                            std::unordered_map<std::string, OfficialTrack>& byPathKey, int& trackCount,
                            std::string& error) {
             if (db == nullptr) {
-                error = "无法打开官方库快照 library.dat";
+                error = "无法读取网易云的下载记录";
                 return false;
             }
             sqlite3_stmt* stmt = nullptr;
@@ -459,8 +459,7 @@ namespace OfficialNeteaseImporter {
                     "SELECT file, tid, title, artist, album, duration, bitrate, filesize, parentdir, track, ignored "
                     "FROM track;";
             if (sqlite3_prepare_v2(db, SQL, -1, &stmt, nullptr) != SQLITE_OK || stmt == nullptr) {
-                const char* msg = sqlite3_errmsg(db);
-                error = std::string("读取官方库 library.dat 失败：") + (msg != nullptr ? msg : "SQL 错误");
+                error = std::string("无法读取网易云的下载记录");
                 return false;
             }
 
@@ -555,8 +554,7 @@ namespace OfficialNeteaseImporter {
 
             bool ok = (rc == SQLITE_DONE);
             if (!ok) {
-                const char* msg = sqlite3_errmsg(db);
-                error = std::string("读取官方库 library.dat 中断：") + (msg != nullptr ? msg : "SQL 错误");
+                error = std::string("无法读取网易云的下载记录");
             }
             sqlite3_finalize(stmt);
             return ok;
@@ -564,14 +562,13 @@ namespace OfficialNeteaseImporter {
 
         bool readLibraryDirsAndFiles(sqlite3* db, LibraryIndexData& out, std::string& error) {
             if (db == nullptr) {
-                error = "无法打开官方库快照 library.dat";
+                error = "无法读取网易云的下载记录";
                 return false;
             }
             sqlite3_stmt* stmt = nullptr;
             constexpr const char* SQL = "SELECT file, tid, parentdir, ignored FROM track;";
             if (sqlite3_prepare_v2(db, SQL, -1, &stmt, nullptr) != SQLITE_OK || stmt == nullptr) {
-                const char* msg = sqlite3_errmsg(db);
-                error = std::string("读取官方库目录失败：") + (msg != nullptr ? msg : "SQL 错误");
+                error = std::string("无法读取网易云的下载记录");
                 return false;
             }
 
@@ -622,8 +619,7 @@ namespace OfficialNeteaseImporter {
 
             bool ok = (rc == SQLITE_DONE);
             if (!ok) {
-                const char* msg = sqlite3_errmsg(db);
-                error = std::string("读取官方库目录中断：") + (msg != nullptr ? msg : "SQL 错误");
+                error = std::string("无法读取网易云的下载记录");
             }
             sqlite3_finalize(stmt);
             return ok;
@@ -633,7 +629,7 @@ namespace OfficialNeteaseImporter {
                        int& offlineCount, std::string& error) {
             sqlite3* db = openSnapshotDb(dbPath);
             if (db == nullptr) {
-                error = "无法打开官方库快照 webdb.dat";
+                error = "无法读取网易云的下载记录";
                 return false;
             }
             sqlite3_stmt* stmt = nullptr;
@@ -641,8 +637,7 @@ namespace OfficialNeteaseImporter {
                     "SELECT type, state, newRelativePath, trackName, artistName, albumName, size, id, jsonStr "
                     "FROM offlineTrack WHERE state = 4;";
             if (sqlite3_prepare_v2(db, SQL, -1, &stmt, nullptr) != SQLITE_OK || stmt == nullptr) {
-                const char* msg = sqlite3_errmsg(db);
-                error = std::string("读取官方库 webdb.dat 失败：") + (msg != nullptr ? msg : "SQL 错误");
+                error = std::string("无法读取网易云的下载记录");
                 sqlite3_close_v2(db);
                 return false;
             }
@@ -744,8 +739,7 @@ namespace OfficialNeteaseImporter {
 
             bool ok = (rc == SQLITE_DONE);
             if (!ok) {
-                const char* msg = sqlite3_errmsg(db);
-                error = std::string("读取官方库 webdb.dat 中断：") + (msg != nullptr ? msg : "SQL 错误");
+                error = std::string("无法读取网易云的下载记录");
             }
             sqlite3_finalize(stmt);
             sqlite3_close_v2(db);
@@ -1330,11 +1324,11 @@ namespace OfficialNeteaseImporter {
                 if (!det.dir.empty()) {
                     out.effectiveDir = det.dir;
                     out.usedDetectedFallback = true;
-                    out.warning = "设置的官方下载目录不存在，已回退使用自动识别目录：" + Text::fromPath(det.dir);
+                    out.warning = "设置的网易云下载目录不存在，已改用自动找到的目录：" + Text::fromPath(det.dir);
                     out.error = det.error;
                 } else {
                     out.missingOfficialClient = false;
-                    out.error = joinErrors("指定的官方下载目录不存在，请在设置中重新选择", det.error);
+                    out.error = joinErrors("设置的网易云下载目录不存在，请在设置里重新选择", det.error);
                 }
                 return out;
             }
@@ -1350,14 +1344,14 @@ namespace OfficialNeteaseImporter {
                 if (isUnderDirectory(detKey, cfgKey)) {
                     out.effectiveDir = det.dir;
                     out.usedDetectedFallback = true;
-                    out.warning = "所选目录为官方下载目录的上级目录，已自动修正为：" + Text::fromPath(det.dir);
+                    out.warning = "选择的是网易云下载目录的上一级，已改为：" + Text::fromPath(det.dir);
                     out.error = det.error;
                     return out;
                 }
                 if (isUnderDirectory(cfgKey, detKey)) {
                     out.effectiveDir = det.dir;
                     out.usedDetectedFallback = true;
-                    out.warning = "所选目录为官方下载子目录，可能导致相对路径解析失败，已自动修正为：" +
+                    out.warning = "选择的是网易云下载目录里的子文件夹，已改为：" +
                             Text::fromPath(det.dir);
                     out.error = det.error;
                     return out;
@@ -1366,7 +1360,7 @@ namespace OfficialNeteaseImporter {
                     !hasAnyStrictOfflineDiskMatch(normCfg, cfgKey, offlineRelPaths)) {
                     out.effectiveDir = det.dir;
                     out.usedDetectedFallback = true;
-                    out.warning = "所选目录未匹配到官方下载记录，已回退使用自动识别目录：" + Text::fromPath(det.dir);
+                    out.warning = "选择的目录里没有网易云的下载记录，已改用自动找到的目录：" + Text::fromPath(det.dir);
                     out.error = det.error;
                     return out;
                 }
@@ -1626,25 +1620,26 @@ namespace OfficialNeteaseImporter {
         ImportResult result;
 #if !defined(_WIN32)
         (void) downloadDir;
+        result.missingOfficialClient = true;
         return result;
 #else
         std::error_code ec;
         if (downloadDir.empty() || !std::filesystem::is_directory(downloadDir, ec)) {
-            result.error = "Official NetEase download directory not configured or missing";
+            result.error = "没有找到网易云的下载目录";
             return result;
         }
 
         std::filesystem::path rootDir = downloadDir.lexically_normal().make_preferred();
         std::string rootDirKey = normalizeDirKey(rootDir);
         if (rootDirKey.empty()) {
-            result.error = "Official NetEase download directory is invalid";
+            result.error = "网易云的下载目录无效";
             return result;
         }
 
         std::filesystem::path libDir = officialLibraryDirectory();
         if (libDir.empty() || !std::filesystem::is_directory(libDir, ec)) {
             result.missingOfficialClient = true;
-            result.error = "Official NetEase Library directory not found";
+            result.error = "没有找到网易云客户端";
             return result;
         }
 
@@ -1660,7 +1655,7 @@ namespace OfficialNeteaseImporter {
         std::filesystem::path runDir =
                 tmpRoot / ("run_" + std::to_string(LocalDatabase::nowMs()) + "_" + std::to_string(seq));
         if (!std::filesystem::create_directories(runDir, ec) && !std::filesystem::is_directory(runDir, ec)) {
-            result.error = "Failed to create temp snapshot directory";
+            result.error = "无法创建临时文件夹";
             return result;
         }
         TempDirGuard guard(tmpRoot, runDir);
@@ -1673,13 +1668,13 @@ namespace OfficialNeteaseImporter {
         bool hasWeb = copySnapshotFiles(libDir / "webdb.dat", webCopy, webSrcExists);
         if (!hasLib && !hasWeb) {
             result.missingOfficialClient = !libSrcExists && !webSrcExists;
-            result.error = result.missingOfficialClient ? "No official NetEase databases found"
-                                                        : "Failed to copy official NetEase database snapshots";
+            result.error = result.missingOfficialClient ? "没有找到网易云的下载记录"
+                                                        : "无法读取网易云的下载记录";
             return result;
         }
 
         SqliteGuard libDb(hasLib ? openSnapshotDb(libCopy) : nullptr);
-        std::string libErr = (hasLib && libDb.get() == nullptr) ? "无法打开官方库快照 library.dat" : std::string();
+        std::string libErr = (hasLib && libDb.get() == nullptr) ? "无法读取网易云的下载记录" : std::string();
 
         std::vector<OfflineEntry> offlineEntries;
         int offlineCount = 0;
@@ -1698,13 +1693,15 @@ namespace OfficialNeteaseImporter {
         ResolveAndLoadResult bundle;
 #if !defined(_WIN32)
         (void) configuredDir;
+        bundle.validation.missingOfficialClient = true;
+        bundle.import.missingOfficialClient = true;
         return bundle;
 #else
         std::error_code ec;
         std::filesystem::path libDir = officialLibraryDirectory();
         if (libDir.empty() || !std::filesystem::is_directory(libDir, ec)) {
             bundle.validation.missingOfficialClient = true;
-            bundle.validation.error = "Official NetEase Library directory not found";
+            bundle.validation.error = "没有找到网易云客户端";
             bundle.import.missingOfficialClient = true;
             bundle.import.error = bundle.validation.error;
             return bundle;
@@ -1736,7 +1733,7 @@ namespace OfficialNeteaseImporter {
         std::filesystem::path runDir =
                 tmpRoot / ("run_" + std::to_string(LocalDatabase::nowMs()) + "_" + std::to_string(seq));
         if (!std::filesystem::create_directories(runDir, ec) && !std::filesystem::is_directory(runDir, ec)) {
-            bundle.validation.error = joinErrors(bundle.validation.error, "Failed to create temp snapshot directory");
+            bundle.validation.error = joinErrors(bundle.validation.error, "无法创建临时文件夹");
             bundle.import.error = bundle.validation.error;
             return bundle;
         }
@@ -1750,8 +1747,8 @@ namespace OfficialNeteaseImporter {
         bool hasWeb = copySnapshotFiles(libDir / "webdb.dat", webCopy, webSrcExists);
         if (!hasLib && !hasWeb) {
             bool missing = !libSrcExists && !webSrcExists;
-            std::string err = missing ? "No official NetEase databases found"
-                                      : "Failed to copy official NetEase database snapshots";
+            std::string err = missing ? "没有找到网易云的下载记录"
+                                      : "无法读取网易云的下载记录";
             if (!detectCached) {
                 bundle.validation.missingOfficialClient = missing;
                 bundle.validation.error = err;
@@ -1762,7 +1759,7 @@ namespace OfficialNeteaseImporter {
         }
 
         SqliteGuard libDb(hasLib ? openSnapshotDb(libCopy) : nullptr);
-        std::string libErr = (hasLib && libDb.get() == nullptr) ? "无法打开官方库快照 library.dat" : std::string();
+        std::string libErr = (hasLib && libDb.get() == nullptr) ? "无法读取网易云的下载记录" : std::string();
 
         std::vector<OfflineEntry> offlineEntries;
         int offlineCount = 0;
@@ -1798,7 +1795,7 @@ namespace OfficialNeteaseImporter {
         std::filesystem::path rootDir = bundle.validation.effectiveDir.lexically_normal().make_preferred();
         std::string rootDirKey = normalizeDirKey(rootDir);
         if (rootDirKey.empty()) {
-            bundle.import.error = joinErrors("Official NetEase download directory is invalid", bundle.validation.error);
+            bundle.import.error = joinErrors("网易云的下载目录无效", bundle.validation.error);
             return bundle;
         }
 

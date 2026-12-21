@@ -125,20 +125,20 @@ namespace LocalBindDialog {
 
         const char* sourceKindName(LocalDatabase::SourceKind kind) {
             switch (kind) {
-                case LocalDatabase::SourceKind::OfficialDb: return "网易云官方下载库";
-                case LocalDatabase::SourceKind::Ncm163Key: return "含 163 key 元数据文件";
-                case LocalDatabase::SourceKind::OwnDownload: return "本软件下载";
-                case LocalDatabase::SourceKind::PlainLocal: return "普通本地文件";
+                case LocalDatabase::SourceKind::OfficialDb: return "网易云下载";
+                case LocalDatabase::SourceKind::Ncm163Key: return "带有网易云歌曲信息的文件";
+                case LocalDatabase::SourceKind::OwnDownload: return "B Music 下载";
+                case LocalDatabase::SourceKind::PlainLocal: return "本地文件";
             }
             return "未知";
         }
 
         const char* bindSourceName(LocalDatabase::BindSource source) {
             switch (source) {
-                case LocalDatabase::BindSource::OfficialDb: return "官方库自动绑定";
-                case LocalDatabase::BindSource::Ncm163Key: return "163 key 自动绑定";
-                case LocalDatabase::BindSource::OwnDownload: return "下载记录自动绑定";
-                case LocalDatabase::BindSource::Manual: return "人工手动绑定";
+                case LocalDatabase::BindSource::OfficialDb: return "按网易云下载记录自动绑定";
+                case LocalDatabase::BindSource::Ncm163Key: return "按文件里的歌曲信息自动绑定";
+                case LocalDatabase::BindSource::OwnDownload: return "按下载记录自动绑定";
+                case LocalDatabase::BindSource::Manual: return "手动绑定";
                 case LocalDatabase::BindSource::None: return "未绑定";
             }
             return "未绑定";
@@ -195,10 +195,10 @@ namespace LocalBindDialog {
             UiSelection::textLine(UiFont::fitEnd(title, UiFont::MEDIUM, UiWidgets::TEXT_BODY, room), textX, y + 1.0f,
                                   20.0f, UiTheme::textPrimary(), UiFont::MEDIUM, UiWidgets::TEXT_BODY);
             std::string status = targetEntry.bound()
-                    ? "当前绑定 ID " + std::to_string(targetEntry.songId())
+                    ? "当前绑定的歌曲 ID " + std::to_string(targetEntry.songId())
                     : "当前未绑定";
             std::string name = fileNameOf(targetEntry.file.path);
-            std::string detail = name.empty() ? status : status + " · " + name;
+            std::string detail = name.empty() ? status : name + "，" + status;
             UiSelection::textLine(UiFont::fitEnd(detail, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room), textX, y + 21.0f,
                                   18.0f, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
         }
@@ -218,7 +218,7 @@ namespace LocalBindDialog {
             InputWidget input(BIND_FIND);
             input.area(x + 30.0f, std::max(20.0f, w - 40.0f), UiWidgets::TEXT_CONTROL, 14.0f)
                     .limit(FIND_LIMIT)
-                    .hint("搜索要绑定的云端歌曲")
+                    .hint("搜索要绑定的歌曲")
                     .bounds(x, y, w - 6.0f, Dialog::FIELD_H);
             input.paint();
             if (focused && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
@@ -302,7 +302,7 @@ namespace LocalBindDialog {
         }
 
         void bindBody(float x, float y, float w, float h) {
-            if (Dialog::header(BIND_DIALOG, "重新绑定云端歌曲", x, y, w)) {
+            if (Dialog::header(BIND_DIALOG, "绑定歌曲", x, y, w)) {
                 return;
             }
             float left = x + Dialog::PAD;
@@ -323,7 +323,7 @@ namespace LocalBindDialog {
             bool canConfirm = !searching && chosenIndex >= 0 && chosenIndex < (int) results.size();
             int pressed = Dialog::footer(
                     x, y, w, h,
-                    {{"local#bind#cancel", "取消"}, {"local#bind#ok", "确认绑定", true, !canConfirm, false}});
+                    {{"local#bind#cancel", "取消"}, {"local#bind#ok", "绑定", true, !canConfirm, false}});
             if (pressed == 0) {
                 Dialog::close();
                 return;
@@ -335,7 +335,7 @@ namespace LocalBindDialog {
                     Notices::add(Notices::Kind::Done, "已绑定到 " + selected.name, 2500);
                     Dialog::close();
                 } else {
-                    Notices::add(Notices::Kind::Failed, "绑定失败，请刷新本地索引后重试", 3000);
+                    Notices::add(Notices::Kind::Failed, "绑定失败，请重新扫描后再试", 3000);
                 }
             }
         }
@@ -345,25 +345,20 @@ namespace LocalBindDialog {
         }
 
         void techBody(float x, float y, float w, float h) {
-            if (Dialog::header(TECH_DIALOG, "音频技术信息", x, y, w)) {
+            if (Dialog::header(TECH_DIALOG, "文件信息", x, y, w)) {
                 return;
             }
             float left = x + Dialog::PAD;
             float width = w - Dialog::PAD * 2.0f;
             float cy = y + Dialog::HEADER;
             float cardH = (float) techRows.size() * TECH_ROW_H;
-            Page::card(left, cy, width, cardH);
             for (size_t i = 0; i < techRows.size(); i++) {
                 float ry = cy + (float) i * TECH_ROW_H;
-                if (i > 0) {
-                    UiRender::hLine(left + 12.0f, left + width - 12.0f, ry,
-                                    UiTheme::rowDivider(UiTheme::outlineSoft()));
-                }
                 const InfoRow& row = techRows[i];
-                UiRender::textLine(row.label, left + 14.0f, ry, TECH_ROW_H, UiTheme::textMuted(), UiFont::MEDIUM,
+                UiRender::textLine(row.label, left, ry, TECH_ROW_H, UiTheme::textMuted(), UiFont::MEDIUM,
                                    UiWidgets::TEXT_SMALL);
-                float valX = left + 14.0f + TECH_LABEL_W;
-                float valRoom = std::max(40.0f, left + width - 14.0f - valX);
+                float valX = left + TECH_LABEL_W;
+                float valRoom = std::max(40.0f, left + width - valX);
                 std::string shown = UiFont::fitEnd(row.value, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, valRoom);
                 UiSelection::textLine(shown, valX, ry, TECH_ROW_H, UiTheme::textPrimary(), UiFont::MEDIUM,
                                       UiWidgets::TEXT_SMALL);
@@ -459,27 +454,27 @@ namespace LocalBindDialog {
             techRows.push_back({"码率 / 声道", rateInfo});
             std::int64_t duration = entry->file.durationMs > 0 ? entry->file.durationMs : song.durationMs;
             techRows.push_back({"时长", duration > 0 ? MusicRows::clock(duration) : "未知"});
-            techRows.push_back({"来源分类", sourceKindName(entry->file.sourceKind)});
+            techRows.push_back({"来源", sourceKindName(entry->file.sourceKind)});
             std::string bindText;
             if (entry->bound()) {
                 bindText = "已绑定（ID " + std::to_string(entry->songId()) + "，" +
                         bindSourceName(entry->binding->bindSource) + "）";
                 if (entry->locked()) {
-                    bindText += " · 已锁定";
+                    bindText += "，不会自动更换";
                 }
                 if (entry->preferred()) {
-                    bindText += " · 优先源";
+                    bindText += "，首选文件";
                 }
             } else if (entry->manuallyUnbound()) {
-                bindText = "未绑定（已人工解绑并锁定）";
+                bindText = "未绑定（已手动解除）";
             } else {
                 bindText = "未绑定";
             }
-            techRows.push_back({"云端绑定", bindText});
+            techRows.push_back({"绑定的歌曲", bindText});
         } else {
             techRows.push_back({"时长", song.durationMs > 0 ? MusicRows::clock(song.durationMs) : "未知"});
-            techRows.push_back({"云端绑定", song.id > 0 ? "ID " + std::to_string(song.id) : "未绑定"});
-            techRows.push_back({"索引状态", "尚未写入本地索引数据库"});
+            techRows.push_back({"绑定的歌曲", song.id > 0 ? "ID " + std::to_string(song.id) : "未绑定"});
+            techRows.push_back({"本地记录", "还没有保存"});
         }
         Dialog::open(TECH_DIALOG, TECH_W, techHeight(), techBody);
     }

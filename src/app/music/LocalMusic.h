@@ -27,6 +27,7 @@ namespace LocalMusic {
         std::int64_t elapsedMs = 0;
         bool officialAvailable = false;
         bool officialClientMissing = false;
+        bool officialUndetected = false;
         std::string officialError;
         std::string officialWarning;
         std::string detectedOfficialDir;

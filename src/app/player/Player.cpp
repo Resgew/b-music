@@ -50,12 +50,11 @@ namespace Player {
                                                     "随机播放", "心动模式", "漫游模式"};
         const char* const TASTE_KEYS[TASTE_COUNT] = {"DEFAULT", "FAMILIAR", "EXPLORE"};
         const char* const LOCAL_HIJACK_MODE_NAMES[LOCAL_HIJACK_MODE_COUNT] = {
-                "本地优先", "仅音质不低于目标时", "仅无版权或试听时", "关闭"};
+                "总是", "本地音质不低于设定时", "仅无版权或试听时", "关闭"};
 
         std::vector<MusicSearch::Song> list;
         std::vector<size_t> shuffled;
         std::uint64_t revision = 0;
-        std::optional<std::pair<int, std::uint64_t>> movedPrevious;
         size_t at = 0;
         std::shared_ptr<MediaSession> session;
         State status = State::Idle;
@@ -108,7 +107,7 @@ namespace Player {
         bool dlCacheIndexAvail = false;
         bool dlCacheValid = false;
         std::unordered_set<std::int64_t> dlDoneSongs;
-        std::unordered_set<std::int64_t> dlUnindexedSongs;
+        std::unordered_set<std::int64_t> dlUsableSongs;
         std::unordered_map<std::int64_t, std::vector<CachedDownloadItem>> dlUnindexedBySong;
         double heard = 0.0;
         double heardAt = 0.0;
@@ -252,12 +251,17 @@ namespace Player {
             std::uint64_t rev = Downloads::revision();
             int idxRev = LocalIndex::revision();
             bool idxAvail = LocalIndex::available();
+            if (dlCacheValid && dlCacheFailedRev == failedLocalPathsRev && (dlCacheRev != rev || dlCacheIndexRev != idxRev) &&
+                !failedLocalPaths.empty()) {
+                failedLocalPaths.clear();
+                failedLocalPathsRev++;
+            }
             if (dlCacheValid && dlCacheRev == rev && dlCacheFailedRev == failedLocalPathsRev &&
                 dlCacheIndexRev == idxRev && dlCacheIndexAvail == idxAvail) {
                 return;
             }
             dlDoneSongs.clear();
-            dlUnindexedSongs.clear();
+            dlUsableSongs.clear();
             dlUnindexedBySong.clear();
             std::unordered_map<std::int64_t, std::vector<const Downloads::Task*>> grouped;
             for (const Downloads::Task& task : Downloads::tasks()) {
@@ -265,8 +269,10 @@ namespace Player {
                     continue;
                 }
                 dlDoneSongs.insert(task.song.id);
+                if (!isLocalPathFailed(task.path)) {
+                    dlUsableSongs.insert(task.song.id);
+                }
                 if (!(idxAvail && LocalIndex::containsPath(task.path))) {
-                    dlUnindexedSongs.insert(task.song.id);
                     if (!isLocalPathFailed(task.path)) {
                         grouped[task.song.id].push_back(&task);
                     }
@@ -322,7 +328,7 @@ namespace Player {
                 return false;
             }
             refreshDownloadCache();
-            return dlDoneSongs.find(songId) != dlDoneSongs.end();
+            return dlUsableSongs.find(songId) != dlUsableSongs.end();
         }
 
         std::string bestDownloadPath(std::int64_t songId) {
@@ -388,11 +394,12 @@ namespace Player {
             if (hijackMode == LocalHijackMode::Off || song.id <= 0) {
                 return false;
             }
-            if (LocalIndex::hasLocal(song.id)) {
+            if (LocalIndex::canHijackDirectly(song.id, preferred, LocalIndex::HijackPolicy::Always, &failedLocalPaths)) {
                 return true;
             }
             refreshDownloadCache();
-            return dlUnindexedSongs.find(song.id) != dlUnindexedSongs.end();
+            auto found = dlUnindexedBySong.find(song.id);
+            return found != dlUnindexedBySong.end() && !found->second.empty();
         }
 
         bool canPlayLocallyNow(const MusicSearch::Song& song) {
@@ -1343,7 +1350,6 @@ namespace Player {
         }
 
         void finished() {
-            movedPrevious.reset();
             listen();
             report("playend");
             heardAt = 0.0;
@@ -1720,7 +1726,7 @@ namespace Player {
         automixEnabled = data.value("automix", false);
         prevAction = (PreviousAction) std::clamp(data.value("previousAction", (int) PreviousAction::Restart), 0,
                                                  PREVIOUS_ACTION_COUNT - 1);
-        hijackMode = (LocalHijackMode) std::clamp(data.value("localHijackMode", (int) LocalHijackMode::Always), 0,
+        hijackMode = (LocalHijackMode) std::clamp(data.value("localHijackMode", (int) LocalHijackMode::QualityMatch), 0,
                                                   LOCAL_HIJACK_MODE_COUNT - 1);
         hijackReportEnabled = data.value("localHijackReport", true);
         failedLocalPaths.clear();
@@ -1729,7 +1735,7 @@ namespace Player {
         cloudFallbackTried = false;
         dlCacheValid = false;
         dlDoneSongs.clear();
-        dlUnindexedSongs.clear();
+        dlUsableSongs.clear();
         dlUnindexedBySong.clear();
         balanceEnabled = data.value("volumeBalance", false);
         outputName = data.value("outputDevice", std::string());
@@ -1837,7 +1843,7 @@ namespace Player {
         cloudFallbackTried = false;
         dlCacheValid = false;
         dlDoneSongs.clear();
-        dlUnindexedSongs.clear();
+        dlUsableSongs.clear();
         dlUnindexedBySong.clear();
         MediaSession::reap(true);
         AudioOutput::close();
@@ -2061,10 +2067,6 @@ namespace Player {
         return revision;
     }
 
-    bool hasMovedPrevious() {
-        return movedPrevious == std::pair{ticket, revision} && !Together::active();
-    }
-
     void moveQueueItem(size_t fromPlace, size_t toPlace) {
         if (!canReorderQueue() || fromPlace >= list.size() || toPlace >= list.size() || fromPlace == toPlace) {
             return;
@@ -2079,9 +2081,6 @@ namespace Player {
             }
         };
         ++revision;
-        if (toPlace == 0 && slot(0) == at) {
-            movedPrevious = std::pair{ticket, revision};
-        }
         if (shuffling()) {
             move(shuffled);
             return;
@@ -2222,9 +2221,7 @@ namespace Player {
     void previous() {
         ++selection;
         copyrightNotified = false;
-        bool moved = hasMovedPrevious();
-        movedPrevious.reset();
-        if (!moved && prevAction == PreviousAction::Restart && session && position() > 3.0) {
+        if (prevAction == PreviousAction::Restart && session && position() > 3.0) {
             seek(0.0);
             return;
         }
@@ -2232,7 +2229,6 @@ namespace Player {
     }
 
     void seek(double seconds) {
-        movedPrevious.reset();
         seekSerial++;
         seekValue = std::max(0.0, seconds);
         if (session) {

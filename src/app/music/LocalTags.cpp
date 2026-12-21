@@ -293,7 +293,12 @@ namespace LocalTags {
                     count = frames(i + 36, 14);
                 }
                 if (count > 0) {
-                    return count * perFrame * 1000 / rate;
+                    std::int64_t ms = count * perFrame * 1000 / rate;
+                    std::int64_t bytes = total - start - (std::int64_t) i;
+                    if (ms > 0 && bytes > 0) {
+                        fields.bitrateKbps = (int) (bytes * 8 / ms);
+                    }
+                    return ms;
                 }
                 return (total - start - (std::int64_t) i) * 8 / kbps;
             }

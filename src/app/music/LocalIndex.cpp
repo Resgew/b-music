@@ -153,6 +153,10 @@ namespace LocalIndex {
                     !item.file.path.empty();
         }
 
+        bool decodable(const LocalDatabase::FileRecord& file) {
+            return file.format != "alac";
+        }
+
         int formatRank(const LocalDatabase::FileRecord& file) {
             if (file.ext == ".flac") {
                 return 4;
@@ -445,12 +449,15 @@ namespace LocalIndex {
 
         void reportMutationFailure(std::uint64_t seq, std::string action, std::string error) {
             workerAppliedMutationSeq_ = std::max(workerAppliedMutationSeq_, seq);
-            std::lock_guard<std::mutex> guard(snapshotLock_);
-            completedMutationSeq_ = std::max(completedMutationSeq_, workerAppliedMutationSeq_);
-            if (pendingSnapshot_ && pendingSnapshot_->appliedMutationSeq < seq) {
-                pendingSnapshot_.reset();
+            {
+                std::lock_guard<std::mutex> guard(snapshotLock_);
+                completedMutationSeq_ = std::max(completedMutationSeq_, workerAppliedMutationSeq_);
+                if (pendingSnapshot_ && pendingSnapshot_->appliedMutationSeq < seq) {
+                    pendingSnapshot_.reset();
+                }
+                pendingMutationErrors_.push_back({std::move(action), std::move(error)});
             }
-            pendingMutationErrors_.push_back({std::move(action), std::move(error)});
+            publishWorkerState(workerState_, 0, false);
         }
 
         void completeCommitWithoutSnapshot(std::uint64_t seq) {
@@ -491,7 +498,7 @@ namespace LocalIndex {
                     return;
                 }
                 if (!db.markPathsAvailable(keys, false)) {
-                    reportMutationFailure(seq, "更新本地文件可用性失败", db.lastError());
+                    reportMutationFailure(seq, "没能更新本地文件状态", db.lastError());
                     return;
                 }
                 markKeysMissingInWorker(workerState_, keys);
@@ -1006,7 +1013,7 @@ namespace LocalIndex {
                 snap.byPathKey = std::make_shared<PathMap>();
                 snap.initialLoad = true;
                 snap.failed = true;
-                snap.error = db.lastError().empty() ? "无法打开本地音乐索引数据库" : db.lastError();
+                snap.error = db.lastError().empty() ? "无法打开本地音乐记录" : db.lastError();
                 std::lock_guard<std::mutex> guard(snapshotLock_);
                 pendingSnapshot_ = std::move(snap);
             }
@@ -1053,8 +1060,7 @@ namespace LocalIndex {
             }
         }
         for (const MutationFailure& failure : failures) {
-            std::string message = failure.error.empty() ? failure.action : (failure.action + "：" + failure.error);
-            Notices::add(Notices::Kind::Failed, message, 4000);
+            Notices::add(Notices::Kind::Failed, failure.action, 4000);
         }
         if (snap) {
             if (seqState_.onSnapshot(snap->appliedMutationSeq, snap->appliedCommitSeq)) {
@@ -1185,7 +1191,7 @@ namespace LocalIndex {
 
     std::string formatQualityLabel(int qualityLevel) {
         int clamped = std::clamp(qualityLevel, 0, Player::QUALITY_COUNT - 1);
-        return std::string("本地 · ") + Player::qualityName((Player::Quality) clamped);
+        return std::string("本地 ") + Player::qualityName((Player::Quality) clamped);
     }
 
     bool hasLocal(std::int64_t songId) {
@@ -1277,7 +1283,7 @@ namespace LocalIndex {
             return false;
         }
         for (const EntryPtr& item : found->second) {
-            if (!item || !item->file.available || item->file.path.empty()) {
+            if (!item || !item->file.available || item->file.path.empty() || !decodable(item->file)) {
                 continue;
             }
             if (excludedPathKeys != nullptr) {
@@ -1311,7 +1317,7 @@ namespace LocalIndex {
         }
 
         for (const EntryPtr& item : found->second) {
-            if (!item || !item->file.available || item->file.path.empty()) {
+            if (!item || !item->file.available || item->file.path.empty() || !decodable(item->file)) {
                 continue;
             }
             if (excludedPathKeys != nullptr) {
@@ -1439,11 +1445,11 @@ namespace LocalIndex {
         std::uint64_t seq = ++seqState_.mutationSeq;
         enqueue([fileId, dbCloud = std::move(dbCloud), ts, seq](LocalDatabase::Db& db) {
             if (!db.isOpen()) {
-                reportMutationFailure(seq, "保存绑定失败", db.lastError().empty() ? "本地数据库未打开" : db.lastError());
+                reportMutationFailure(seq, "没能保存绑定", db.lastError().empty() ? "本地数据库未打开" : db.lastError());
                 return;
             }
             if (!db.bindFileManual(fileId, dbCloud, ts)) {
-                reportMutationFailure(seq, "保存绑定失败", db.lastError());
+                reportMutationFailure(seq, "没能保存绑定", db.lastError());
                 return;
             }
             workerAppliedMutationSeq_ = std::max(workerAppliedMutationSeq_, seq);
@@ -1500,12 +1506,12 @@ namespace LocalIndex {
         std::uint64_t seq = ++seqState_.mutationSeq;
         enqueue([fileId, ts, seq](LocalDatabase::Db& db) {
             if (!db.isOpen()) {
-                reportMutationFailure(seq, "保存解除绑定失败",
+                reportMutationFailure(seq, "没能解除绑定",
                                       db.lastError().empty() ? "本地数据库未打开" : db.lastError());
                 return;
             }
             if (!db.unbindFile(fileId, ts)) {
-                reportMutationFailure(seq, "保存解除绑定失败", db.lastError());
+                reportMutationFailure(seq, "没能解除绑定", db.lastError());
                 return;
             }
             workerAppliedMutationSeq_ = std::max(workerAppliedMutationSeq_, seq);
@@ -1560,12 +1566,12 @@ namespace LocalIndex {
         std::uint64_t seq = ++seqState_.mutationSeq;
         enqueue([fileId, songId, seq](LocalDatabase::Db& db) {
             if (!db.isOpen()) {
-                reportMutationFailure(seq, "保存优先本地源失败",
+                reportMutationFailure(seq, "没能设为首选文件",
                                       db.lastError().empty() ? "本地数据库未打开" : db.lastError());
                 return;
             }
             if (!db.setPreferredBinding(fileId)) {
-                reportMutationFailure(seq, "保存优先本地源失败", db.lastError());
+                reportMutationFailure(seq, "没能设为首选文件", db.lastError());
                 return;
             }
             workerAppliedMutationSeq_ = std::max(workerAppliedMutationSeq_, seq);
@@ -1711,7 +1717,7 @@ namespace LocalIndex {
                                         pb.binding.bindSource != LocalDatabase::BindSource::Manual) {
                                         continue;
                                     }
-                                    if (!pb.binding.preferred && exIt->second->binding->preferred) {
+                                    if (!pb.binding.preferred && exIt->second->binding->preferred && pb.binding.songId > 0) {
                                         pb.binding.preferred = true;
                                     }
                                 }

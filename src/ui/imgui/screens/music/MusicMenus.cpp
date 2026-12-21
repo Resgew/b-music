@@ -172,14 +172,14 @@ namespace MusicMenus {
                         items.push_back(separator());
                         if (indexed && indexed->file.id > 0) {
                             std::int64_t fileId = indexed->file.id;
-                            items.push_back(ActionMenuItem::make("重新绑定云端歌曲...", Icon::LINK,
+                            items.push_back(ActionMenuItem::make(indexed->bound() ? "重新绑定歌曲" : "绑定歌曲", Icon::LINK,
                                                                  [entry = *indexed, target] {
                                                                      LocalBindDialog::openBind(entry, target);
                                                                  }));
                             if (indexed->bound()) {
-                                items.push_back(ActionMenuItem::make("解除云端绑定", Icon::CLOSE, [fileId] {
+                                items.push_back(ActionMenuItem::make("解除绑定", Icon::CLOSE, [fileId] {
                                     if (LocalIndex::unbind(fileId)) {
-                                        Notices::add(Notices::Kind::Done, "已解除云端绑定", 2000);
+                                        Notices::add(Notices::Kind::Done, "已解除绑定", 2000);
                                     } else {
                                         Notices::add(Notices::Kind::Failed, "解除绑定失败", 2500);
                                     }
@@ -194,14 +194,14 @@ namespace MusicMenus {
                                 }
                                 if (availableCount > 1) {
                                     if (indexed->preferred()) {
-                                        items.push_back(ActionMenuItem::make("已是该曲目优先本地源", Icon::CHECK, [] {})
+                                        items.push_back(ActionMenuItem::make("已是首选文件", Icon::CHECK, [] {})
                                                                 ->enabledIf([] { return false; }));
                                     } else {
-                                        items.push_back(ActionMenuItem::make("设为该曲目优先本地源", Icon::STAR, [fileId] {
+                                        items.push_back(ActionMenuItem::make("设为这首歌的首选文件", Icon::STAR, [fileId] {
                                             if (LocalIndex::setPreferred(fileId)) {
-                                                Notices::add(Notices::Kind::Done, "已设为优先本地源", 2000);
+                                                Notices::add(Notices::Kind::Done, "已设为首选文件", 2000);
                                             } else {
-                                                Notices::add(Notices::Kind::Failed, "设置优先本地源失败", 2500);
+                                                Notices::add(Notices::Kind::Failed, "没能设为首选文件", 2500);
                                             }
                                         }));
                                     }
@@ -212,7 +212,7 @@ namespace MusicMenus {
                         items.push_back(ActionMenuItem::make("定位文件", Icon::FOLDER_OPEN, [filePath] {
                             Platform::reveal(Text::toPath(filePath));
                         }));
-                        items.push_back(ActionMenuItem::make("查看音频技术信息", Icon::INFO, [indexed, target] {
+                        items.push_back(ActionMenuItem::make("文件信息", Icon::INFO, [indexed, target] {
                             LocalBindDialog::openTechInfo(indexed, target);
                         }));
                     } else {

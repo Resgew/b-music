@@ -516,6 +516,8 @@ namespace ShelfPages {
                 const MusicSearch::Song& song = songs[i];
                 LocalIndex::EntryPtr entry =
                         song.file.empty() ? nullptr : LocalIndex::findByPathKey(LocalDatabase::normalizePathKey(song.file));
+                bool isManual = entry != nullptr && entry->binding &&
+                        entry->binding->bindSource == LocalDatabase::BindSource::Manual;
                 bool isOwn = entry != nullptr && entry->file.sourceKind == LocalDatabase::SourceKind::OwnDownload;
                 bool isBound = entry != nullptr ? entry->bound() : song.id > 0;
                 bool isOfficial = entry != nullptr
@@ -527,6 +529,9 @@ namespace ShelfPages {
                 if (!isBound) {
                     bucket = LOCAL_UNBOUND;
                     localCountUnbound++;
+                } else if (isManual) {
+                    bucket = LOCAL_MANUAL_BOUND;
+                    localCountManual++;
                 } else if (isOwn) {
                     bucket = LOCAL_OWN_DOWNLOAD;
                     localCountOwn++;
@@ -547,15 +552,13 @@ namespace ShelfPages {
                 MusicRows::Row row = MusicRows::songRow(song, MusicMenus::LOCAL);
                 row.key = "local#" + std::to_string(localFilter) + "#" + std::to_string(i);
                 row.local = true;
-                if (entry != nullptr) {
+                if (entry != nullptr && row.mvLink <= 0) {
                     if (entry->preferred() && availableSiblingCount(entry->songId()) > 1) {
-                        row.badge = "优先";
+                        row.badge = "首选";
                         row.accent = true;
-                        row.mvLink = 0;
                     } else if (entry->file.qualityLevel >= (int) Player::Quality::Lossless) {
                         row.badge = Player::qualityName((Player::Quality) entry->file.qualityLevel);
                         row.accent = false;
-                        row.mvLink = 0;
                     }
                 }
                 if (i < sizes.size() && song.durationMs <= 0) {
@@ -582,7 +585,7 @@ namespace ShelfPages {
         } else if (LocalIndex::ready() && !indexErrorNotified) {
             indexErrorNotified = true;
             Notifications::keyed("local#index#error", Notifications::FAILED,
-                                 "本地音乐索引数据库不可用，已切换为临时扫描模式", 5000);
+                                 "本地音乐记录无法打开，这次只做临时扫描", 5000);
         }
         float left = Page::left();
         float right = Page::right();
@@ -614,7 +617,7 @@ namespace ShelfPages {
             if (busy) {
                 statusText = "正在同步 (" + std::to_string(LocalMusic::found()) + ")";
             } else if (cloudStats.syncing && cloudStats.totalSongs > 0) {
-                statusText = "云端补全 " + std::to_string(cloudStats.syncedSongs) + "/" +
+                statusText = "正在补全歌曲信息 " + std::to_string(cloudStats.syncedSongs) + "/" +
                         std::to_string(cloudStats.totalSongs);
             } else if (!localFilteredSongs.empty()) {
                 statusText = std::to_string(localFilteredSongs.size()) + " 首";
@@ -628,7 +631,7 @@ namespace ShelfPages {
                              BUTTON_H)) {
                 openFolders();
             }
-            const std::string syncLabel = "同步官方下载";
+            const std::string syncLabel = "同步网易云下载";
             float syncW = Page::buttonWidth(syncLabel, Icon::IMPORT);
             float syncX = chooseX - 10.0f - syncW;
             if (Page::button("local#syncOfficial", syncLabel, syncX, buttonY, syncW, false, blocked || syncingOfficial,
@@ -644,9 +647,9 @@ namespace ShelfPages {
         if (tabsY + Segments::HEIGHT > top && tabsY < bottom) {
             std::vector<Segments::Item> tabs = {
                     {LOCAL_ALL, "全部", 0, 0, countOf(localCountAll, false)},
-                    {LOCAL_OFFICIAL_BOUND, "官方已绑定", 0, 0, countOf(localCountOfficial, false)},
-                    {LOCAL_OWN_DOWNLOAD, "本软件下载", 0, 0, countOf(localCountOwn, false)},
-                    {LOCAL_MANUAL_BOUND, "手动已绑定", 0, 0, countOf(localCountManual, false)},
+                    {LOCAL_OFFICIAL_BOUND, "网易云下载", 0, 0, countOf(localCountOfficial, false)},
+                    {LOCAL_OWN_DOWNLOAD, "B Music 下载", 0, 0, countOf(localCountOwn, false)},
+                    {LOCAL_MANUAL_BOUND, "手动绑定", 0, 0, countOf(localCountManual, false)},
                     {LOCAL_UNBOUND, "未绑定", 0, 0, countOf(localCountUnbound, false)}};
             localFilter = Segments::draw("local#filter", localFilter, tabs, left, tabsY, blocked, width);
         }
@@ -656,8 +659,8 @@ namespace ShelfPages {
         std::string emptyText;
         if (LocalMusic::scanned()) {
             switch (localFilter) {
-                case LOCAL_OFFICIAL_BOUND: emptyText = "没有已绑定的官方下载歌曲"; break;
-                case LOCAL_OWN_DOWNLOAD: emptyText = "没有本软件下载的歌曲"; break;
+                case LOCAL_OFFICIAL_BOUND: emptyText = "没有网易云下载的歌曲"; break;
+                case LOCAL_OWN_DOWNLOAD: emptyText = "没有在 B Music 下载的歌曲"; break;
                 case LOCAL_MANUAL_BOUND: emptyText = "没有手动绑定的本地歌曲"; break;
                 case LOCAL_UNBOUND: emptyText = "没有未绑定的本地歌曲"; break;
                 default: emptyText = "没有找到本地音乐"; break;
