@@ -88,6 +88,7 @@ namespace Player {
     Mode mode();
     void setMode(Mode value);
     Mode nextMode();
+    Mode previousMode();
     const char* modeName(Mode value);
     void roam();
     void dislike();

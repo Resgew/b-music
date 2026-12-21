@@ -1059,9 +1059,14 @@ namespace PlayerBar {
 
     void controls(const std::string& scope, float cx, float cy, bool blocked, uint32_t rest, uint32_t hover) {
         Player::Mode mode = Player::mode();
-        if (MusicRows::shapeButton(scope + "#mode", (int) modeShape(mode), Player::modeName(mode), cx - STEP * 2.0f, cy,
+        float modeX = cx - STEP * 2.0f;
+        if (MusicRows::shapeButton(scope + "#mode", (int) modeShape(mode), Player::modeName(mode), modeX, cy,
                                    ICON_SIZE, rest, hover, blocked)) {
             Player::setMode(Player::nextMode());
+        } else if (!blocked && NewUi::rightClick && NewUi::hit(modeX - HIT * 0.5f, cy - HIT * 0.5f, HIT, HIT)) {
+            NewUi::rightClick = false;
+            UiSound::request(UiSound::TICK);
+            Player::setMode(Player::previousMode());
         }
         if (!blocked && NewUi::pendingClick && QueuePanel::isTop() && Player::hasMovedPrevious() &&
             NewUi::hit(cx - STEP - HIT * 0.5f, cy - HIT * 0.5f, HIT, HIT)) {

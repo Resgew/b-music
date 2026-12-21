@@ -1792,6 +1792,11 @@ namespace Player {
         return special(next) && !Account::signedIn() ? Mode::Order : next;
     }
 
+    Mode previousMode() {
+        Mode prev = (Mode) (((int) playMode + MODE_COUNT - 1) % MODE_COUNT);
+        return special(prev) && !Account::signedIn() ? Mode::Shuffle : prev;
+    }
+
     void roam() {
         if (!Account::signedIn()) {
             return;
