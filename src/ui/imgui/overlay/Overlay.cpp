@@ -6,18 +6,7 @@
 
 #include <algorithm>
 
-Overlay::Overlay()
-    : host(nullptr),
-      marked(false),
-      markX(0.0f),
-      markY(0.0f),
-      markW(0.0f),
-      markH(0.0f),
-      shown(false),
-      shownX(0.0f),
-      shownY(0.0f),
-      shownW(0.0f),
-      shownH(0.0f) {}
+Overlay::Overlay() : host(nullptr) {}
 
 bool Overlay::isOpen() {
     return false;
@@ -37,43 +26,34 @@ bool Overlay::stepBack() {
 }
 
 bool Overlay::bounded() {
-    return marked;
+    return !markRects.empty();
 }
 
 bool Overlay::contains(float x, float y) {
-    return marked && x >= markX && x <= markX + markW && y >= markY && y <= markY + markH;
+    for (const MarkRect& r : markRects) {
+        if (r.contains(x, y)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void Overlay::mark(float x, float y, float w, float h) {
-    if (!marked) {
-        marked = true;
-        markX = x;
-        markY = y;
-        markW = w;
-        markH = h;
-        return;
-    }
-    float x0 = std::min(markX, x);
-    float y0 = std::min(markY, y);
-    float x1 = std::max(markX + markW, x + w);
-    float y1 = std::max(markY + markH, y + h);
-    markX = x0;
-    markY = y0;
-    markW = x1 - x0;
-    markH = y1 - y0;
+    markRects.push_back({x, y, w, h});
 }
 
 void Overlay::clearMark() {
-    shown = marked;
-    shownX = markX;
-    shownY = markY;
-    shownW = markW;
-    shownH = markH;
-    marked = false;
+    shownRects.swap(markRects);
+    markRects.clear();
 }
 
 bool Overlay::shownAt(float x, float y) const {
-    return shown && x >= shownX && x <= shownX + shownW && y >= shownY && y <= shownY + shownH;
+    for (const MarkRect& r : shownRects) {
+        if (r.contains(x, y)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool SubOverlay::isOpen() {

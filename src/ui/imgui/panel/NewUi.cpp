@@ -83,16 +83,8 @@ namespace NewUi {
     bool drawingOverlay;
     bool drawingDialog;
     bool wheelTaken;
-    bool overlayActive;
-    float overlayX;
-    float overlayY;
-    float overlayW;
-    float overlayH;
-    bool nextOverlayActive;
-    float nextOverlayX;
-    float nextOverlayY;
-    float nextOverlayW;
-    float nextOverlayH;
+    std::vector<OverlayRect> overlayRects;
+    std::vector<OverlayRect> nextOverlayRects;
     std::string tooltipText;
     std::string tooltipKey;
     bool tooltipGlass = false;
@@ -160,16 +152,8 @@ namespace NewUi {
     float subPanelW;
     float subPanelH;
     bool subPanelDismiss;
-    bool aboveActive;
-    float aboveX;
-    float aboveY;
-    float aboveW;
-    float aboveH;
-    bool nextAboveActive;
-    float nextAboveX;
-    float nextAboveY;
-    float nextAboveW;
-    float nextAboveH;
+    std::vector<OverlayRect> aboveRects;
+    std::vector<OverlayRect> nextAboveRects;
     float subAnchorX;
     float subAnchorY;
     std::string subChildOwner;
@@ -391,18 +375,10 @@ namespace NewUi {
             !(focusLive && rawHit(focusFieldX, focusFieldY, focusFieldW, focusFieldH))) {
             releaseInput(UiInput::focused);
         }
-        overlayActive = nextOverlayActive;
-        overlayX = nextOverlayX;
-        overlayY = nextOverlayY;
-        overlayW = nextOverlayW;
-        overlayH = nextOverlayH;
-        nextOverlayActive = false;
-        aboveActive = nextAboveActive;
-        aboveX = nextAboveX;
-        aboveY = nextAboveY;
-        aboveW = nextAboveW;
-        aboveH = nextAboveH;
-        nextAboveActive = false;
+        overlayRects.swap(nextOverlayRects);
+        nextOverlayRects.clear();
+        aboveRects.swap(nextAboveRects);
+        nextAboveRects.clear();
         if (overlaysEnabled) {
             UiOverlays::beginFrame();
         }
@@ -426,26 +402,10 @@ namespace NewUi {
 
     FrameState saveFrameState() {
         FrameState s;
-        s.overlayActive = overlayActive;
-        s.overlayX = overlayX;
-        s.overlayY = overlayY;
-        s.overlayW = overlayW;
-        s.overlayH = overlayH;
-        s.nextOverlayActive = nextOverlayActive;
-        s.nextOverlayX = nextOverlayX;
-        s.nextOverlayY = nextOverlayY;
-        s.nextOverlayW = nextOverlayW;
-        s.nextOverlayH = nextOverlayH;
-        s.aboveActive = aboveActive;
-        s.aboveX = aboveX;
-        s.aboveY = aboveY;
-        s.aboveW = aboveW;
-        s.aboveH = aboveH;
-        s.nextAboveActive = nextAboveActive;
-        s.nextAboveX = nextAboveX;
-        s.nextAboveY = nextAboveY;
-        s.nextAboveW = nextAboveW;
-        s.nextAboveH = nextAboveH;
+        s.overlayRects = overlayRects;
+        s.nextOverlayRects = nextOverlayRects;
+        s.aboveRects = aboveRects;
+        s.nextAboveRects = nextAboveRects;
         s.focusFieldLive = focusFieldLive;
         s.focusFieldX = focusFieldX;
         s.focusFieldY = focusFieldY;
@@ -471,26 +431,10 @@ namespace NewUi {
     }
 
     void restoreFrameState(const FrameState& s) {
-        overlayActive = s.overlayActive;
-        overlayX = s.overlayX;
-        overlayY = s.overlayY;
-        overlayW = s.overlayW;
-        overlayH = s.overlayH;
-        nextOverlayActive = s.nextOverlayActive;
-        nextOverlayX = s.nextOverlayX;
-        nextOverlayY = s.nextOverlayY;
-        nextOverlayW = s.nextOverlayW;
-        nextOverlayH = s.nextOverlayH;
-        aboveActive = s.aboveActive;
-        aboveX = s.aboveX;
-        aboveY = s.aboveY;
-        aboveW = s.aboveW;
-        aboveH = s.aboveH;
-        nextAboveActive = s.nextAboveActive;
-        nextAboveX = s.nextAboveX;
-        nextAboveY = s.nextAboveY;
-        nextAboveW = s.nextAboveW;
-        nextAboveH = s.nextAboveH;
+        overlayRects = s.overlayRects;
+        nextOverlayRects = s.nextOverlayRects;
+        aboveRects = s.aboveRects;
+        nextAboveRects = s.nextAboveRects;
         focusFieldLive = s.focusFieldLive;
         focusFieldX = s.focusFieldX;
         focusFieldY = s.focusFieldY;
@@ -659,56 +603,36 @@ namespace NewUi {
     }
 
     bool overlayCoversMouse() {
-        return aboveActive && mouseX >= aboveX && mouseX <= aboveX + aboveW && mouseY >= aboveY &&
-                mouseY <= aboveY + aboveH;
+        for (const OverlayRect& r : aboveRects) {
+            if (mouseX >= r.x && mouseX <= r.x + r.w && mouseY >= r.y && mouseY <= r.y + r.h) {
+                return true;
+            }
+        }
+        return false;
     }
 
     void markAbove(float x, float y, float w, float h) {
-        if (!nextAboveActive) {
-            nextAboveActive = true;
-            nextAboveX = x;
-            nextAboveY = y;
-            nextAboveW = w;
-            nextAboveH = h;
-            return;
-        }
-        float x0 = std::min(nextAboveX, x);
-        float y0 = std::min(nextAboveY, y);
-        float x1 = std::max(nextAboveX + nextAboveW, x + w);
-        float y1 = std::max(nextAboveY + nextAboveH, y + h);
-        nextAboveX = x0;
-        nextAboveY = y0;
-        nextAboveW = x1 - x0;
-        nextAboveH = y1 - y0;
+        nextAboveRects.push_back({x, y, w, h});
     }
 
     bool overlayBlocks(float x, float y) {
-        return overlayActive && x >= overlayX && x <= overlayX + overlayW && y >= overlayY && y <= overlayY + overlayH;
+        for (const OverlayRect& r : overlayRects) {
+            if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
+                return true;
+            }
+        }
+        return false;
     }
 
     void markOverlayUnion(float x, float y, float w, float h) {
-        if (!nextOverlayActive) {
-            markOverlay(x, y, w, h);
-            return;
-        }
-        float x0 = std::min(nextOverlayX, x);
-        float y0 = std::min(nextOverlayY, y);
-        float x1 = std::max(nextOverlayX + nextOverlayW, x + w);
-        float y1 = std::max(nextOverlayY + nextOverlayH, y + h);
         UiOverlays::mark(x, y, w, h);
-        nextOverlayX = x0;
-        nextOverlayY = y0;
-        nextOverlayW = x1 - x0;
-        nextOverlayH = y1 - y0;
+        nextOverlayRects.push_back({x, y, w, h});
     }
 
     void markOverlay(float x, float y, float w, float h) {
         UiOverlays::mark(x, y, w, h);
-        nextOverlayActive = true;
-        nextOverlayX = x;
-        nextOverlayY = y;
-        nextOverlayW = w;
-        nextOverlayH = h;
+        nextOverlayRects.clear();
+        nextOverlayRects.push_back({x, y, w, h});
     }
 
     // There are no widget ids, so the press remembers its point and the size of the area that took it. On release,

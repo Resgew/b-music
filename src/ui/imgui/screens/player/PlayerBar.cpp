@@ -82,6 +82,7 @@ namespace PlayerBar {
         struct Drag {
             bool active = false;
             float value = 0.0f;
+            float hover = 0.0f;
         };
 
         std::unordered_map<std::string, Drag> drags;
@@ -894,6 +895,32 @@ namespace PlayerBar {
         int dockState = -1;
         int tintState = -1;
 
+        void progressBubble(float x, float w, float anchorTop, float fraction, double duration, float lit) {
+            if (duration <= 0.0 || lit <= 0.01f) {
+                return;
+            }
+            float pointer = std::clamp(fraction, 0.0f, 1.0f);
+            std::string label = clock((double) pointer * duration) + " / " + clock(duration);
+            float labelW = UiFont::width(label, UiFont::MEDIUM, UiWidgets::TEXT_CAPTION);
+            float bubbleW = labelW + 14.0f;
+            float bubbleH = 20.0f;
+            constexpr float EDGE = 6.0f;
+            constexpr float GAP = 6.0f;
+            constexpr float RADIUS = 6.0f;
+            float minX = x + EDGE;
+            float maxX = std::max(minX, x + w - bubbleW - EDGE);
+            float bubbleX = std::clamp(x + pointer * w - bubbleW * 0.5f, minX, maxX);
+            float bubbleY = anchorTop - bubbleH - GAP;
+            float saved = UiRender::alphaMul;
+            UiRender::alphaMul = saved * lit;
+            UiRender::shadow(bubbleX, bubbleY, bubbleW, bubbleH, RADIUS, 8.0f, 2.0f, UiTheme::shadow());
+            UiRender::roundRect(bubbleX, bubbleY, bubbleW, bubbleH, RADIUS, UiTheme::surfaceRaised());
+            UiRender::outline(bubbleX, bubbleY, bubbleW, bubbleH, RADIUS, UiTheme::border(UiTheme::outlineSoft()));
+            UiRender::textLine(label, bubbleX + 7.0f, bubbleY, bubbleH, UiTheme::textPrimary(), UiFont::MEDIUM,
+                               UiWidgets::TEXT_CAPTION);
+            UiRender::alphaMul = saved;
+        }
+
         void line(float x, float y, float w, bool blocked) {
             const std::string id = "player#line";
             Drag& drag = drags[id];
@@ -905,11 +932,20 @@ namespace PlayerBar {
             }
             bool released = false;
             if (drag.active) {
-                drag.value = std::clamp((NewUi::mouseX - x) / std::max(w, 1.0f), 0.0f, 1.0f);
-                if (!NewUi::mouseDown) {
+                if (duration <= 0.0) {
                     drag.active = false;
-                    released = true;
+                } else {
+                    drag.value = std::clamp((NewUi::mouseX - x) / std::max(w, 1.0f), 0.0f, 1.0f);
+                    if (!NewUi::mouseDown) {
+                        drag.active = false;
+                        released = true;
+                    }
                 }
+            }
+            if (drag.active || released) {
+                drag.hover = drag.value;
+            } else if (hovered) {
+                drag.hover = std::clamp((NewUi::mouseX - x) / std::max(w, 1.0f), 0.0f, 1.0f);
             }
             float played = drag.active || released
                     ? drag.value
@@ -927,9 +963,10 @@ namespace PlayerBar {
             if (hovered || drag.active) {
                 UiCursor::hand();
             }
-            if (released) {
+            if (released && duration > 0.0) {
                 Player::seek(drag.value * duration);
             }
+            progressBubble(x, w, y, drag.hover, duration, lit);
         }
 
         void band(float x, float y, float w, bool blocked) {
@@ -944,11 +981,20 @@ namespace PlayerBar {
             }
             bool released = false;
             if (drag.active) {
-                drag.value = std::clamp((NewUi::mouseX - x) / std::max(w, 1.0f), 0.0f, 1.0f);
-                if (!NewUi::mouseDown) {
+                if (duration <= 0.0) {
                     drag.active = false;
-                    released = true;
+                } else {
+                    drag.value = std::clamp((NewUi::mouseX - x) / std::max(w, 1.0f), 0.0f, 1.0f);
+                    if (!NewUi::mouseDown) {
+                        drag.active = false;
+                        released = true;
+                    }
                 }
+            }
+            if (drag.active || released) {
+                drag.hover = drag.value;
+            } else if (hovered) {
+                drag.hover = std::clamp((NewUi::mouseX - x) / std::max(w, 1.0f), 0.0f, 1.0f);
             }
             float played = drag.active || released
                     ? drag.value
@@ -970,9 +1016,10 @@ namespace PlayerBar {
             if (hovered || drag.active) {
                 UiCursor::hand();
             }
-            if (released) {
+            if (released && duration > 0.0) {
                 Player::seek(drag.value * duration);
             }
+            progressBubble(x, w, bandTop, drag.hover, duration, lit);
         }
     }
 
@@ -1012,9 +1059,14 @@ namespace PlayerBar {
 
     void controls(const std::string& scope, float cx, float cy, bool blocked, uint32_t rest, uint32_t hover) {
         Player::Mode mode = Player::mode();
-        if (MusicRows::shapeButton(scope + "#mode", (int) modeShape(mode), Player::modeName(mode), cx - STEP * 2.0f, cy,
+        float modeX = cx - STEP * 2.0f;
+        if (MusicRows::shapeButton(scope + "#mode", (int) modeShape(mode), Player::modeName(mode), modeX, cy,
                                    ICON_SIZE, rest, hover, blocked)) {
             Player::setMode(Player::nextMode());
+        } else if (!blocked && NewUi::rightClick && NewUi::hit(modeX - HIT * 0.5f, cy - HIT * 0.5f, HIT, HIT)) {
+            NewUi::rightClick = false;
+            UiSound::request(UiSound::TICK);
+            Player::setMode(Player::previousMode());
         }
         if (!blocked && NewUi::pendingClick && QueuePanel::isTop() && Player::hasMovedPrevious() &&
             NewUi::hit(cx - STEP - HIT * 0.5f, cy - HIT * 0.5f, HIT, HIT)) {

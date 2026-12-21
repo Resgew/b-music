@@ -16,6 +16,7 @@
 #include "ui/imgui/screens/account/LoginDialog.h"
 #include "ui/imgui/screens/account/ProfileDialog.h"
 #include "ui/imgui/screens/music/MusicRows.h"
+#include "ui/imgui/screens/shell/Appearance.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
 #include "ui/imgui/screens/shell/Page.h"
 #include "ui/imgui/screens/user/UserPage.h"
@@ -424,8 +425,9 @@ namespace AccountPage {
             if (switching) {
                 return 8.0f + ROW_H * 2.0f + SEPARATOR_H * 2.0f + ACCOUNT_H * (float) Account::savedProfiles().size();
             }
+            int actionRows = Appearance::hideCommunity() ? 3 : 4;
             return 4.0f + HEADER_H + STATS_H + SEPARATOR_H + SIGN_H * 2.0f + ROW_H + SEPARATOR_H + ROW_H + SEPARATOR_H +
-                    ROW_H * 4.0f + SEPARATOR_H + ROW_H + 4.0f;
+                    ROW_H * (float) actionRows + SEPARATOR_H + ROW_H + 4.0f;
         }
 
         void accountList(float x, float y, bool blocked) {
@@ -550,11 +552,13 @@ namespace AccountPage {
                 ProfileDialog::open();
             }
             y += ROW_H;
-            if (action("account#bindings", "绑定社交账号", Icon::LINK, false, px, y, blocked)) {
-                close();
-                BindingsDialog::open();
+            if (!Appearance::hideCommunity()) {
+                if (action("account#bindings", "绑定社交账号", Icon::LINK, false, px, y, blocked)) {
+                    close();
+                    BindingsDialog::open();
+                }
+                y += ROW_H;
             }
-            y += ROW_H;
             if (action("account#record", "听歌排行", Icon::LIST_ORDERED, false, px, y, blocked)) {
                 std::int64_t id = profile.userId;
                 close();

@@ -1,18 +1,23 @@
 #pragma once
 
+#include <vector>
+
 class Overlay {
 public:
+    struct MarkRect {
+        float x = 0.0f;
+        float y = 0.0f;
+        float w = 0.0f;
+        float h = 0.0f;
+
+        bool contains(float px, float py) const {
+            return px >= x && px <= x + w && py >= y && py <= y + h;
+        }
+    };
+
     Overlay* host;
-    bool marked;
-    float markX;
-    float markY;
-    float markW;
-    float markH;
-    bool shown;
-    float shownX;
-    float shownY;
-    float shownW;
-    float shownH;
+    std::vector<MarkRect> markRects;
+    std::vector<MarkRect> shownRects;
 
     Overlay();
     virtual ~Overlay() = default;

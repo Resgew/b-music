@@ -789,7 +789,19 @@ namespace MainWindow {
             Config::save();
         }
 
-        void resizeGrip() {
+        void resizeGrip(bool blocked) {
+            if (blocked) {
+                gripHovered = false;
+                if (resizingSidebar) {
+                    resizingSidebar = false;
+                    if (gripMoved) {
+                        gripPressAt = 0;
+                        storeSidebarWidth();
+                    }
+                    gripMoved = false;
+                }
+                return;
+            }
             gripHovered = NewUi::hit(sideW, TITLE_HEIGHT, GRIP_PICK, shellHeight() - TITLE_HEIGHT);
             if (resizingSidebar) {
                 if (NewUi::mouseDown) {
@@ -839,9 +851,9 @@ namespace MainWindow {
             }
         }
 
-        void layoutSidebar() {
+        void layoutSidebar(bool blocked) {
             loadSidebarWidth();
-            resizeGrip();
+            resizeGrip(blocked);
             sideW = UiRender::snapLayout(openSidebarWidth());
         }
 
@@ -1730,12 +1742,12 @@ namespace MainWindow {
             Hotkeys::frame();
             return;
         }
-        layoutSidebar();
         if (!pageAllowed(pages.page)) {
             pages.go(PAGE_RECOMMEND);
         }
         LyricsPage::update();
         float lyric = LyricsPage::progress();
+        layoutSidebar(lyric > 0.0f);
         chrome = lyric;
         float outer = cornerRadius;
         float mouseX = NewUi::mouseX;

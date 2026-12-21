@@ -23,7 +23,10 @@ namespace ShaderUtil {
         ICON = 11,
         SHELL = 12,
         PAINT = 13,
-        CUSTOM = 14
+        CUSTOM = 14,
+        LAYER_BEGIN = 15,
+        LAYER_END = 16,
+        BLUR_LAYER = 17
     };
 
     struct Prim {
@@ -112,6 +115,9 @@ namespace ShaderUtil {
               int cornerMask, float gamma);
     void blur(float x, float y, float w, float h, float cornerRadius, float blurRadius, uint32_t tintRgba,
               int cornerMask, float gamma, bool recapture);
+    void beginBlurLayer();
+    void endBlurLayer();
+    void blurLayer(float x, float y, float w, float h, float blurRadius, float weight);
     void pickerSurface(float x, float y, float width, float height, float radius, float hue, int mode, float alpha);
     void pickerSurface(float x, float y, float width, float height, float radius, float hue, float sat, float val,
                        int mode, float alpha);

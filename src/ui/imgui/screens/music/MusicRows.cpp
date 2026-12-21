@@ -703,30 +703,33 @@ namespace MusicRows {
         float vipW = item.track && !item.local ? vipSpace(*item.track, locked, limit - textX) : 0.0f;
         float tagW =
                 item.badge.empty() ? 0.0f : UiFont::width(item.badge, UiFont::MEDIUM, UiWidgets::TEXT_SMALL) + 12.0f;
-        float titleLimit = limit;
-        if (vipW > 0.0f && tagW > 0.0f && limit - textX >= MIN_TITLE + vipW + TAG_GAP + tagW) {
-            titleLimit -= TAG_GAP + tagW;
-        }
+        float badgeReserve =
+                tagW > 0.0f && limit - textX >= MIN_TITLE + lockW + vipW + TAG_GAP + tagW ? TAG_GAP + tagW : 0.0f;
+        float textLimit = limit - vipW - badgeReserve;
         uint32_t titleInk = locked ? UiTheme::textFaint() : active ? UiTheme::accentText() : UiTheme::textPrimary();
-        float titleW = marked(item.title, highlight, textX, titleY, 20.0f, titleLimit - textX - lockW - vipW,
+        float titleW = marked(item.title, highlight, textX, titleY, 20.0f, textLimit - textX - lockW,
                               UiWidgets::TEXT_BODY, titleInk, UiFont::MEDIUM);
         float tagX = textX + titleW + TAG_GAP;
-        if (vipW > 0.0f) {
-            crown(tagX, titleY + 10.0f);
-            tagX += vipW;
-        }
-        if (locked && tagX + lockW - 8.0f <= limit) {
+        if (locked && tagX + lockW - TAG_GAP <= textLimit + 0.5f) {
             tagX += Page::tag(lockLabel, tagX, titleY + 10.0f - Page::ROW_H * 0.5f, UiTheme::surfaceRaised(),
                               UiTheme::textFaint()) +
-                    8.0f;
+                    TAG_GAP;
         }
-        if (!item.note.empty() && tagX + 12.0f < titleLimit) {
-            std::string note = UiFont::fitEnd(item.note, UiFont::MEDIUM, UiWidgets::TEXT_BODY, titleLimit - tagX);
+        if (!item.note.empty() && tagX + 12.0f < textLimit) {
+            std::string note = UiFont::fitEnd(item.note, UiFont::MEDIUM, UiWidgets::TEXT_BODY, textLimit - tagX);
             if (!note.empty() && note != "…") {
                 UiRender::textLine(note, tagX, titleY, 20.0f, UiTheme::textMuted(), UiFont::MEDIUM,
                                    UiWidgets::TEXT_BODY, 0.0f);
-                tagX += UiFont::width(note, UiFont::MEDIUM, UiWidgets::TEXT_BODY) + TAG_GAP;
+                float noteW = UiFont::width(note, UiFont::MEDIUM, UiWidgets::TEXT_BODY);
+                if (note != item.note && !blocked && NewUi::hit(tagX, titleY, noteW, 20.0f)) {
+                    Page::tooltip(item.note, tagX, titleY, noteW, 20.0f);
+                }
+                tagX += noteW + TAG_GAP;
             }
+        }
+        if (vipW > 0.0f) {
+            crown(tagX, titleY + 10.0f);
+            tagX += vipW;
         }
         if (tagW > 0.0f && tagX + tagW <= limit + 0.5f) {
             tagX = std::min(tagX, limit - tagW);

@@ -656,7 +656,7 @@ namespace SettingsScreen::detail {
                                      "settings#hideCommunity", "隐藏社区功能",
                                      [] { return Appearance::hideCommunity(); },
                                      [](bool on) { Appearance::setHideCommunity(on); },
-                                     "社区 隐藏 动态 私信 侧栏 community hide"),
+                                     "社区 隐藏 动态 私信 侧栏 绑定 社交 community hide"),
                      };
                  }},
         };

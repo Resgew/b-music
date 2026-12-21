@@ -49,16 +49,15 @@ namespace NewUi {
     extern bool drawingDialog;
     extern bool wheelTaken;
     extern bool escapePending;
-    extern bool overlayActive;
-    extern float overlayX;
-    extern float overlayY;
-    extern float overlayW;
-    extern float overlayH;
-    extern bool nextOverlayActive;
-    extern float nextOverlayX;
-    extern float nextOverlayY;
-    extern float nextOverlayW;
-    extern float nextOverlayH;
+    struct OverlayRect {
+        float x = 0.0f;
+        float y = 0.0f;
+        float w = 0.0f;
+        float h = 0.0f;
+    };
+
+    extern std::vector<OverlayRect> overlayRects;
+    extern std::vector<OverlayRect> nextOverlayRects;
     extern std::string tooltipText;
     extern std::string tooltipKey;
     extern bool tooltipGlass;
@@ -128,16 +127,8 @@ namespace NewUi {
     extern float subPanelW;
     extern float subPanelH;
     extern bool subPanelDismiss;
-    extern bool aboveActive;
-    extern float aboveX;
-    extern float aboveY;
-    extern float aboveW;
-    extern float aboveH;
-    extern bool nextAboveActive;
-    extern float nextAboveX;
-    extern float nextAboveY;
-    extern float nextAboveW;
-    extern float nextAboveH;
+    extern std::vector<OverlayRect> aboveRects;
+    extern std::vector<OverlayRect> nextAboveRects;
     extern float subAnchorX;
     extern float subAnchorY;
     extern std::string subChildOwner;
@@ -204,14 +195,10 @@ namespace NewUi {
     extern bool overlaysEnabled;
 
     struct FrameState {
-        bool overlayActive = false;
-        float overlayX = 0, overlayY = 0, overlayW = 0, overlayH = 0;
-        bool nextOverlayActive = false;
-        float nextOverlayX = 0, nextOverlayY = 0, nextOverlayW = 0, nextOverlayH = 0;
-        bool aboveActive = false;
-        float aboveX = 0, aboveY = 0, aboveW = 0, aboveH = 0;
-        bool nextAboveActive = false;
-        float nextAboveX = 0, nextAboveY = 0, nextAboveW = 0, nextAboveH = 0;
+        std::vector<OverlayRect> overlayRects;
+        std::vector<OverlayRect> nextOverlayRects;
+        std::vector<OverlayRect> aboveRects;
+        std::vector<OverlayRect> nextAboveRects;
         bool focusFieldLive = false;
         float focusFieldX = 0, focusFieldY = 0, focusFieldW = 0, focusFieldH = 0;
         bool mouseDown = false;
