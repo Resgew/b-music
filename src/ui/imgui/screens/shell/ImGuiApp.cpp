@@ -69,8 +69,6 @@ namespace {
     constexpr double BACKGROUND_FRAME_MS = 1000.0 / 30.0;
     constexpr double IDLE_FRAME_MS = 100.0;
     constexpr double INPUT_GRACE_MS = 600.0;
-    constexpr double MODAL_FRAME_MS = 1000.0 / 60.0;
-    constexpr double MODAL_IDLE_MS = 100.0;
     constexpr double SIGHT_CHECK_MS = 250.0;
     constexpr UINT TRAY_MESSAGE = WM_APP + 71;
     constexpr UINT TRAY_ID = 1;
@@ -408,6 +406,14 @@ namespace {
 
     double sinceMs(std::chrono::steady_clock::time_point started) {
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+    }
+
+    bool pageAnimating() {
+        return UiState::animating() || Notifications::active();
+    }
+
+    bool needsLyricsFrame() {
+        return DesktopLyrics::busy() || LyricsExport::running();
     }
 
     void idleUntil(std::chrono::steady_clock::time_point started, double frameMs) {
@@ -861,7 +867,8 @@ namespace ImGuiApp {
                                   pixels(std::max(MainWindow::MIN_HEIGHT, layoutH), scale));
                 }
             }
-            MainWindow::setSize(window.width / scale, window.height / scale, window.maximized());
+            MainWindow::setSize(window.width / scale, window.height / scale, window.maximized(),
+                                window.sizing() && !window.gliding());
 
             beginPlatformFrame(lyricsCursor);
             if (window.preparingResize()) {
@@ -960,21 +967,20 @@ namespace ImGuiApp {
                 Config::save();
             }
         };
-        auto lastModal = std::chrono::steady_clock::now() - std::chrono::seconds(1);
-        int modalWidth = 0;
-        int modalHeight = 0;
+        HMONITOR modalMonitor = nullptr;
         window.onModalFrame = [&]() {
-            bool resized = window.width != modalWidth || window.height != modalHeight;
-            double gap =
-                    UiState::animating() || Notifications::active() ? std::max(frameMs, MODAL_FRAME_MS) : MODAL_IDLE_MS;
-            if (!window.preparingResize() && !resized && sinceMs(lastModal) < gap) {
-                return;
+            HMONITOR monitor = MonitorFromWindow(window.hwnd, MONITOR_DEFAULTTONEAREST);
+            if (monitor != modalMonitor) {
+                modalMonitor = monitor;
+                frameMs = refreshMs(window.hwnd);
             }
-            modalWidth = window.width;
-            modalHeight = window.height;
             Hotkeys::poll();
             frame();
-            lastModal = std::chrono::steady_clock::now();
+            double themeMs = ThemeRuntime::frameInterval(foreground(), true, frameMs);
+            if (pageAnimating() || needsLyricsFrame()) {
+                return frameMs;
+            }
+            return themeMs > 0.0 ? themeMs : IDLE_FRAME_MS;
         };
         window.onClose = [&]() {
             if (Appearance::rememberWindow() && IsWindowVisible(window.hwnd) && !MiniPlayer::active()) {
@@ -1058,7 +1064,7 @@ namespace ImGuiApp {
                 continue;
             }
             bool waiting = GImGui != nullptr && GImGui->InputEventsQueue.Size > 0;
-            if (!waiting && started < nextMain && (DesktopLyrics::busy() || LyricsExport::running())) {
+            if (!waiting && started < nextMain && needsLyricsFrame()) {
                 if (!lightFrame()) {
                     holdUntil(started, frameMs);
                     continue;
@@ -1078,6 +1084,7 @@ namespace ImGuiApp {
             if (++framesSinceRefresh >= 120) {
                 framesSinceRefresh = 0;
                 frameMs = refreshMs(window.hwnd);
+                modalMonitor = nullptr;
             }
             bool focused = foreground();
             if (focused) {
@@ -1086,7 +1093,7 @@ namespace ImGuiApp {
                 lastSight = std::chrono::steady_clock::now();
                 sighted = inSight(window.hwnd);
             }
-            bool lively = UiState::animating() || Notifications::active() || sinceMs(lastInput) < INPUT_GRACE_MS;
+            bool lively = pageAnimating() || sinceMs(lastInput) < INPUT_GRACE_MS;
             bool watched = UiState::live() && sighted;
             double themeMs = ThemeRuntime::frameInterval(focused, sighted, frameMs);
             bool full = watched || (lively && focused);
@@ -1094,7 +1101,7 @@ namespace ImGuiApp {
             nextMain = started +
                     std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                                std::chrono::duration<double, std::milli>(mainGap));
-            if (full || DesktopLyrics::busy() || LyricsExport::running()) {
+            if (full || needsLyricsFrame()) {
                 holdUntil(started, frameMs);
             } else if (themeMs > 0.0) {
                 sleepUntil(started, themeMs);
