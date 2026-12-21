@@ -302,7 +302,40 @@ namespace LaunchArgs {
     }
 
     std::string versionText() {
-        return std::string(AppInfo::NAME) + " " + About::versionLabel() + "\n";
+        std::string out = std::string(AppInfo::NAME) + " " + About::versionLabel() + "\n";
+        out += "an open-source music player\n";
+
+        auto appendSection = [&out](const char* title, const auto& links, bool parenthesizeValue) {
+            out += "\n";
+            out += title;
+            out += ":\n";
+            for (const About::Link& link : links) {
+                out += "  ";
+                if (link.name != nullptr) {
+                    out += link.name;
+                }
+                if (link.value != nullptr && *link.value != '\0') {
+                    if (parenthesizeValue) {
+                        out += " (";
+                        out += link.value;
+                        out += ")";
+                    } else {
+                        out += ": ";
+                        out += link.value;
+                    }
+                }
+                if (link.url != nullptr && *link.url != '\0') {
+                    out += " - ";
+                    out += link.url;
+                }
+                out += "\n";
+            }
+        };
+
+        appendSection("项目", About::PROJECT, false);
+        appendSection("鸣谢", About::THANKS, false);
+        appendSection("开源组件", About::CREDITS, true);
+        return out;
     }
 
     std::string usageText() {
@@ -314,7 +347,7 @@ namespace LaunchArgs {
                 "\n"
                 "选项:\n"
                 "  -h, --help          显示此帮助信息并退出\n"
-                "  -v, --version       显示应用版本信息并退出\n"
+                "  -v, --version       显示应用版本与关于信息并退出\n"
                 "  --minimized         以最小化状态启动窗口\n"
                 "  --tray              启动到系统托盘\n"
                 "  --mini              以迷你播放器模式启动\n"
