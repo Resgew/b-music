@@ -1,11 +1,16 @@
 #include "ui/imgui/screens/settings/SettingsScreenInternal.h"
 
 #include "app/music/Downloads.h"
+#include "app/music/LocalMusic.h"
 #include "app/music/Lyrics.h"
 #include "app/player/Player.h"
 #include "app/system/Config.h"
 #include "ui/imgui/panel/Icon.h"
+#include "ui/imgui/panel/NewUi.h"
 #include "ui/imgui/panel/UiFont.h"
+#include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiTheme.h"
+#include "ui/imgui/panel/UiWidgets.h"
 #include "ui/imgui/screens/lyrics/DesktopLyrics.h"
 #include "ui/imgui/screens/lyrics/LyricsAppearance.h"
 #include "ui/imgui/screens/lyrics/LyricsView.h"
@@ -114,6 +119,51 @@ namespace SettingsScreen::detail {
             field.paint();
         }
 
+        void officialDownloadDirRow(float y, bool blocked) {
+            const std::string label = "官方下载目录";
+            Page::label(label, y);
+            auto officialDir = std::make_shared<TextBinding>(
+                    "settings#localOfficialDir", [] { return LocalMusic::officialDownloadDir(); },
+                    [](const std::string& text) { LocalMusic::setOfficialDownloadDir(text); }, "留空自动识别");
+            officialDir->limit = 260;
+            const std::string choose = "选择";
+            float chooseW = Page::buttonWidth(choose, Icon::FOLDER_OPEN);
+            float chooseX = Page::controlRight() - chooseW;
+            if (Page::button("settings#chooseLocalOfficialDir", choose, chooseX, y + Page::FIELD_Y, chooseW, false,
+                             blocked, Icon::FOLDER_OPEN, Page::FIELD_H)) {
+                FileDialog::openFolder("选择网易云官方下载目录", [](const std::vector<std::filesystem::path>& folders) {
+                    if (!folders.empty()) {
+                        std::u8string text = folders.front().u8string();
+                        LocalMusic::setOfficialDownloadDir(std::string(text.begin(), text.end()));
+                    }
+                });
+            }
+            TextFieldWidget field(officialDir);
+            float fieldRight = chooseX - 8.0f;
+            float fieldW = std::clamp(fieldRight - afterLabel(label), 0.0f, WIDE_FIELD);
+            float fieldX = fieldRight - fieldW;
+            field.box(fieldX, y + Page::FIELD_Y, fieldW, Page::FIELD_H)
+                    .radius(7.0f)
+                    .bounds(fieldX, y + Page::FIELD_Y, fieldW, Page::FIELD_H)
+                    .block(blocked);
+            field.paint();
+        }
+
+        void detectedOfficialDirRow(float y, bool blocked) {
+            const std::string label = "自动识别目录";
+            Page::label(label, y);
+            std::string detected = LocalMusic::detectedOfficialDownloadDir();
+            float room = std::max(40.0f, Page::controlRight() - afterLabel(label));
+            std::string shown = UiFont::fitEnd(detected, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room);
+            float textW = UiFont::width(shown, UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
+            float textX = Page::controlRight() - textW;
+            UiRender::textLine(shown, textX, y, Page::ROW_H, UiTheme::textMuted(), UiFont::MEDIUM,
+                               UiWidgets::TEXT_SMALL);
+            if (!blocked && shown != detected && NewUi::hit(textX, y, textW, Page::ROW_H)) {
+                Page::tooltip(detected, textX, y, textW, Page::ROW_H);
+            }
+        }
+
         float fileSelectWidth() {
             return std::clamp(Page::controlRight() - afterLabel("音乐命名格式"), 0.0f, SELECT_W);
         }
@@ -121,8 +171,7 @@ namespace SettingsScreen::detail {
 
     std::vector<Group> playbackGroups() {
         return {
-                {"playback.audio",
-                 "音频",
+                {"playback.audio", "音频",
                  [] {
                      return std::vector<Row>{
                              Row::custom(
@@ -161,8 +210,7 @@ namespace SettingsScreen::detail {
                                      "过渡 自动混音 效果 播放音效 automix transition"),
                      };
                  }},
-                {"playback.behavior",
-                 "播放行为",
+                {"playback.behavior", "播放行为",
                  [] {
                      return std::vector<Row>{
                              Row::select(
@@ -170,9 +218,7 @@ namespace SettingsScreen::detail {
                                      [] {
                                          return ModeBinding::mapped<Player::PreviousAction>(
                                                  "settings#previousAction", [] { return Player::previousAction(); },
-                                                 [](Player::PreviousAction value) {
-                                                     Player::setPreviousAction(value);
-                                                 },
+                                                 [](Player::PreviousAction value) { Player::setPreviousAction(value); },
                                                  {{Player::PreviousAction::Restart, "回到这一曲开头"},
                                                   {Player::PreviousAction::Previous, "直接播放上一曲"}});
                                      },
@@ -190,8 +236,7 @@ namespace SettingsScreen::detail {
                                      "漫游 推荐 口味 熟悉 探索 roam taste", DEVICE_W),
                      };
                  }},
-                {"playback.source",
-                 "音源",
+                {"playback.source", "音源",
                  [] {
                      return std::vector<Row>{
                              Row::toggle(
@@ -199,9 +244,46 @@ namespace SettingsScreen::detail {
                                      [] { return Player::unblock(); }, [](bool on) { Player::setUnblock(on); },
                                      "解封 音源 无版权 灰歌 替换 unblock source"),
                              Row::toggle(
-                                     "settings#allowTrial", "允许播放试听片段",
-                                     [] { return Player::allowTrial(); }, [](bool on) { Player::setAllowTrial(on); },
-                                     "试听 片段 VIP 音源 trial preview"),
+                                     "settings#allowTrial", "允许播放试听片段", [] { return Player::allowTrial(); },
+                                     [](bool on) { Player::setAllowTrial(on); }, "试听 片段 VIP 音源 trial preview"),
+                     };
+                 }},
+                {"playback.local", "本地播放",
+                 [] {
+                     return std::vector<Row>{
+                             Row::select(
+                                     "settings#localHijackMode", "本地文件播放劫持",
+                                     [] {
+                                         return ModeBinding::mapped<Player::LocalHijackMode>(
+                                                 "settings#localHijackMode", [] { return Player::localHijackMode(); },
+                                                 [](Player::LocalHijackMode value) {
+                                                     Player::setLocalHijackMode(value);
+                                                 },
+                                                 {{Player::LocalHijackMode::Always,
+                                                   Player::localHijackModeName(Player::LocalHijackMode::Always)},
+                                                  {Player::LocalHijackMode::QualityMatch,
+                                                   Player::localHijackModeName(Player::LocalHijackMode::QualityMatch)},
+                                                  {Player::LocalHijackMode::FallbackOnly,
+                                                   Player::localHijackModeName(Player::LocalHijackMode::FallbackOnly)},
+                                                  {Player::LocalHijackMode::Off,
+                                                   Player::localHijackModeName(Player::LocalHijackMode::Off)}});
+                                     },
+                                     "本地 播放 劫持 优先 音质 替换 local hijack", DEVICE_W),
+                             Row::toggle(
+                                     "settings#localHijackReport", "本地劫持时上报听歌记录",
+                                     [] { return Player::localHijackReport(); },
+                                     [](bool on) { Player::setLocalHijackReport(on); },
+                                     "本地 劫持 听歌 记录 上报 打卡 scrobble report"),
+                             Row::toggle(
+                                     "settings#localAutoSyncOfficial", "网易云官方下载库自动同步",
+                                     [] { return LocalMusic::autoSyncOfficial(); },
+                                     [](bool on) { LocalMusic::setAutoSyncOfficial(on); },
+                                     "本地 同步 官方 下载 库 网易云 sync official"),
+                             Row::toggle(
+                                     "settings#localScanOnStart", "启动时扫描全部本地文件夹",
+                                     [] { return LocalMusic::scanOnStart(); },
+                                     [](bool on) { LocalMusic::setScanOnStart(on); },
+                                     "本地 启动 扫描 文件夹 全量 local scan startup"),
                      };
                  }},
         };
@@ -209,8 +291,7 @@ namespace SettingsScreen::detail {
 
     std::vector<Group> lyricsGroups() {
         return {
-                {"lyrics.content",
-                 "歌词内容",
+                {"lyrics.content", "歌词内容",
                  [] {
                      return std::vector<Row>{
                              Row::select(
@@ -239,8 +320,7 @@ namespace SettingsScreen::detail {
                                      [] { return configFlag("lyricTranslation", true); },
                                      [](bool on) { setConfigFlag("lyricTranslation", on); }, "翻译 双语 translation"),
                              Row::toggle(
-                                     "settings#fixFuck", "还原被打码的脏话",
-                                     [] { return configFlag("fixFuck", true); },
+                                     "settings#fixFuck", "还原被打码的脏话", [] { return configFlag("fixFuck", true); },
                                      [](bool on) {
                                          setConfigFlag("fixFuck", on);
                                          Lyrics::reload();
@@ -248,8 +328,7 @@ namespace SettingsScreen::detail {
                                      "脏话 打码 敏感词 星号 fix fuck"),
                      };
                  }},
-                {"lyrics.view",
-                 "显示与字体",
+                {"lyrics.view", "显示与字体",
                  [] {
                      return std::vector<Row>{
                              Row::select(
@@ -267,27 +346,25 @@ namespace SettingsScreen::detail {
                                        "字体 动态 font motion"),
                      };
                  }},
-                {"lyrics.scroll",
-                 "滚动歌词效果",
+                {"lyrics.scroll", "滚动歌词效果",
                  [] {
                      std::vector<Row> rows;
                      appendEffectRows(rows, LyricsAppearance::Part::Lyrics);
                      return rows;
                  }},
-                {"lyrics.fullscreen",
-                 "全屏播放器",
+                {"lyrics.fullscreen", "全屏播放器",
                  [] {
                      using namespace LyricsAppearance;
                      std::vector<Row> rows = {
                              Row::select(
                                      "settings#lyricBackground", "全屏背景",
                                      [] {
-                                         return ModeBinding::mapped<Background>(
-                                                 "settings#lyricBackground", [] { return options().background; },
-                                                 setBackground,
-                                                 {{Background::Classic, "封面模糊"},
-                                                  {Background::Fluid, "流体配色"},
-                                                  {Background::Solid, "纯色"}});
+                                         return ModeBinding::mapped<Background>("settings#lyricBackground",
+                                                                                [] { return options().background; },
+                                                                                setBackground,
+                                                                                {{Background::Classic, "封面模糊"},
+                                                                                 {Background::Fluid, "流体配色"},
+                                                                                 {Background::Solid, "纯色"}});
                                      },
                                      "全屏 背景 封面模糊 流体配色 纯色 background"),
                      };
@@ -300,17 +377,14 @@ namespace SettingsScreen::detail {
 
     std::vector<Group> desktopLyricsGroups() {
         return {
-                {"desktop.show",
-                 "显示",
+                {"desktop.show", "显示",
                  [] {
                      return std::vector<Row>{
                              Row::toggle(
-                                     "settings#desktopLyrics", "显示桌面歌词",
-                                     [] { return DesktopLyrics::enabled(); },
+                                     "settings#desktopLyrics", "显示桌面歌词", [] { return DesktopLyrics::enabled(); },
                                      [](bool on) { DesktopLyrics::setEnabled(on); }, "桌面歌词 开关 desktop lyrics"),
                              Row::toggle(
-                                     "settings#desktopLocked", "锁定桌面歌词",
-                                     [] { return DesktopLyrics::locked(); },
+                                     "settings#desktopLocked", "锁定桌面歌词", [] { return DesktopLyrics::locked(); },
                                      [](bool on) { DesktopLyrics::setLocked(on); }, "锁定 穿透 桌面歌词 lock"),
                              Row::toggle(
                                      "settings#desktopYield", "全屏时隐藏",
@@ -319,8 +393,7 @@ namespace SettingsScreen::detail {
                                      "全屏 隐藏 桌面歌词 fullscreen hide"),
                      };
                  }},
-                {"desktop.layout",
-                 "排版",
+                {"desktop.layout", "排版",
                  [] {
                      return std::vector<Row>{
                              Row::select(
@@ -350,8 +423,7 @@ namespace SettingsScreen::detail {
 
     std::vector<Group> downloadsGroups() {
         return {
-                {"downloads.files",
-                 "文件",
+                {"downloads.files", "文件",
                  [] {
                      return std::vector<Row>{
                              Row::custom(
@@ -394,16 +466,27 @@ namespace SettingsScreen::detail {
                                      RowKind::Select),
                      };
                  }},
-                {"downloads.location",
-                 "位置",
+                {"downloads.location", "位置",
                  [] {
                      return std::vector<Row>{
                              Row::custom(
                                      "settings#folder", "下载位置", "下载 文件夹 路径 目录 folder path",
                                      [](float y, bool blocked) { folderRow(y, blocked); }, RowKind::Text),
                              Row::action(
-                                     "settings#openFolder", "打开下载文件夹", "打开", Icon::FOLDER_OPEN,
+                                     "settings#openFolder", "打开下载目录", "打开", Icon::FOLDER_OPEN,
                                      [] { Downloads::openFolder(); }, "打开 下载 文件夹 open folder"),
+                             Row::custom(
+                                     "settings#localOfficialDir", "官方下载目录",
+                                     "本地 官方 下载 目录 文件夹 路径 official dir folder",
+                                     [](float y, bool blocked) { officialDownloadDirRow(y, blocked); }, RowKind::Text),
+                             Row::custom(
+                                     "settings#localOfficialDirDetected", "自动识别目录",
+                                     "本地 官方 下载 目录 自动 识别 路径 official detected dir",
+                                     [](float y, bool blocked) { detectedOfficialDirRow(y, blocked); }, RowKind::Custom,
+                                     [] {
+                                         return LocalMusic::officialDownloadDir().empty() &&
+                                                 !LocalMusic::detectedOfficialDownloadDir().empty();
+                                     }),
                              Row::action(
                                      "settings#resetFolder", "恢复默认位置", "恢复", Icon::REFRESH,
                                      [] {

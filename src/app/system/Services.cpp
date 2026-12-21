@@ -1,6 +1,7 @@
 #include "app/system/Services.h"
 #include "app/music/Account.h"
 #include "app/music/Downloads.h"
+#include "app/music/LocalIndex.h"
 #include "app/music/LocalMusic.h"
 #include "app/music/Login.h"
 #include "app/music/Lyrics.h"
@@ -19,6 +20,8 @@ namespace Services {
         Account::start();
         Player::start();
         Downloads::start();
+        LocalIndex::start();
+        LocalMusic::start();
     }
 
     void poll() {
@@ -29,6 +32,7 @@ namespace Services {
         Lyrics::poll();
         MvPlayer::poll();
         Downloads::poll();
+        LocalIndex::poll();
         LocalMusic::poll();
         Recognizer::poll();
     }
@@ -36,6 +40,7 @@ namespace Services {
     void stop() {
         Recognizer::stop();
         LocalMusic::stop();
+        LocalIndex::stop();
         Downloads::stop();
         MvPlayer::close();
         Player::stop();

@@ -906,8 +906,11 @@ namespace NewUi {
     namespace {
         struct TooltipMetrics {
             std::string shown;
+            std::vector<std::pair<std::string, bool>> lines;
             float fontSize = 0.0f;
             float padX = 0.0f;
+            float padY = 7.0f;
+            float lineH = 19.0f;
             float w = 0.0f;
             float h = 0.0f;
             float radius = 0.0f;
@@ -925,10 +928,45 @@ namespace NewUi {
             m.h = m.compact ? 20.0f : 28.0f;
             m.radius = m.compact ? 6.0f : 9.0f;
             m.margin = m.compact ? 4.0f : 6.0f;
-            m.shown = lx > 0.0f
-                    ? UiFont::fitEnd(text, UiFont::MEDIUM, m.fontSize, std::max(1.0f, lx - m.margin * 2.0f - m.padX * 2.0f))
-                    : text;
-            m.w = UiFont::width(m.shown, UiFont::MEDIUM, m.fontSize) + m.padX * 2.0f;
+            if (m.compact) {
+                m.shown = lx > 0.0f ? UiFont::fitEnd(text, UiFont::MEDIUM, m.fontSize,
+                                                     std::max(1.0f, lx - m.margin * 2.0f - m.padX * 2.0f))
+                                    : text;
+                m.w = UiFont::width(m.shown, UiFont::MEDIUM, m.fontSize) + m.padX * 2.0f;
+                return m;
+            }
+            float maxTextW = lx > 0.0f ? std::min(460.0f, std::max(180.0f, lx - m.margin * 2.0f - m.padX * 2.0f))
+                                       : 460.0f;
+            if (text.find('\n') == std::string::npos &&
+                UiFont::width(text, UiFont::MEDIUM, m.fontSize) <= maxTextW) {
+                m.shown = text;
+                m.w = UiFont::width(m.shown, UiFont::MEDIUM, m.fontSize) + m.padX * 2.0f;
+                m.h = 28.0f;
+                return m;
+            }
+            float widest = 0.0f;
+            size_t pos = 0;
+            bool firstParagraph = true;
+            while (pos <= text.size()) {
+                size_t nl = text.find('\n', pos);
+                std::string paragraph = nl == std::string::npos ? text.substr(pos) : text.substr(pos, nl - pos);
+                std::vector<std::string> wrapped = UiFont::wrap(paragraph, UiFont::MEDIUM, m.fontSize, maxTextW);
+                if (wrapped.empty()) {
+                    m.lines.emplace_back(std::string(), firstParagraph);
+                } else {
+                    for (std::string& line : wrapped) {
+                        widest = std::max(widest, UiFont::width(line, UiFont::MEDIUM, m.fontSize));
+                        m.lines.emplace_back(std::move(line), firstParagraph);
+                    }
+                }
+                firstParagraph = false;
+                if (nl == std::string::npos) {
+                    break;
+                }
+                pos = nl + 1;
+            }
+            m.w = widest + m.padX * 2.0f;
+            m.h = m.padY * 2.0f + (float) std::max<size_t>(1, m.lines.size()) * m.lineH;
             return m;
         }
     }
@@ -998,6 +1036,7 @@ namespace NewUi {
         float tx = lx > 0.0f ? UiRender::clamp(tooltipX, m.margin, std::max(m.margin, lx - m.w - m.margin)) : tooltipX;
         float ty = ly > 0.0f ? UiRender::clamp(tooltipY, m.margin, std::max(m.margin, ly - m.h - m.margin)) : tooltipY;
         uint32_t ink = tooltipGlass ? UiRender::color(255, 255, 255, 242) : UiTheme::textPrimary();
+        uint32_t subInk = tooltipGlass ? UiRender::color(255, 255, 255, 190) : UiTheme::textSecondary();
         if (tooltipGlass) {
             UiRender::blur(tx, ty, m.w, m.h, m.radius, 8.0f, true);
             UiRender::roundRect(tx, ty, m.w, m.h, m.radius, UiRender::color(0, 0, 0, 77));
@@ -1007,9 +1046,18 @@ namespace NewUi {
                              UiTheme::shadow());
             UiWidgets::overlayPanel(tx, ty, m.w, m.h, m.radius, UiTheme::surfaceRaised(), 0xF);
         }
-        std::u32string chars = Ui::decode(m.shown);
-        float lift = !chars.empty() && chars.front() >= 0x2E80 ? m.fontSize * 0.06f : 0.0f;
-        UiRender::textY(m.shown, tx + m.padX, ty - lift, m.h, ink, UiFont::MEDIUM, m.fontSize);
+        if (m.lines.empty()) {
+            std::u32string chars = Ui::decode(m.shown);
+            float lift = !chars.empty() && chars.front() >= 0x2E80 ? m.fontSize * 0.06f : 0.0f;
+            UiRender::textY(m.shown, tx + m.padX, ty - lift, m.h, ink, UiFont::MEDIUM, m.fontSize);
+        } else {
+            for (size_t i = 0; i < m.lines.size(); i++) {
+                std::u32string chars = Ui::decode(m.lines[i].first);
+                float lift = !chars.empty() && chars.front() >= 0x2E80 ? m.fontSize * 0.06f : 0.0f;
+                UiRender::textY(m.lines[i].first, tx + m.padX, ty + m.padY + (float) i * m.lineH - lift, m.lineH,
+                                m.lines[i].second ? ink : subInk, UiFont::MEDIUM, m.fontSize);
+            }
+        }
         tooltipText.clear();
         tooltipKey.clear();
     }

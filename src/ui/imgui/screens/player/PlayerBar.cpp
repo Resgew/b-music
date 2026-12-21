@@ -4,6 +4,7 @@
 #include "app/music/Account.h"
 #include "app/music/Comments.h"
 #include "app/music/Library.h"
+#include "app/music/LocalIndex.h"
 #include "app/music/Together.h"
 #include "app/player/Player.h"
 #include "app/system/Config.h"
@@ -185,6 +186,88 @@ namespace PlayerBar {
             }
         }
 
+        bool isLocalPlayback() {
+            if (Player::hijacked()) {
+                return true;
+            }
+            if (!Player::activeLocalPath().empty()) {
+                return true;
+            }
+            const MusicSearch::Song* song = Player::current();
+            return song != nullptr && !song->file.empty();
+        }
+
+        std::string localQualityLabel() {
+            if (Player::hijacked()) {
+                return Player::level().empty() ? std::string("本地文件") : Player::level();
+            }
+            const std::string& path = Player::activeLocalPath();
+            if (!path.empty()) {
+                LocalIndex::EntryPtr indexed = LocalIndex::findByPathKey(LocalDatabase::normalizePathKey(path));
+                if (indexed && indexed->file.qualityLevel >= 0) {
+                    return LocalIndex::formatQualityLabel(indexed->file.qualityLevel);
+                }
+            }
+            return Player::level().empty() ? std::string("本地文件") : Player::level();
+        }
+
+        std::string upperAscii(std::string text) {
+            for (char& c : text) {
+                if (c >= 'a' && c <= 'z') {
+                    c = (char) (c - ('a' - 'A'));
+                }
+            }
+            return text;
+        }
+
+        std::string formatSampleRate(int hz) {
+            if (hz <= 0) {
+                return std::string();
+            }
+            char text[32];
+            if (hz % 1000 == 0) {
+                std::snprintf(text, sizeof(text), "%d kHz", hz / 1000);
+            } else {
+                std::snprintf(text, sizeof(text), "%.1f kHz", (double) hz / 1000.0);
+            }
+            return text;
+        }
+
+        std::vector<std::string> localFormatLines() {
+            const std::string& path = Player::activeLocalPath();
+            if (path.empty()) {
+                return {};
+            }
+            LocalIndex::EntryPtr indexed = LocalIndex::findByPathKey(LocalDatabase::normalizePathKey(path));
+            if (!indexed) {
+                return {};
+            }
+            std::vector<std::string> lines;
+            std::string codec;
+            if (!indexed->file.format.empty()) {
+                codec = upperAscii(indexed->file.format);
+            } else if (indexed->file.ext.size() > 1) {
+                codec = upperAscii(indexed->file.ext.substr(1));
+            }
+            if (indexed->file.isNcm && codec != "NCM") {
+                codec = codec.empty() ? "NCM" : codec + " (NCM)";
+            }
+            if (!codec.empty()) {
+                lines.push_back(std::move(codec));
+            }
+            std::string sr = formatSampleRate(indexed->file.sampleRate);
+            if (!sr.empty()) {
+                if (indexed->file.bitDepth > 0) {
+                    sr = std::to_string(indexed->file.bitDepth) + "-bit / " + sr;
+                }
+                lines.push_back(std::move(sr));
+            }
+            if (indexed->file.bitrateKbps > 0) {
+                lines.push_back(std::to_string(indexed->file.bitrateKbps) + " kbps");
+            }
+            return lines;
+        }
+
         struct QualityItem final : MenuItem {
             Player::Quality value;
 
@@ -217,8 +300,21 @@ namespace PlayerBar {
         void qualityMenu(float right, float bottom) {
             Account::refreshQualityRights();
             MenuItems items;
-            for (int i = 0; i < Player::QUALITY_COUNT; i++) {
-                items.push_back(std::make_shared<QualityItem>((Player::Quality) i));
+            if (isLocalPlayback()) {
+                items.push_back(ActionMenuItem::make(localQualityLabel(), Icon::CHECK));
+                items.push_back(std::make_shared<SeparatorMenuItem>());
+                std::vector<std::string> details = localFormatLines();
+                if (!details.empty()) {
+                    for (const std::string& line : details) {
+                        items.push_back(ActionMenuItem::make(line, 0));
+                    }
+                    items.push_back(std::make_shared<SeparatorMenuItem>());
+                }
+                items.push_back(ActionMenuItem::make(Player::qualityName(Player::quality()), Icon::CHECK)->enabled(false));
+            } else {
+                for (int i = 0; i < Player::QUALITY_COUNT; i++) {
+                    items.push_back(std::make_shared<QualityItem>((Player::Quality) i));
+                }
             }
             NewUi::openMenuAbove(QUALITY_MENU, items, right, bottom, 150.0f);
         }
@@ -421,6 +517,17 @@ namespace PlayerBar {
         RectBox overflowVolumeCell{};
         bool overflowVolumeScrolled = false;
 
+        std::string qualityLabel() {
+            return Player::level().empty() ? Player::qualityName(Player::quality()) : Player::level();
+        }
+
+        std::string qualityTooltip() {
+            if (isLocalPlayback()) {
+                return localQualityLabel();
+            }
+            return "音质：" + qualityLabel();
+        }
+
         std::string toolBadge(Tool tool, const MusicSearch::Song& song) {
             switch (tool) {
                 case Tool::Like: return Player::likes();
@@ -496,10 +603,9 @@ namespace PlayerBar {
             switch (tool) {
                 case Tool::Volume: drawVolumeButton(x, cy, blocked); break;
                 case Tool::Quality: {
-                    std::string label =
-                            Player::level().empty() ? Player::qualityName(Player::quality()) : Player::level();
+                    std::string hint = qualityTooltip();
                     bool menuOpen = NewUi::menuOwner == QUALITY_MENU;
-                    if (MusicRows::shapeButton("player#quality", (int) SvgIcon::Shape::Quality, "音质：" + label, x, cy,
+                    if (MusicRows::shapeButton("player#quality", (int) SvgIcon::Shape::Quality, hint, x, cy,
                                                ICON_SIZE, menuOpen ? UiTheme::textPrimary() : UiTheme::textMuted(),
                                                UiTheme::textPrimary(), blocked)) {
                         qualityMenu(x + HIT * 0.5f, cy - HIT * 0.5f - 4.0f);
@@ -636,11 +742,7 @@ namespace PlayerBar {
         std::string toolHint(Tool tool, const MusicSearch::Song& song) {
             switch (tool) {
                 case Tool::Volume: return volumeHint();
-                case Tool::Quality: {
-                    std::string label =
-                            Player::level().empty() ? Player::qualityName(Player::quality()) : Player::level();
-                    return "音质：" + label;
-                }
+                case Tool::Quality: return qualityTooltip();
                 case Tool::Speed: return "倍速播放";
                 case Tool::Together: return Together::active() ? "一起听中" : "一起听";
                 case Tool::DesktopLyrics: return DesktopLyrics::enabled() ? "关闭桌面歌词" : "打开桌面歌词";

@@ -41,6 +41,7 @@ public:
     bool buffering() const;
     bool ended() const;
     bool failed() const;
+    bool fileMissing() const;
     float buffered() const;
     bool hasVideo() const;
     bool takeFrame(Frame& frame);
@@ -86,6 +87,7 @@ private:
     std::atomic<bool> pausedFlag{false};
     std::atomic<bool> openedFlag{false};
     std::atomic<bool> failedFlag{false};
+    std::atomic<bool> missingFileFlag{false};
     std::atomic<bool> drained{false};
     std::atomic<bool> endedFlag{false};
     std::atomic<bool> videoFlag{false};
