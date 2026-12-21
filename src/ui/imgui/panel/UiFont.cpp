@@ -537,8 +537,8 @@ namespace UiFont {
         int chars = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), (int) path.size(), nullptr, 0);
         std::wstring wide((size_t) std::max(0, chars), L'\0');
         MultiByteToWideChar(CP_UTF8, 0, path.c_str(), (int) path.size(), wide.data(), chars);
-        HANDLE file = CreateFileW(wide.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                                  FILE_ATTRIBUTE_NORMAL, nullptr);
+        HANDLE file = CreateFileW(wide.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                  nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file == INVALID_HANDLE_VALUE) {
             return nullptr;
         }
@@ -602,6 +602,11 @@ namespace UiFont {
             config.FontDataOwnedByAtlas = false;
             if (weight > 0) {
                 config.FontNo = (ImU32) namedInstance(data, size, face, weight);
+#ifdef IMGUI_ENABLE_FREETYPE
+                if ((config.FontNo >> 16) == 0) {
+                    config.FontLoaderFlags |= ImGuiFreeType::WeightFlag(weight);
+                }
+#endif
             }
             return ImGui::GetIO().Fonts->AddFontFromMemoryTTF((void*) data, (int) size, 16.0f, &config);
         }
@@ -1591,29 +1596,41 @@ namespace UiFont {
         if (weight <= 0) {
             return face;
         }
+        int base = face & 0xFFFF;
+        FT_UInt wanted = (FT_UInt) (face >> 16);
         FT_Library library = nullptr;
         if (FT_Init_FreeType(&library) != 0) {
             return face;
         }
         int result = face;
         FT_Face loaded = nullptr;
-        if (FT_New_Memory_Face(library, data, (FT_Long) size, face, &loaded) == 0) {
+        if (FT_New_Memory_Face(library, data, (FT_Long) size, base, &loaded) == 0) {
             FT_MM_Var* axes = nullptr;
             if (FT_HAS_MULTIPLE_MASTERS(loaded) && FT_Get_MM_Var(loaded, &axes) == 0) {
+                if (wanted > axes->num_namedstyles) {
+                    result = base;
+                }
                 for (FT_UInt axis = 0; axis < axes->num_axis; axis++) {
                     if (axes->axis[axis].tag != FT_MAKE_TAG('w', 'g', 'h', 't')) {
                         continue;
                     }
+                    if (wanted > 0 && wanted <= axes->num_namedstyles &&
+                        std::fabs(axes->namedstyle[wanted - 1].coords[axis] / 65536.0 - weight) < 1.0) {
+                        break;
+                    }
+                    result = base;
                     double best = 1.0e9;
                     for (FT_UInt i = 0; i < axes->num_namedstyles; i++) {
                         double distance = std::fabs(axes->namedstyle[i].coords[axis] / 65536.0 - weight);
                         if (distance < best) {
                             best = distance;
-                            result = face | (int) ((i + 1) << 16);
+                            result = base | (int) ((i + 1) << 16);
                         }
                     }
                 }
                 FT_Done_MM_Var(library, axes);
+            } else {
+                result = base;
             }
             FT_Done_Face(loaded);
         }
@@ -1635,6 +1652,11 @@ namespace UiFont {
             entry.data = choice.data;
             config.FontNo = (ImU32) namedInstance((const unsigned char*) entry.data->data(), entry.data->size(),
                                                   (int) config.FontNo, choice.weight);
+#ifdef IMGUI_ENABLE_FREETYPE
+            if (choice.weight > 0 && (config.FontNo >> 16) == 0) {
+                config.FontLoaderFlags |= ImGuiFreeType::WeightFlag(choice.weight);
+            }
+#endif
             entry.font =
                     atlas->AddFontFromMemoryTTF((void*) entry.data->data(), (int) entry.data->size(), 16.0f, &config);
             return entry;
@@ -1655,6 +1677,11 @@ namespace UiFont {
             return entry;
         }
         config.FontNo = (ImU32) namedInstance(entry.mapped, entry.mappedSize, (int) config.FontNo, choice.weight);
+#ifdef IMGUI_ENABLE_FREETYPE
+        if (choice.weight > 0 && (config.FontNo >> 16) == 0) {
+            config.FontLoaderFlags |= ImGuiFreeType::WeightFlag(choice.weight);
+        }
+#endif
         entry.font = atlas->AddFontFromMemoryTTF((void*) entry.mapped, (int) entry.mappedSize, 16.0f, &config);
         if (entry.font == nullptr) {
             unmap(entry.mapped, entry.mappedSize);
@@ -1808,6 +1835,11 @@ namespace UiFont {
             return entry;
         }
         config.FontNo = (ImU32) namedInstance(entry.mapped, entry.mappedSize, std::max(0, font.face), font.weight);
+#ifdef IMGUI_ENABLE_FREETYPE
+        if (font.weight > 0 && (config.FontNo >> 16) == 0) {
+            config.FontLoaderFlags |= ImGuiFreeType::WeightFlag(font.weight);
+        }
+#endif
         entry.font = ImGui::GetIO().Fonts->AddFontFromMemoryTTF((void*) entry.mapped, (int) entry.mappedSize, 16.0f,
                                                                 &config);
         if (entry.font == nullptr) {

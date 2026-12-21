@@ -40,7 +40,8 @@ public:
     std::function<void()> onClose;
     // During preparingResize(), width/height are the proposed client size and
     // swap() captures the frame without presenting or changing the native window.
-    std::function<void()> onModalFrame;
+    // Returns the desired interval between frame starts, in milliseconds.
+    std::function<double()> onModalFrame;
     std::function<bool(unsigned long long kind, const std::wstring& text)> onCopyData;
     std::function<bool(UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& result)> onMessage;
     void* imguiContext = nullptr;
@@ -98,9 +99,13 @@ private:
     bool inSizeMove = false;
     bool inModalFrame = false;
     bool glideOn = false;
-    ULONGLONG lastResizeFrame = 0;
+    struct ModalTimer;
+    std::unique_ptr<ModalTimer> modalTimer;
+    UINT_PTR modalSerial = 0;
 
-    void modalFrame();
+    void tickModal();
+    void renderModal();
+    void presentModal(bool keepLayer);
     void prepareResize(int clientWidth, int clientHeight, bool refresh = false);
     void showResizeLayer(const RECT& position);
     void releaseResize();

@@ -183,8 +183,14 @@ bool ResizeSurface::updateLayer(HWND owner, const RECT& position) {
         width != position.right - position.left || height != position.bottom - position.top) {
         return false;
     }
-    if (layerCurrent && EqualRect(&layerRect, &position)) {
-        return false;
+    if (layerCurrent) {
+        if (EqualRect(&layerRect, &position) ||
+            !SetWindowPos(layer, nullptr, position.left, position.top, 0, 0,
+                          SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)) {
+            return false;
+        }
+        layerRect = position;
+        return true;
     }
     CurrentGl context(deviceContext, glContext);
     if (!context.valid) {

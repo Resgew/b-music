@@ -739,6 +739,10 @@ namespace NewUi {
         return ClickPhase::None;
     }
 
+    void cancelClick() {
+        clickArmed = false;
+    }
+
     bool click(float x, float y, float w, float h) {
         return clickPhase(x, y, w, h) == ClickPhase::Up;
     }

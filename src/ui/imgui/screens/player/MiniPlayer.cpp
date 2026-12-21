@@ -28,6 +28,7 @@
 #include "ui/imgui/screens/player/MiniLyrics.h"
 #include "ui/imgui/screens/player/PlayerBar.h"
 #include "ui/imgui/screens/player/QueuePanel.h"
+#include "ui/imgui/screens/player/QueueRows.h"
 #include "ui/imgui/screens/player/VolumePopup.h"
 #include "ui/imgui/screens/shell/Covers.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
@@ -64,7 +65,6 @@ namespace MiniPlayer {
         constexpr float SUBTITLE_SIZE = 13.5f;
         constexpr float SUBTITLE_SLIDE = 10.0f;
         constexpr double SUBTITLE_SEC = 0.28;
-        constexpr double DOUBLE_CLICK = 0.35;
         constexpr double MOVE_SEC = 0.28;
         constexpr float MIX_SEC = 0.22f;
         constexpr float BODY_MIN = 24.0f;
@@ -99,8 +99,7 @@ namespace MiniPlayer {
         bool hideTaskbarSupported = true;
         float queueOffset = 0.0f;
         float queueSmooth = 0.0f;
-        size_t lastQueueRow = (size_t) -1;
-        double lastQueueClick = 0.0;
+        QueueRows queueRows;
         double lastToggleAt = -10.0;
         std::string marqueeKey;
         double marqueeElapsed = 0.0;
@@ -152,6 +151,7 @@ namespace MiniPlayer {
         }
 
         void resetScenes() {
+            queueRows = {};
             resetLyrics();
             moveOn = false;
             bodyMode = Mode::Card;
@@ -192,6 +192,7 @@ namespace MiniPlayer {
                 lyricsView.release();
             }
             beginMove();
+            queueRows = {};
             mode = next;
             changed = true;
             progressDragging = false;
@@ -878,14 +879,11 @@ namespace MiniPlayer {
             }
         }
 
-        bool drawQueueRow(size_t index, const MusicSearch::Song& song, float y, float w, float top, float bottom,
-                          bool blocked) {
+        bool drawQueueRow(size_t place, size_t index, const MusicSearch::Song& song, float y, float w, float top,
+                          float bottom, bool blocked) {
             float hitTop = std::max(y, top);
             float hitBot = std::min(y + QUEUE_ROW_H, bottom);
             bool hovered = !blocked && hitBot > hitTop && NewUi::hit(10.0f, hitTop, w - 20.0f, hitBot - hitTop);
-            if (hovered) {
-                claimRect(10.0f, hitTop, w - 20.0f, hitBot - hitTop);
-            }
             float lit = UiState::motion("mini#qrow#" + std::to_string(song.id) + "#" + std::to_string(index),
                                         hovered ? 1.0f : 0.0f, 20.0f);
             if (lit > 0.001f) {
@@ -933,12 +931,11 @@ namespace MiniPlayer {
                 NewUi::closeMenu();
                 MusicMenus::song(song, 0, NewUi::mouseX, NewUi::mouseY);
             }
+            if (hovered && !NewUi::rawHit(thumbX, thumbY, thumbSize, thumbSize)) {
+                queueRows.press(place, y);
+            }
             if (hovered && !locked && NewUi::click(10.0f, hitTop, w - 20.0f, hitBot - hitTop)) {
-                double now = ImGui::GetTime();
-                bool twice = lastQueueRow == index && now - lastQueueClick < DOUBLE_CLICK;
-                lastQueueRow = twice ? (size_t) -1 : index;
-                lastQueueClick = now;
-                if (twice) {
+                if (queueRows.doubleClick(index)) {
                     UiSound::request(UiSound::TICK);
                     Player::jump(index);
                     return true;
@@ -947,10 +944,11 @@ namespace MiniPlayer {
             return false;
         }
 
-        void drawQueueBody(float w, float h, bool blocked) {
+        void drawQueueBody(float w, float h, bool blocked, uint32_t raised) {
             float top = HEADER_BOTTOM + 4.0f;
             float bottom = h - FOOTER_H - 4.0f;
             if (bottom - top < BODY_MIN) {
+                queueRows = {};
                 return;
             }
             UiRender::hLine(18.0f, w - 18.0f, top - 2.0f, white(0.12f));
@@ -970,24 +968,20 @@ namespace MiniPlayer {
             queueOffset = std::clamp(queueOffset, 0.0f, maxOffset);
             queueSmooth = UiRender::snapLayout(UiRender::approach(queueSmooth, queueOffset, 18.0f));
             if (songs.empty()) {
+                queueRows = {};
                 const char* empty = "播放列表是空的";
                 float textW = UiFont::width(empty, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
                 UiRender::textLine(empty, (w - textW) * 0.5f, top, view, white(0.62f), UiFont::MEDIUM,
                                    UiWidgets::TEXT_CONTROL);
                 return;
             }
+            claimRect(10.0f, top, w - 20.0f, std::min(view, (float) songs.size() * QUEUE_ROW_H));
             UiRender::scissor(0.0f, top, w, view);
-            size_t first = (size_t) std::max(0.0f, std::floor(queueSmooth / QUEUE_ROW_H));
-            for (size_t i = first; i < songs.size(); i++) {
-                float y = top - queueSmooth + (float) i * QUEUE_ROW_H;
-                if (y > bottom) {
-                    break;
-                }
-                size_t index = Player::slot(i);
-                if (index >= songs.size() || drawQueueRow(index, songs[index], y, w, top, bottom, blocked)) {
-                    break;
-                }
-            }
+            MusicRows::TrackFrame frame{10.0f, top, w - 20.0f, bottom, QUEUE_ROW_H, raised, white(0.18f)};
+            queueRows.draw(frame, queueSmooth, queueOffset, maxOffset, blocked || mode != Mode::Queue,
+                           [&](size_t place, size_t index, float y, bool busy) {
+                               return drawQueueRow(place, index, songs[index], y, w, top, bottom, busy);
+                           });
             UiRender::unscissor();
         }
 
@@ -1120,8 +1114,9 @@ namespace MiniPlayer {
         void drawCardMode(const MusicSearch::Song* song, float w, float h, float radius, bool blocked) {
             CardPalette pal = cardPalette(song);
             UiRender::roundRectGradientV(0.0f, 0.0f, w, h, radius, pal.top, pal.bottom);
+            bool controlsBlocked = blocked || queueRows.holding();
             bool windowHovered = !blocked && NewUi::hit(0.0f, 0.0f, w, h);
-            drawCardHeader(song, w, blocked || volumeOpen);
+            drawCardHeader(song, w, controlsBlocked || volumeOpen);
             if (bodyMode != Mode::Card) {
                 bool bodyBlocked = blocked || volumeOpen || bodyMode != mode;
                 float saved = UiRender::alphaMul;
@@ -1129,15 +1124,15 @@ namespace MiniPlayer {
                 if (bodyMode == Mode::Lyrics) {
                     drawLyricsBody(song, w, h, bodyBlocked);
                 } else {
-                    drawQueueBody(w, h, bodyBlocked);
+                    drawQueueBody(w, h, bodyBlocked, UiRender::mix(pal.top, 0xFFFFFFFFu, 0.08f));
                 }
                 UiRender::alphaMul = saved;
             }
-            drawTransportFooter(song, w, h, 1.0f, true, blocked);
+            drawTransportFooter(song, w, h, 1.0f, true, controlsBlocked);
             if (mode != Mode::Cover) {
-                drawVolumePopover(h, blocked);
+                drawVolumePopover(h, controlsBlocked);
             }
-            drawWindowButtons(w, windowHovered, true, 1.0f, blocked);
+            drawWindowButtons(w, windowHovered, true, 1.0f, controlsBlocked);
             UiRender::outline(0.0f, 0.0f, w, h, radius, white(0.14f));
         }
     }
@@ -1177,6 +1172,7 @@ namespace MiniPlayer {
         volumeOpen = false;
         volumeDragging = false;
         resetScenes();
+        MiniBar::reset();
         VolumePopup::close();
         NewUi::closeMenu();
     }
@@ -1258,7 +1254,8 @@ namespace MiniPlayer {
         if (compact()) {
             return MiniBar::isDragArea(x, y);
         }
-        if (progressDragging || volumeOpen || volumeDragging || x < 0.0f || x >= WIDTH || y < 0.0f || y >= height()) {
+        if (queueRows.dragging() || progressDragging || volumeOpen || volumeDragging || x < 0.0f || x >= WIDTH ||
+            y < 0.0f || y >= height()) {
             return false;
         }
         return !hitsControl(x, y);

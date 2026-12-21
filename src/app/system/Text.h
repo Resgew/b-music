@@ -12,4 +12,5 @@ namespace Text {
 #endif
     std::filesystem::path toPath(std::string_view utf8);
     std::string fromPath(const std::filesystem::path& path);
+    std::string extension(const std::filesystem::path& path);
 }

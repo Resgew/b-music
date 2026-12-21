@@ -1118,6 +1118,10 @@ namespace PlayerBar {
                                    ICON_SIZE, rest, hover, blocked)) {
             Player::setMode(Player::nextMode());
         }
+        if (!blocked && NewUi::pendingClick && QueuePanel::isTop() && Player::hasMovedPrevious() &&
+            NewUi::hit(cx - STEP - HIT * 0.5f, cy - HIT * 0.5f, HIT, HIT)) {
+            NewUi::clickConsumed = false;
+        }
         if (MusicRows::shapeButton(scope + "#previous", (int) SvgIcon::Shape::Previous, "上一首", cx - STEP, cy,
                                    ICON_SIZE, rest, hover, blocked)) {
             Player::previous();
