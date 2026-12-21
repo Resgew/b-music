@@ -6,6 +6,7 @@
 #include "ui/imgui/panel/UiTheme.h"
 #include "ui/imgui/panel/UiWidgets.h"
 #include "ui/imgui/screens/account/QrCode.h"
+#include "ui/imgui/screens/shell/Appearance.h"
 #include "ui/imgui/screens/shell/Dialog.h"
 #include "ui/imgui/screens/shell/Page.h"
 
@@ -44,7 +45,7 @@ namespace BindingsDialog {
         }
 
         void body(float x, float y, float w, float h) {
-            if (!Account::signedIn()) {
+            if (!Account::signedIn() || Appearance::hideCommunity()) {
                 Dialog::close();
                 return;
             }
@@ -108,7 +109,7 @@ namespace BindingsDialog {
     }
 
     void open() {
-        if (!Account::signedIn()) {
+        if (!Account::signedIn() || Appearance::hideCommunity()) {
             return;
         }
         Profile::reloadBindings();
