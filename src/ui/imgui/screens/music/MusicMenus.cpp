@@ -2,15 +2,18 @@
 #include "ui/imgui/screens/playlist/CreatePlaylistDialog.h"
 #include "ui/imgui/screens/messages/ShareDialog.h"
 #include "ui/imgui/screens/library/CloudMatchDialog.h"
+#include "ui/imgui/screens/library/LocalBindDialog.h"
 #include "app/music/Account.h"
 #include "app/music/Comments.h"
 #include "app/music/Downloads.h"
 #include "app/music/Library.h"
+#include "app/music/LocalIndex.h"
 #include "app/music/Playlists.h"
 #include "app/music/Shelf.h"
 #include "app/player/Player.h"
 #include "app/system/Notices.h"
 #include "app/system/Platform.h"
+#include "app/system/Text.h"
 #include "ui/imgui/menu/MenuItems.h"
 #include "ui/imgui/panel/Icon.h"
 #include "ui/imgui/panel/NewUi.h"
@@ -59,7 +62,14 @@ namespace MusicMenus {
             if (!song.file.empty()) {
                 return song.file;
             }
-            return song.id > 0 ? Downloads::pathOf(song.id) : std::string();
+            if (song.id <= 0) {
+                return std::string();
+            }
+            std::string path = LocalIndex::bestPath(song.id);
+            if (!path.empty()) {
+                return path;
+            }
+            return Downloads::pathOf(song.id);
         }
 
         std::string shareLink(Share::Kind kind, std::int64_t id) {
@@ -157,15 +167,65 @@ namespace MusicMenus {
                             copyLink("https://music.163.com/song?id=" + std::to_string(target.id));
                         }));
                     }
-                    std::string path = localPath(target);
-                    if (!path.empty()) {
-                        items.push_back(ActionMenuItem::make("打开文件所在目录", Icon::FOLDER_OPEN, [path] {
-                            Platform::reveal(std::filesystem::path(std::u8string(path.begin(), path.end())));
+                    if (playlist == LOCAL && !target.file.empty()) {
+                        std::optional<LocalIndex::IndexedFile> indexed = LocalIndex::findByPath(target.file);
+                        items.push_back(separator());
+                        if (indexed && indexed->file.id > 0) {
+                            std::int64_t fileId = indexed->file.id;
+                            items.push_back(ActionMenuItem::make(indexed->bound() ? "重新绑定歌曲" : "绑定歌曲", Icon::LINK,
+                                                                 [entry = *indexed, target] {
+                                                                     LocalBindDialog::openBind(entry, target);
+                                                                 }));
+                            if (indexed->bound()) {
+                                items.push_back(ActionMenuItem::make("解除绑定", Icon::CLOSE, [fileId] {
+                                    if (LocalIndex::unbind(fileId)) {
+                                        Notices::add(Notices::Kind::Done, "已解除绑定", 2000);
+                                    } else {
+                                        Notices::add(Notices::Kind::Failed, "解除绑定失败", 2500);
+                                    }
+                                }));
+                                std::vector<LocalIndex::IndexedFile> siblings =
+                                        LocalIndex::findBySongId(indexed->songId());
+                                int availableCount = 0;
+                                for (const LocalIndex::IndexedFile& sib : siblings) {
+                                    if (sib.file.available) {
+                                        availableCount++;
+                                    }
+                                }
+                                if (availableCount > 1) {
+                                    if (indexed->preferred()) {
+                                        items.push_back(ActionMenuItem::make("已是首选文件", Icon::CHECK, [] {})
+                                                                ->enabledIf([] { return false; }));
+                                    } else {
+                                        items.push_back(ActionMenuItem::make("设为这首歌的首选文件", Icon::STAR, [fileId] {
+                                            if (LocalIndex::setPreferred(fileId)) {
+                                                Notices::add(Notices::Kind::Done, "已设为首选文件", 2000);
+                                            } else {
+                                                Notices::add(Notices::Kind::Failed, "没能设为首选文件", 2500);
+                                            }
+                                        }));
+                                    }
+                                }
+                            }
+                        }
+                        std::string filePath = target.file;
+                        items.push_back(ActionMenuItem::make("定位文件", Icon::FOLDER_OPEN, [filePath] {
+                            Platform::reveal(Text::toPath(filePath));
                         }));
-                    } else if (target.id > 0) {
-                        items.push_back(ActionMenuItem::make("下载", Icon::DOWNLOAD, [target] {
-                                            Downloads::add(target);
-                                        })->enabledIf(available));
+                        items.push_back(ActionMenuItem::make("文件信息", Icon::INFO, [indexed, target] {
+                            LocalBindDialog::openTechInfo(indexed, target);
+                        }));
+                    } else {
+                        std::string path = localPath(target);
+                        if (!path.empty()) {
+                            items.push_back(ActionMenuItem::make("打开文件所在目录", Icon::FOLDER_OPEN, [path] {
+                                Platform::reveal(Text::toPath(path));
+                            }));
+                        } else if (target.id > 0) {
+                            items.push_back(ActionMenuItem::make("下载", Icon::DOWNLOAD, [target] {
+                                                Downloads::add(target);
+                                            })->enabledIf(available));
+                        }
                     }
                     if (playlist == CLOUD) {
                         const Shelf::Cloud& cloud = Shelf::cloud();

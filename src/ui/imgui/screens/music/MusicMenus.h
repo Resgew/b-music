@@ -13,6 +13,7 @@ class ActionMenuItem;
 namespace MusicMenus {
 
     constexpr std::int64_t CLOUD = -2;
+    constexpr std::int64_t LOCAL = -3;
 
     void song(const MusicSearch::Song& song, std::int64_t playlist, float x, float y);
     void playlist(std::int64_t id, const std::string& name, const std::string& creator, float x, float y);

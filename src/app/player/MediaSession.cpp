@@ -469,6 +469,9 @@ void MediaSession::finish() {
 
 void MediaSession::run() {
     if (!open()) {
+        if (stream && stream->missingFile()) {
+            missingFileFlag = true;
+        }
         failedFlag = true;
         return;
     }
@@ -597,8 +600,12 @@ bool MediaSession::failed() const {
     return failedFlag;
 }
 
+bool MediaSession::fileMissing() const {
+    return missingFileFlag;
+}
+
 float MediaSession::buffered() const {
-    return stream && openedFlag ? stream->buffered() : 0.0f;
+    return openedFlag && stream ? stream->buffered() : 0.0f;
 }
 
 bool MediaSession::hasVideo() const {

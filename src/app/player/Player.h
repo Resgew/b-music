@@ -15,11 +15,13 @@ namespace Player {
     enum class Taste { Default, Familiar, Explore };
     enum class Quality { Standard, Higher, Exhigh, Lossless, Hires, Jyeffect, Sky, Jymaster };
     enum class PreviousAction { Restart, Previous };
+    enum class LocalHijackMode { Always, QualityMatch, FallbackOnly, Off };
 
     constexpr int MODE_COUNT = 6;
     constexpr int TASTE_COUNT = 3;
     constexpr int QUALITY_COUNT = 8;
     constexpr int PREVIOUS_ACTION_COUNT = 2;
+    constexpr int LOCAL_HIJACK_MODE_COUNT = 4;
 
     void start();
     void poll();
@@ -36,7 +38,6 @@ namespace Player {
     void playTemporary(std::vector<MusicSearch::Song> songs);
     void returnFromTemporary();
     bool canReorderQueue();
-    bool hasMovedPrevious();
     void moveQueueItem(size_t fromPlace, size_t toPlace);
     std::uint64_t queueRevision();
     void remove(size_t index);
@@ -106,4 +107,12 @@ namespace Player {
     bool trial();
     bool neteaseAudio();
     const std::string& likes();
+
+    LocalHijackMode localHijackMode();
+    void setLocalHijackMode(LocalHijackMode value);
+    const char* localHijackModeName(LocalHijackMode value);
+    bool localHijackReport();
+    void setLocalHijackReport(bool value);
+    bool hijacked();
+    const std::string& activeLocalPath();
 }

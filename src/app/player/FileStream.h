@@ -3,6 +3,7 @@
 #include "app/music/NcmFile.h"
 #include "app/player/ByteSource.h"
 
+#include <atomic>
 #include <cstdio>
 #include <filesystem>
 #include <optional>
@@ -19,13 +20,19 @@ public:
     std::int64_t size() override;
     float buffered() override;
     bool failed() override;
+    bool missingFile() override;
     void abort() override;
 
 private:
+    void ensureOpen();
+
+    std::filesystem::path path;
     std::FILE* file = nullptr;
     std::optional<NcmFile::Header> ncm;
     std::int64_t base = 0;
     std::int64_t length = 0;
     std::int64_t position = 0;
-    bool failure = false;
+    bool initialized = false;
+    std::atomic<bool> failure{false};
+    std::atomic<bool> missing{false};
 };

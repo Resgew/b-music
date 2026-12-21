@@ -35,6 +35,7 @@ namespace Downloads {
     void setGrouping(Grouping value);
 
     const std::vector<Task>& tasks();
+    std::uint64_t revision();
     void add(const MusicSearch::Song& song);
     void add(const std::vector<MusicSearch::Song>& songs);
     void cancel(std::uint64_t id);

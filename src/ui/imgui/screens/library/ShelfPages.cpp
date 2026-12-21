@@ -1,8 +1,12 @@
 #include "ui/imgui/screens/library/ShelfPages.h"
+#include "app/music/LocalDatabase.h"
+#include "app/music/LocalIndex.h"
 #include "app/music/LocalMusic.h"
 #include "app/music/Shelf.h"
 #include "app/player/Player.h"
+#include "app/system/Notices.h"
 #include "ui/imgui/panel/Icon.h"
+#include "ui/imgui/panel/Notifications.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiRender.h"
 #include "ui/imgui/panel/UiSelection.h"
@@ -367,9 +371,27 @@ namespace ShelfPages {
         constexpr float FOLDER_W = 420.0f;
         constexpr float CHECK_SIZE = 16.0f;
 
+        enum LocalFilter {
+            LOCAL_ALL,
+            LOCAL_OFFICIAL_BOUND,
+            LOCAL_OWN_DOWNLOAD,
+            LOCAL_MANUAL_BOUND,
+            LOCAL_UNBOUND
+        };
+
         std::vector<LocalMusic::Folder> pendingFolders;
         std::vector<MusicRows::Row> localRows;
+        std::vector<MusicSearch::Song> localFilteredSongs;
         int localRevision = -1;
+        int localIndexRevision = -1;
+        int localFilter = LOCAL_ALL;
+        int localBuiltFilter = -1;
+        int localCountAll = 0;
+        int localCountOfficial = 0;
+        int localCountOwn = 0;
+        int localCountManual = 0;
+        int localCountUnbound = 0;
+        bool indexErrorNotified = false;
 
         float folderHeight() {
             return Dialog::HEADER + (float) pendingFolders.size() * Dialog::ROW_H + Dialog::GAP + Dialog::FOOTER;
@@ -456,81 +478,201 @@ namespace ShelfPages {
             Dialog::open(FOLDER_DIALOG, FOLDER_W, folderHeight(), folderBody);
         }
 
+        int availableSiblingCount(std::int64_t songId) {
+            if (songId <= 0) {
+                return 0;
+            }
+            int count = 0;
+            for (const LocalIndex::IndexedFile& sib : LocalIndex::findBySongId(songId)) {
+                if (sib.file.available) {
+                    count++;
+                }
+            }
+            return count;
+        }
+
         void syncLocalRows() {
-            if (localRevision == LocalMusic::revision()) {
+            if (localRevision == LocalMusic::revision() && localIndexRevision == LocalIndex::revision() &&
+                localBuiltFilter == localFilter) {
                 return;
             }
             localRevision = LocalMusic::revision();
+            localIndexRevision = LocalIndex::revision();
+            localBuiltFilter = localFilter;
             localRows.clear();
+            localFilteredSongs.clear();
+            localCountAll = 0;
+            localCountOfficial = 0;
+            localCountOwn = 0;
+            localCountManual = 0;
+            localCountUnbound = 0;
+
             const std::vector<MusicSearch::Song>& songs = LocalMusic::songs();
             const std::vector<std::int64_t>& sizes = LocalMusic::sizes();
             localRows.reserve(songs.size());
+            localFilteredSongs.reserve(songs.size());
+
             for (size_t i = 0; i < songs.size(); i++) {
-                MusicRows::Row row = MusicRows::songRow(songs[i]);
-                row.key = "local#" + std::to_string(i);
+                const MusicSearch::Song& song = songs[i];
+                LocalIndex::EntryPtr entry =
+                        song.file.empty() ? nullptr : LocalIndex::findByPathKey(LocalDatabase::normalizePathKey(song.file));
+                bool isManual = entry != nullptr && entry->binding &&
+                        entry->binding->bindSource == LocalDatabase::BindSource::Manual;
+                bool isOwn = entry != nullptr && entry->file.sourceKind == LocalDatabase::SourceKind::OwnDownload;
+                bool isBound = entry != nullptr ? entry->bound() : song.id > 0;
+                bool isOfficial = entry != nullptr
+                        ? (entry->file.sourceKind == LocalDatabase::SourceKind::OfficialDb ||
+                           entry->file.sourceKind == LocalDatabase::SourceKind::Ncm163Key)
+                        : song.id > 0;
+
+                LocalFilter bucket = LOCAL_UNBOUND;
+                if (!isBound) {
+                    bucket = LOCAL_UNBOUND;
+                    localCountUnbound++;
+                } else if (isManual) {
+                    bucket = LOCAL_MANUAL_BOUND;
+                    localCountManual++;
+                } else if (isOwn) {
+                    bucket = LOCAL_OWN_DOWNLOAD;
+                    localCountOwn++;
+                } else if (isOfficial) {
+                    bucket = LOCAL_OFFICIAL_BOUND;
+                    localCountOfficial++;
+                } else {
+                    bucket = LOCAL_MANUAL_BOUND;
+                    localCountManual++;
+                }
+                localCountAll++;
+
+                bool matches = localFilter == LOCAL_ALL || localFilter == bucket;
+                if (!matches) {
+                    continue;
+                }
+
+                MusicRows::Row row = MusicRows::songRow(song, MusicMenus::LOCAL);
+                row.key = "local#" + std::to_string(localFilter) + "#" + std::to_string(i);
                 row.local = true;
-                if (i < sizes.size() && songs[i].durationMs <= 0) {
+                if (entry != nullptr && row.mvLink <= 0) {
+                    if (entry->preferred() && availableSiblingCount(entry->songId()) > 1) {
+                        row.badge = "首选";
+                        row.accent = true;
+                    } else if (entry->file.qualityLevel >= (int) Player::Quality::Lossless) {
+                        row.badge = Player::qualityName((Player::Quality) entry->file.qualityLevel);
+                        row.accent = false;
+                    }
+                }
+                if (i < sizes.size() && song.durationMs <= 0) {
                     row.stat = amount(sizes[i]);
                 }
+                localFilteredSongs.push_back(song);
                 localRows.push_back(std::move(row));
             }
         }
     }
 
     void openLocal() {
-        LocalMusic::refresh();
+        if (!LocalMusic::scanning()) {
+            LocalMusic::refresh();
+        }
     }
 
     void drawLocal() {
+        if (!LocalMusic::scanned() && !LocalMusic::scanning()) {
+            LocalMusic::refresh();
+        }
+        if (LocalIndex::available()) {
+            indexErrorNotified = false;
+        } else if (LocalIndex::ready() && !indexErrorNotified) {
+            indexErrorNotified = true;
+            Notifications::keyed("local#index#error", Notifications::FAILED,
+                                 "本地音乐记录无法打开，这次只做临时扫描", 5000);
+        }
         float left = Page::left();
         float right = Page::right();
         float width = right - left;
         float top = Page::top();
         float bottom = MainWindow::contentBottom();
         syncLocalRows();
-        const std::vector<MusicSearch::Song>& songs = LocalMusic::songs();
         bool busy = LocalMusic::scanning();
-        float listOffset = TITLE_H + TITLE_GAP;
-        bool footer = busy || localRows.empty();
+        bool syncingOfficial = LocalMusic::syncingOfficial();
+        LocalIndex::CloudSyncStats cloudStats = LocalIndex::cloudSyncStats();
+        float tabsOffset = TITLE_H + TITLE_GAP;
+        float listOffset = tabsOffset + Segments::HEIGHT + TITLE_GAP;
+        bool footer = (busy && localRows.empty()) || localRows.empty();
         float contentH = listOffset + (float) localRows.size() * MusicRows::ROW_H + MusicGrid::footerHeight(footer) +
                 MainWindow::contentInset();
-        int playingRow = MusicRows::playingIndex(songs, true);
+        int playingRow = MusicRows::playingIndex(localFilteredSongs, true);
         float safeBottom = bottom - MainWindow::contentInset();
         float viewH = std::max(0.0f, safeBottom - top);
         float maxScroll = std::max(0.0f, contentH - (bottom - top));
         bool canLocate = playingRow >= 0 && maxScroll > 1.0f;
-        Page::Scroll scroll("local", top, bottom, contentH, left, width);
+        std::string scrollId = "local#" + std::to_string(localFilter);
+        Page::Scroll scroll(scrollId, top, bottom, contentH, left, width);
         bool blocked = scroll.begin();
         MusicRows::Locate locate =
                 MusicRows::prepareLocate("local#locate", right, safeBottom, canLocate, false, Page::occluded());
         float y = top - scroll.offset;
         if (y + TITLE_H > top) {
-            float playX = heading("本地音乐", songs.empty() ? std::string() : std::to_string(songs.size()) + " 首",
-                                  left, right, y, songs, "local", blocked);
+            std::string statusText;
+            if (busy) {
+                statusText = "正在同步 (" + std::to_string(LocalMusic::found()) + ")";
+            } else if (cloudStats.syncing && cloudStats.totalSongs > 0) {
+                statusText = "正在补全歌曲信息 " + std::to_string(cloudStats.syncedSongs) + "/" +
+                        std::to_string(cloudStats.totalSongs);
+            } else if (!localFilteredSongs.empty()) {
+                statusText = std::to_string(localFilteredSongs.size()) + " 首";
+            }
+            float playX = heading("本地音乐", statusText, left, right, y, localFilteredSongs, "local", blocked);
+            float buttonY = y + (TITLE_H - BUTTON_H) * 0.5f;
             const std::string choose = "选择目录";
             float chooseW = Page::buttonWidth(choose, Icon::FOLDER_OPEN);
             float chooseX = playX - 10.0f - chooseW;
-            float buttonY = y + (TITLE_H - BUTTON_H) * 0.5f;
             if (Page::button("local#choose", choose, chooseX, buttonY, chooseW, false, blocked, Icon::FOLDER_OPEN,
                              BUTTON_H)) {
                 openFolders();
             }
-            if (Page::iconButton("local#refresh", Icon::REFRESH, "重新扫描", chooseX - 10.0f - 28.0f,
+            const std::string syncLabel = "同步网易云下载";
+            float syncW = Page::buttonWidth(syncLabel, Icon::IMPORT);
+            float syncX = chooseX - 10.0f - syncW;
+            if (Page::button("local#syncOfficial", syncLabel, syncX, buttonY, syncW, false, blocked || syncingOfficial,
+                             Icon::IMPORT, BUTTON_H, syncingOfficial)) {
+                LocalMusic::syncOfficial();
+            }
+            if (Page::iconButton("local#refresh", Icon::REFRESH, "重新扫描", syncX - 10.0f - 28.0f,
                                  y + (TITLE_H - 28.0f) * 0.5f, blocked || busy)) {
                 LocalMusic::refresh();
             }
         }
+        float tabsY = y + tabsOffset;
+        if (tabsY + Segments::HEIGHT > top && tabsY < bottom) {
+            std::vector<Segments::Item> tabs = {
+                    {LOCAL_ALL, "全部", 0, 0, countOf(localCountAll, false)},
+                    {LOCAL_OFFICIAL_BOUND, "网易云下载", 0, 0, countOf(localCountOfficial, false)},
+                    {LOCAL_OWN_DOWNLOAD, "B Music 下载", 0, 0, countOf(localCountOwn, false)},
+                    {LOCAL_MANUAL_BOUND, "手动绑定", 0, 0, countOf(localCountManual, false)},
+                    {LOCAL_UNBOUND, "未绑定", 0, 0, countOf(localCountUnbound, false)}};
+            localFilter = Segments::draw("local#filter", localFilter, tabs, left, tabsY, blocked, width);
+        }
         float listY = y + listOffset;
-        rows(localRows, songs, left, listY, width, top, bottom, blocked || locate.hovered);
+        rows(localRows, localFilteredSongs, left, listY, width, top, bottom, blocked || locate.hovered);
         float footY = listY + (float) localRows.size() * MusicRows::ROW_H;
-        if (MusicGrid::footer("local#status", std::string(), busy && localRows.empty(), localRows.empty(),
-                              LocalMusic::scanned() ? "没有找到本地音乐" : std::string(), left, right, footY,
-                              blocked)) {
+        std::string emptyText;
+        if (LocalMusic::scanned()) {
+            switch (localFilter) {
+                case LOCAL_OFFICIAL_BOUND: emptyText = "没有网易云下载的歌曲"; break;
+                case LOCAL_OWN_DOWNLOAD: emptyText = "没有在 B Music 下载的歌曲"; break;
+                case LOCAL_MANUAL_BOUND: emptyText = "没有手动绑定的本地歌曲"; break;
+                case LOCAL_UNBOUND: emptyText = "没有未绑定的本地歌曲"; break;
+                default: emptyText = "没有找到本地音乐"; break;
+            }
+        }
+        if (MusicGrid::footer("local#status", std::string(), busy && localRows.empty(), localRows.empty(), emptyText,
+                              left, right, footY, blocked)) {
             LocalMusic::refresh();
         }
         scroll.end();
         if (MusicRows::drawLocate(locate, Page::occluded())) {
-            Page::scrollTo("local",
+            Page::scrollTo(scrollId,
                            MusicRows::locateTarget(listOffset, playingRow, MusicRows::ROW_H, viewH, maxScroll));
             MusicRows::flashPlaying();
         }
