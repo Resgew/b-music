@@ -10,6 +10,7 @@
 #include "ui/imgui/screens/shell/Hotkeys.h"
 #include "ui/imgui/screens/shell/Logo.h"
 #include "ui/imgui/screens/shell/MiniAnchor.h"
+#include "ui/imgui/screens/shell/MusicDrop.h"
 #include "ui/imgui/screens/shell/SvgIcon.h"
 #include "ui/imgui/screens/shell/TaskbarControls.h"
 #include "ui/imgui/screens/player/MiniBar.h"
@@ -62,6 +63,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -655,7 +657,13 @@ namespace ImGuiApp {
             }
             ShowWindow(window.hwnd, SW_HIDE);
         };
+        MusicDrop::attach(window.hwnd);
         window.onMessage = [&](UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& result) {
+            if (msg == WM_DROPFILES) {
+                MusicDrop::dropFiles(reinterpret_cast<HDROP>(wParam));
+                result = 0;
+                return true;
+            }
             if (msg == TRAY_MESSAGE) {
                 UINT event = LOWORD(lParam);
                 if (event == WM_LBUTTONUP || event == WM_LBUTTONDBLCLK) {
@@ -757,6 +765,7 @@ namespace ImGuiApp {
                 int x = bounds.left;
                 if (!miniShown) {
                     miniShown = true;
+                    MusicDrop::setEnabled(false);
                     if (Appearance::rememberWindow() && IsWindowVisible(window.hwnd) && storeWindow(window, scale)) {
                         Config::save();
                     }
@@ -791,6 +800,7 @@ namespace ImGuiApp {
                 return;
             }
             miniShown = false;
+            MusicDrop::setEnabled(true);
             Config::data()["miniX"] = (int) bounds.left;
             Config::data()["miniBottom"] = miniAnchor.bottom(restingH, up);
             Config::save();
@@ -876,7 +886,7 @@ namespace ImGuiApp {
             }
             ImGui::NewFrame();
             UiState::beginFrame();
-            if (interacted()) {
+            if (interacted() || MusicDrop::active()) {
                 lastInput = std::chrono::steady_clock::now();
             }
             Services::poll();
@@ -900,6 +910,7 @@ namespace ImGuiApp {
                 restoreMainCursor();
             }
             Page::forgetHidden();
+            MusicDrop::draw(window.framed || MainWindow::maximized() ? 0.0f : window.cornerRadius() / scale);
             UiRender::end();
             if (NewUi::caretFrame == NewUi::frameCounter) {
                 window.setTextArea(NewUi::caretScreenX, NewUi::caretScreenY, NewUi::caretScreenH, UiIme::wanted());
@@ -989,6 +1000,7 @@ namespace ImGuiApp {
             hideTray(window.hwnd);
             Hotkeys::setHost(nullptr);
             MediaControls::stop();
+            MusicDrop::detach();
             DestroyWindow(window.hwnd);
         };
 
@@ -1096,7 +1108,7 @@ namespace ImGuiApp {
             bool lively = pageAnimating() || sinceMs(lastInput) < INPUT_GRACE_MS;
             bool watched = UiState::live() && sighted;
             double themeMs = ThemeRuntime::frameInterval(focused, sighted, frameMs);
-            bool full = watched || (lively && focused);
+            bool full = MusicDrop::active() || watched || (lively && focused);
             double mainGap = full ? 0.0 : themeMs > 0.0 ? themeMs : lively ? BACKGROUND_FRAME_MS : IDLE_FRAME_MS;
             nextMain = started +
                     std::chrono::duration_cast<std::chrono::steady_clock::duration>(
@@ -1116,6 +1128,7 @@ namespace ImGuiApp {
         NewUi::hooks.openMenu = nullptr;
         window.onModalFrame = nullptr;
         window.onClose = nullptr;
+        MusicDrop::detach();
         window.onMessage = nullptr;
         Config::save();
 

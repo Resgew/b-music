@@ -3,10 +3,13 @@
 #include "app/music/MusicSearch.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 
 namespace LocalMusic {
+
+    enum class DropStatus { Playable, Unplayable, Unknown };
 
     struct Folder {
         std::string key;
@@ -36,6 +39,12 @@ namespace LocalMusic {
     void start();
     void poll();
     void stop();
+    bool hasAudioExtension(const std::filesystem::path& path);
+    const char* dropRestriction();
+    DropStatus checkDrop(const std::filesystem::path& path);
+    void dropFiles(std::vector<std::filesystem::path> files);
+    bool dropping();
+    void cancelDrops();
     void refresh();
     void syncOfficial();
     bool syncingOfficial();

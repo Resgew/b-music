@@ -10,6 +10,7 @@
 #include "ui/imgui/screens/shell/SvgIcon.h"
 #include "ui/imgui/screens/player/MiniPlayer.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
+#include "ui/imgui/screens/shell/MusicDrop.h"
 #include "ui/imgui/screens/shell/Page.h"
 #include "ui/imgui/screens/shell/SdlWindow.h"
 #include "ui/imgui/screens/theme/ThemeAssets.h"
@@ -22,6 +23,7 @@
 #include "ui/imgui/screens/theme/ThemeSounds.h"
 #include "ui/imgui/theme/ThemeStyle.h"
 #include "app/music/Checkin.h"
+#include "app/music/LocalMusic.h"
 #include "app/player/MediaControls.h"
 #include "app/music/Together.h"
 #include "app/system/AppInfo.h"
@@ -53,9 +55,11 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -289,6 +293,12 @@ namespace ImGuiApp {
         };
 #endif
         Services::start();
+        window.onDragOver = MusicDrop::onDragOver;
+        window.onDrop = [](std::vector<std::filesystem::path> files, int, int) {
+            if (!MiniPlayer::active()) {
+                LocalMusic::dropFiles(std::move(files));
+            }
+        };
         MediaControls::start(nullptr);
         window.imguiContext = ImGui::GetCurrentContext();
         uint32_t iconAccent = 0;
@@ -318,6 +328,7 @@ namespace ImGuiApp {
                 bool entering = !miniShown;
                 if (entering) {
                     miniShown = true;
+                    MusicDrop::setEnabled(false);
                     if (Appearance::rememberWindow() && window.visible() && storeWindow(window, scale)) {
                         Config::save();
                     }
@@ -372,6 +383,7 @@ namespace ImGuiApp {
                 return;
             }
             miniShown = false;
+            MusicDrop::setEnabled(true);
             scale = window.displayScale() * Appearance::zoomFactor(false);
             SDL_SetWindowAlwaysOnTop(window.window, false);
             window.setSkipTaskbar(false);
@@ -416,7 +428,7 @@ namespace ImGuiApp {
             window.newFrame();
             ImGui::NewFrame();
             UiState::beginFrame();
-            if (interacted()) {
+            if (interacted() || MusicDrop::active()) {
                 lastInput = std::chrono::steady_clock::now();
             }
             Services::poll();
@@ -432,6 +444,7 @@ namespace ImGuiApp {
             UiRender::begin(ImGui::GetForegroundDrawList());
             NewUi::render(MainWindow::draw);
             Page::forgetHidden();
+            MusicDrop::draw(MainWindow::cornerRadius);
             UiRender::end();
 
             ImGui::Render();
@@ -554,7 +567,7 @@ namespace ImGuiApp {
             bool lively = UiState::animating() || Notifications::active() || sinceMs(lastInput) < INPUT_GRACE_MS;
             bool watched = UiState::live() && sighted;
             double themeMs = ThemeRuntime::frameInterval(foreground, sighted, frameMs);
-            if (watched || (lively && foreground)) {
+            if (MusicDrop::active() || watched || (lively && foreground)) {
                 holdUntil(started, frameMs);
             } else if (themeMs > 0.0) {
                 sleepUntil(started, themeMs);
@@ -567,6 +580,7 @@ namespace ImGuiApp {
         }
 
         NewUi::hooks.openMenu = nullptr;
+        window.onDrop = nullptr;
         window.onClose = nullptr;
         Config::save();
 

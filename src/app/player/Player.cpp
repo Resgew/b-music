@@ -9,6 +9,7 @@
 #include "app/music/Downloads.h"
 #include "app/music/Library.h"
 #include "app/music/LocalIndex.h"
+#include "app/music/LocalMusic.h"
 #include "app/music/SongJson.h"
 #include "app/music/SongRights.h"
 #include "app/music/Together.h"
@@ -25,6 +26,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <iterator>
 #include <optional>
 #include <memory>
 #include <numeric>
@@ -170,6 +172,26 @@ namespace Player {
         LocalHijackMode hijackMode = LocalHijackMode::Always;
         bool hijackReportEnabled = true;
         bool official = false;
+
+        struct SavedQueue {
+            std::vector<MusicSearch::Song> songs;
+            std::vector<size_t> order;
+            size_t index;
+            double position;
+            Mode mode;
+            bool playing;
+            bool chasing;
+            bool retriedRoam;
+            std::string level;
+            std::string likes;
+            bool trial;
+            bool official;
+            bool local;
+        };
+
+        // Heart and Roam own parked even while a temporary list is playing.
+        std::optional<SavedQueue> original;
+        bool advancePending = false;
 
         LocalIndex::HijackPolicy toHijackPolicy(LocalHijackMode mode) {
             switch (mode) {
@@ -432,13 +454,16 @@ namespace Player {
             if (session) {
                 return std::max(0.0, session->position() - AudioOutput::lag());
             }
-            if (pendingSeek > 0.0) {
+            if (pendingSeek >= 0.0) {
                 return pendingSeek;
             }
             return resumeAt;
         }
 
         void saveQueue() {
+            if (original) {
+                return;
+            }
             lastSaved = std::chrono::steady_clock::now();
             if (list.empty()) {
                 Store::remove(QUEUE_STORE);
@@ -472,7 +497,7 @@ namespace Player {
             list.clear();
             for (const nlohmann::json& item : doc["songs"]) {
                 MusicSearch::Song song = SongJson::read(item);
-                if (song.id > 0) {
+                if (song.id > 0 || !song.file.empty()) {
                     list.push_back(std::move(song));
                 }
             }
@@ -669,6 +694,7 @@ namespace Player {
         }
 
         void load(size_t index, double startAt, bool play);
+        void endTemporary(bool resume);
         bool returnToParked();
 
         std::optional<size_t> upcoming() {
@@ -717,6 +743,24 @@ namespace Player {
 
         void advance(int step, bool automatic = false) {
             if (list.empty()) {
+                return;
+            }
+            if (original) {
+                if (step < 0 && at == 0) {
+                    if (needsReload()) {
+                        load(0, 0.0, true);
+                    } else {
+                        seek(0.0);
+                    }
+                } else if (step > 0 && at + 1 == list.size()) {
+                    if (LocalMusic::dropping()) {
+                        advancePending = true;
+                    } else {
+                        returnFromTemporary();
+                    }
+                } else {
+                    load(step < 0 ? at - 1 : at + 1, 0.0, true);
+                }
                 return;
             }
             size_t count = list.size();
@@ -797,6 +841,11 @@ namespace Player {
             }
             release();
             failures++;
+            if (original) {
+                // Defer to poll() so a batch of vanished files cannot recurse through load().
+                advancePending = true;
+                return;
+            }
             if (failures >= (int) list.size()) {
                 failures = 0;
                 status = State::Paused;
@@ -827,6 +876,9 @@ namespace Player {
             if (!AudioOutput::open()) {
                 status = State::Paused;
                 Notices::add(Notices::Kind::Failed, "无法打开音频设备", 3000);
+                if (original) {
+                    endTemporary(false);
+                }
                 return;
             }
             session = std::make_shared<MediaSession>(MediaSession::local(path), 0, AudioOutput::sampleRate(), false,
@@ -1039,6 +1091,7 @@ namespace Player {
         }
 
         void load(size_t index, double startAt, bool play) {
+            advancePending = false;
             chasing = false;
             listen();
             report("ui");
@@ -1048,7 +1101,7 @@ namespace Player {
                 return;
             }
             at = index;
-            resumeAt = 0.0;
+            resumeAt = startAt;
             heardId = list[at].id;
             heardLocal = !list[at].file.empty();
             hijackedNow = false;
@@ -1073,6 +1126,9 @@ namespace Player {
             std::int64_t id = list[at].id;
             if (!list[at].file.empty()) {
                 openLocal(list[at].file, startAt);
+                if (serial != ticket) {
+                    return;
+                }
                 countLikes(serial, id);
                 saveQueue();
                 return;
@@ -1104,7 +1160,7 @@ namespace Player {
             data["localHijackReport"] = hijackReportEnabled;
             data["volumeBalance"] = balanceEnabled;
             data["outputDevice"] = outputName;
-            data["playMode"] = (int) playMode;
+            data["playMode"] = (int) (original ? original->mode : playMode);
             data["playModeBase"] = (int) baseMode;
             data["roamTaste"] = (int) roamTaste;
             data["quality"] = (int) preferred;
@@ -1353,7 +1409,9 @@ namespace Player {
             listen();
             report("playend");
             heardAt = 0.0;
-            if (playMode == Mode::Single || (playMode == Mode::Order && at + 1 >= list.size())) {
+            if (original) {
+                advance(1, true);
+            } else if (playMode == Mode::Single || (playMode == Mode::Order && at + 1 >= list.size())) {
                 rewindCurrent(playMode == Mode::Single);
             } else {
                 advance(1, true);
@@ -1713,6 +1771,90 @@ namespace Player {
                 default: return;
             }
         }
+
+        void endTemporary(bool resume) {
+            LocalMusic::cancelDrops();
+            if (!original) {
+                return;
+            }
+            ++selection;
+            ++ticket;
+            listen();
+            report("ui");
+            release();
+            auto saved = std::move(*original);
+            original.reset();
+            list = std::move(saved.songs);
+            shuffled = std::move(saved.order);
+            at = saved.index;
+            playMode = saved.mode;
+            ++revision;
+            advancePending = false;
+            failures = 0;
+            confirming = false;
+            copyrightNotified = false;
+            pendingSeek = -1.0;
+            resumeAt = saved.position;
+            delivered = std::move(saved.level);
+            likeLabel = std::move(saved.likes);
+            trialClip = saved.trial;
+            official = saved.official;
+            heardLocal = saved.local;
+            heardId = 0;
+            status = list.empty() ? State::Idle : State::Paused;
+            if (resume && saved.playing && !list.empty()) {
+                load(at, saved.position, true);
+            }
+            chasing = resume && saved.chasing;
+            retriedRoam = saved.retriedRoam;
+        }
+    }
+
+    bool temporary() {
+        return original.has_value();
+    }
+
+    void playTemporary(std::vector<MusicSearch::Song> songs) {
+        if (songs.empty() || suspended || Together::active()) {
+            return;
+        }
+        if (original) {
+            list.insert(list.end(), std::make_move_iterator(songs.begin()), std::make_move_iterator(songs.end()));
+            ++revision;
+            return;
+        }
+        saveQueue();
+        auto& saved = original.emplace();
+        saved.position = currentPosition();
+        saved.playing = willPause();
+        saved.songs = std::move(list);
+        saved.order = std::move(shuffled);
+        saved.index = at;
+        saved.mode = playMode;
+        saved.chasing = chasing;
+        saved.retriedRoam = retriedRoam;
+        saved.level = std::move(delivered);
+        saved.likes = std::move(likeLabel);
+        saved.trial = trialClip;
+        saved.official = official;
+        saved.local = heardLocal;
+        ++selection;
+        ++sourceTicket;
+        ++blend.serial;
+        if (fetching && !engaged) {
+            armed = true;
+        }
+        fetching = false;
+        playMode = Mode::Order;
+        list = std::move(songs);
+        ++revision;
+        failures = 0;
+        copyrightNotified = false;
+        load(0, 0.0, true);
+    }
+
+    void returnFromTemporary() {
+        endTemporary(true);
     }
 
     void start() {
@@ -1768,6 +1910,12 @@ namespace Player {
         MediaSession::reap(false);
         AudioOutput::revive();
         tend();
+        if (advancePending) {
+            if (at + 1 < list.size() || !LocalMusic::dropping()) {
+                advance(1, true);
+            }
+            return;
+        }
         if (!session) {
             return;
         }
@@ -1808,7 +1956,7 @@ namespace Player {
             }
             if (!activeLocalFile.empty() && at < list.size() && !list[at].file.empty()) {
                 const bool missing = session->fileMissing();
-                if (missing) {
+                if (missing && !original) {
                     LocalIndex::markPathMissing(activeLocalFile);
                 }
                 skip(missing ? "找不到这首歌的本地文件" : "这首歌播放失败");
@@ -1822,13 +1970,14 @@ namespace Player {
         if (status == State::Playing && session->ended()) {
             finished();
         }
-        if (status == State::Playing &&
+        if (!original && status == State::Playing &&
             std::chrono::duration<double>(std::chrono::steady_clock::now() - lastSaved).count() >= SAVE_SECONDS) {
             saveQueue();
         }
     }
 
     void stop() {
+        endTemporary(false);
         listen();
         report("ui");
         saveQueue();
@@ -1855,6 +2004,7 @@ namespace Player {
     }
 
     void playAll(const std::vector<MusicSearch::Song>& songs) {
+        LocalMusic::cancelDrops();
         ++selection;
         size_t first = 0;
         while (first < songs.size() && copyrightLocked(songs[first])) {
@@ -1885,6 +2035,11 @@ namespace Player {
         if (index >= songs.size()) {
             return;
         }
+        if (original && &songs == &list) {
+            jump(index);
+            return;
+        }
+        LocalMusic::cancelDrops();
         unsigned serial = ++selection;
         if (!canPlayLocallyNow(songs[index]) && SongRights::pending(songs[index])) {
             SongRights::whenReady(songs[index], [serial, songs, index] {
@@ -1898,6 +2053,7 @@ namespace Player {
             noCopyright();
             return;
         }
+        endTemporary(false);
         copyrightNotified = false;
         if (special(playMode)) {
             Mode back = baseMode;
@@ -1916,6 +2072,7 @@ namespace Player {
         if (songs.empty() || index >= songs.size()) {
             return;
         }
+        endTemporary(false);
         if (special(playMode)) {
             Mode back = baseMode;
             leave(false);
@@ -1939,6 +2096,9 @@ namespace Player {
         if (index >= list.size()) {
             return;
         }
+        if (!original) {
+            LocalMusic::cancelDrops();
+        }
         unsigned serial = ++selection;
         if (!canPlayLocallyNow(list[index]) && SongRights::pending(list[index])) {
             SongRights::whenReady(list[index], [serial, index, id = list[index].id] {
@@ -1957,7 +2117,7 @@ namespace Player {
     }
 
     void playNext(const std::vector<MusicSearch::Song>& songs) {
-        if (songs.empty()) {
+        if (original || songs.empty()) {
             return;
         }
         std::vector<MusicSearch::Song> needRights;
@@ -2029,6 +2189,15 @@ namespace Player {
     }
 
     void playNow(const MusicSearch::Song& song) {
+        if (original && !song.file.empty()) {
+            for (size_t i = 0; i < list.size(); i++) {
+                if (list[i].file == song.file) {
+                    jump(i);
+                    return;
+                }
+            }
+        }
+        LocalMusic::cancelDrops();
         unsigned serial = ++selection;
         if (!canPlayLocallyNow(song) && SongRights::pending(song)) {
             SongRights::whenReady(song, [serial, song] {
@@ -2042,6 +2211,7 @@ namespace Player {
             noCopyright();
             return;
         }
+        endTemporary(false);
         if (list.empty()) {
             play({song}, 0);
             return;
@@ -2128,6 +2298,11 @@ namespace Player {
     }
 
     void clear() {
+        if (original) {
+            returnFromTemporary();
+            return;
+        }
+        LocalMusic::cancelDrops();
         ++selection;
         listen();
         report("ui");
@@ -2213,6 +2388,9 @@ namespace Player {
     }
 
     void next() {
+        if (!original) {
+            LocalMusic::cancelDrops();
+        }
         ++selection;
         copyrightNotified = false;
         advance(1);
@@ -2221,6 +2399,11 @@ namespace Player {
     void previous() {
         ++selection;
         copyrightNotified = false;
+        if (original) {
+            advance(-1);
+            return;
+        }
+        LocalMusic::cancelDrops();
         if (prevAction == PreviousAction::Restart && session && position() > 3.0) {
             seek(0.0);
             return;
@@ -2232,6 +2415,7 @@ namespace Player {
         seekSerial++;
         seekValue = std::max(0.0, seconds);
         if (session) {
+            advancePending = false;
             dropBlend(true);
             session->seek(std::max(0.0, seconds));
         } else if (status == State::Loading) {
@@ -2242,6 +2426,7 @@ namespace Player {
     }
 
     void suspend() {
+        endTemporary(false);
         suspended = true;
         if (status == State::Loading) {
             autoplay = false;
@@ -2440,7 +2625,7 @@ namespace Player {
     }
 
     void setMode(Mode value) {
-        if (value == playMode || (special(value) && !Account::signedIn())) {
+        if (original || value == playMode || (special(value) && !Account::signedIn())) {
             return;
         }
         if (special(playMode)) {
@@ -2471,7 +2656,7 @@ namespace Player {
     }
 
     void roam() {
-        if (!Account::signedIn()) {
+        if (original || !Account::signedIn()) {
             return;
         }
         if (playMode == Mode::Roam && !armed) {
@@ -2555,7 +2740,7 @@ namespace Player {
         }
         preferred = value;
         persist();
-        if (current() != nullptr && status != State::Idle) {
+        if (!original && current() != nullptr && status != State::Idle) {
             load(at, position(), status == State::Playing || (status == State::Loading && autoplay));
         }
     }

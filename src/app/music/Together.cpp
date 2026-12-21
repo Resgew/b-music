@@ -904,6 +904,7 @@ namespace Together {
         if (state.stage != Stage::Idle || !Account::signedIn() || !MusicApi::ready()) {
             return;
         }
+        Player::returnFromTemporary();
         state = Room{};
         state.stage = Stage::Starting;
         int serial = ++generation;
@@ -934,6 +935,7 @@ namespace Together {
         if (!Account::signedIn() || !MusicApi::ready() || joinBusy || state.stage == Stage::Starting) {
             return;
         }
+        Player::returnFromTemporary();
         joinBusy = true;
         std::string previous = state.id;
         if (state.stage == Stage::Idle) {

@@ -625,7 +625,7 @@ uniform float u_thickness;
 uniform vec4  u_corner;
 uniform float u_fadeEnd;
 uniform float u_fadeAxis;
-uniform vec2  u_dash;
+uniform vec3  u_dash;
 
 in vec2 v_uv;
 out vec4 fragColor;
@@ -684,9 +684,10 @@ void main() {
         float count = max(1.0, floor(total / (u_dash.x + u_dash.y) + 0.5));
         float phase = perimeter(v_uv * u_rectSize - inset, path, r) / (total / count);
         float on = u_dash.x / (u_dash.x + u_dash.y);
-        float f = fract(phase);
-        float soft = max(fwidth(phase), 1e-4);
-        alpha *= clamp((on - f) / soft + 0.5, 0.0, 1.0) * clamp(f / soft + 0.5, 0.0, 1.0);
+        float f = fract(phase - u_dash.z);
+        float soft = max(aa * count / max(total, 1.0), 1e-4);
+        float edge = abs(fract(f - on * 0.5 + 0.5) - 0.5);
+        alpha *= clamp((on * 0.5 - edge) / soft + 0.5, 0.0, 1.0);
     }
 
     fragColor = vec4(tint.rgb, alpha);
@@ -1498,7 +1499,7 @@ void main() {
         uniformCorners(s["u_corner"], p.i[0]);
         Uniform1f(s["u_fadeEnd"], p.f[6]);
         Uniform1f(s["u_fadeAxis"], p.f[7]);
-        Uniform2f(s["u_dash"], p.f[8], p.f[9]);
+        Uniform3f(s["u_dash"], p.f[8], p.f[9], p.f[10]);
         DrawArrays(UGL_TRIANGLES, 0, 6);
     }
 
@@ -2416,15 +2417,15 @@ void main() {
 
     void roundRect(float x, float y, float width, float height, float radius, uint32_t rgba, uint32_t rgbaB,
                    float gradient, int cornerMask) {
-        roundRectRadii(x, y, width, height, radius, rgba, rgbaB, gradient, (cornerMask & 1) != 0 ? 1.0f : 0.0f,
-                       (cornerMask & 2) != 0 ? 1.0f : 0.0f, (cornerMask & 4) != 0 ? 1.0f : 0.0f,
-                       (cornerMask & 8) != 0 ? 1.0f : 0.0f);
+        roundRectRadii(x, y, width, height, styled(radius, width, height), rgba, rgbaB, gradient,
+                       (cornerMask & 1) != 0 ? 1.0f : 0.0f, (cornerMask & 2) != 0 ? 1.0f : 0.0f,
+                       (cornerMask & 4) != 0 ? 1.0f : 0.0f, (cornerMask & 8) != 0 ? 1.0f : 0.0f);
     }
 
     void roundRectRadii(float x, float y, float width, float height, float radius, uint32_t rgba, uint32_t rgbaB,
                         float gradient, float topLeft, float topRight, float bottomLeft, float bottomRight) {
         Prim p = makeRect(ROUND_RECT, x, y, width, height);
-        p.f[4] = styled(radius, width, height);
+        p.f[4] = radius;
         p.f[5] = gradient;
         p.f[6] = topLeft;
         p.f[7] = topRight;
@@ -2447,19 +2448,20 @@ void main() {
 
     void roundRectRing(float x, float y, float width, float height, float radius, float thickness, uint32_t rgbaTop,
                        uint32_t rgbaBottom, int cornerMask, float fadeEnd, bool horizontal) {
-        roundRectRing(x, y, width, height, radius, thickness, rgbaTop, rgbaBottom, cornerMask, fadeEnd, horizontal,
-                      0.0f, 0.0f);
+        roundRectRing(x, y, width, height, styled(radius, width, height), thickness, rgbaTop, rgbaBottom, cornerMask,
+                      fadeEnd, horizontal, {});
     }
 
     void roundRectRing(float x, float y, float width, float height, float radius, float thickness, uint32_t rgbaTop,
-                       uint32_t rgbaBottom, int cornerMask, float fadeEnd, bool horizontal, float dash, float gap) {
+                       uint32_t rgbaBottom, int cornerMask, float fadeEnd, bool horizontal, Dash dash) {
         Prim p = makeRect(RING, x, y, width, height);
-        p.f[4] = styled(radius, width, height);
+        p.f[4] = radius;
         p.f[5] = thickness;
         p.f[6] = fadeEnd;
         p.f[7] = horizontal ? 1.0f : 0.0f;
-        p.f[8] = dash;
-        p.f[9] = gap;
+        p.f[8] = dash.length;
+        p.f[9] = dash.gap;
+        p.f[10] = dash.phase;
         p.c[0] = rgbaTop;
         p.c[1] = rgbaBottom;
         p.i[0] = cornerMask;

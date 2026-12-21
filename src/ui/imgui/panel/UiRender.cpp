@@ -361,8 +361,22 @@ namespace UiRender {
         float top = edge(transformY(y), pixel);
         float right = edge(transformX(x + w), pixel);
         float bottom = edge(transformY(y + h), pixel);
-        ShaderUtil::roundRectRing(left, top, right - left, bottom - top, transformW(radius), 1.0f / pixel, color, color,
-                                  0xF, 1.0f, false, transformW(dash), transformW(gap));
+        float r = ShaderUtil::styledRadius(transformW(radius), right - left, bottom - top);
+        ShaderUtil::roundRectRing(left, top, right - left, bottom - top, r, 1.0f / pixel, color, color, 0xF, 1.0f,
+                                  false, {transformW(dash), transformW(gap)});
+    }
+
+    void dashedWindow(float w, float h, float radius, uint32_t fill, uint32_t outline, float phase) {
+        float pixel = pixelScale();
+        float width = edge(transformW(w), pixel);
+        float height = edge(transformW(h), pixel);
+        float r = transformW(radius);
+        float stroke = std::max(1.0f / pixel, transformW(2.0f));
+        fill = applyAlpha(fill);
+        outline = applyAlpha(outline);
+        ShaderUtil::roundRectRadii(0, 0, width, height, r, fill, fill, 0, 1, 1, 1, 1);
+        ShaderUtil::roundRectRing(0, 0, width, height, r, stroke, outline, outline, 0xF, 1.0f, false,
+                                  {transformW(9.0f), transformW(6.0f), phase});
     }
 
     void line(float x0, float y0, float x1, float y1, uint32_t rgba, float thickness) {
