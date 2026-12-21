@@ -189,7 +189,6 @@ namespace Player {
             bool local;
         };
 
-        // Heart and Roam own parked even while a temporary list is playing.
         std::optional<SavedQueue> original;
         bool advancePending = false;
 
@@ -842,7 +841,6 @@ namespace Player {
             release();
             failures++;
             if (original) {
-                // Defer to poll() so a batch of vanished files cannot recurse through load().
                 advancePending = true;
                 return;
             }

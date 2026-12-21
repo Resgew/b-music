@@ -100,7 +100,6 @@ namespace MusicDrop {
 
         DropStatus classify(const Preview& batch) {
             bool unknown = batch.files.empty();
-            // Probe likely music first without changing the order passed to the player.
             for (bool audio : {true, false}) {
                 for (const auto& path : batch.files) {
                     if (batch.cancelled) {
@@ -149,7 +148,6 @@ namespace MusicDrop {
                 }
                 batch->finished.release();
             });
-            // Give quick drops their effect on DragEnter. Slow files finish asynchronously.
             preview->checking = !preview->finished.try_acquire_for(std::chrono::milliseconds(8));
         }
 
@@ -170,7 +168,6 @@ namespace MusicDrop {
             }
 
             HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL, DWORD* effect) override {
-                // A stationary drag may not get another DragOver before release.
                 bool accept = active() && !LocalMusic::dropRestriction() &&
                         (preview->ready() ? preview->status == DropStatus::Playable : preview->candidate);
                 *effect &= accept ? DROPEFFECT_COPY : DROPEFFECT_NONE;
@@ -190,7 +187,6 @@ namespace MusicDrop {
                 }
                 if (*effect == DROPEFFECT_COPY) {
                     try {
-                        // The probe can still be reading these paths on a fast drop.
                         if (batch->checking) {
                             LocalMusic::dropFiles(batch->files);
                         } else {
@@ -224,7 +220,7 @@ namespace MusicDrop {
                 return {};
             }
             switch (preview->status) {
-                case DropStatus::Unknown: return Hint{"未知文件", UiTheme::warning()};
+                case DropStatus::Unknown: return Hint{"无法读取这些文件", UiTheme::warning()};
                 case DropStatus::Unplayable: return Hint{"不可播放", UiTheme::danger()};
                 case DropStatus::Playable: break;
             }

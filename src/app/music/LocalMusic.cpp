@@ -257,7 +257,6 @@ namespace LocalMusic {
             if (reading || pendingFiles.empty()) {
                 return;
             }
-            // Start playback as soon as the first track is ready, then append in batches.
             size_t count = Player::temporary() ? 32 : 1;
             std::vector<std::filesystem::path> files;
             while (!pendingFiles.empty() && files.size() < count) {
