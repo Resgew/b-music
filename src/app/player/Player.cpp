@@ -93,8 +93,11 @@ namespace Player {
         constexpr double RETRY_SECONDS = 8.0;
         constexpr size_t ROAM_AHEAD = 2;
         std::vector<MusicSearch::Song> parked;
+        std::vector<size_t> parkedShuffled;
         size_t parkedAt = 0;
+        double parkedPosition = 0.0;
         bool parkedKept = false;
+        bool roamReturnable = false;
         Mode baseMode = Mode::Loop;
         Taste roamTaste = Taste::Default;
         bool engaged = false;
@@ -342,6 +345,7 @@ namespace Player {
         }
 
         void load(size_t index, double startAt, bool play);
+        bool returnToParked();
 
         std::optional<size_t> upcoming() {
             size_t count = list.size();
@@ -402,6 +406,9 @@ namespace Player {
                 }
                 if (playMode == Mode::Roam && engaged) {
                     if (step < 0 && pos == 0) {
+                        if (returnToParked()) {
+                            return;
+                        }
                         if (session) {
                             session->seek(0.0);
                         }
@@ -675,8 +682,43 @@ namespace Player {
                 restore();
             }
             parked.clear();
+            parkedShuffled.clear();
+            parkedAt = 0;
+            parkedPosition = 0.0;
             parkedKept = false;
+            roamReturnable = false;
+            retriedRoam = false;
             engaged = false;
+        }
+
+        bool returnToParked() {
+            if (!roamReturnable || !parkedKept || parked.empty()) {
+                return false;
+            }
+            std::vector<MusicSearch::Song> old = std::move(parked);
+            std::vector<size_t> oldShuffled = std::move(parkedShuffled);
+            size_t oldAt = std::min(parkedAt, old.size() - 1);
+            double oldPos = std::max(0.0, parkedPosition);
+            Mode back = baseMode;
+            leave(false);
+            playMode = back;
+            persist();
+            list = std::move(old);
+            at = oldAt;
+            failures = 0;
+            copyrightNotified = false;
+            if (playMode == Mode::Shuffle && oldShuffled.size() == list.size()) {
+                shuffled = std::move(oldShuffled);
+                ++revision;
+            } else {
+                reshuffle();
+            }
+            if (list[at].durationMs > 0 && oldPos >= (double) list[at].durationMs / 1000.0 - 1.0) {
+                oldPos = 0.0;
+            }
+            Notices::add(Notices::Kind::Info, "已返回上一个播放列表", 2000);
+            load(at, oldPos, true);
+            return true;
         }
 
         void fallBack(const std::string& message) {
@@ -723,9 +765,14 @@ namespace Player {
             if (first) {
                 if (!parkedKept) {
                     parked = list;
+                    parkedShuffled = shuffled;
                     parkedAt = at;
+                    double savedPos = (session && session->ended()) ? 0.0 : currentPosition();
+                    double total = duration();
+                    parkedPosition = total > 0.0 && savedPos >= total - 1.0 ? 0.0 : savedPos;
                     parkedKept = true;
                 }
+                roamReturnable = playMode == Mode::Roam && fresh && !parked.empty();
                 std::vector<MusicSearch::Song> next;
                 if (keep) {
                     next.push_back(list[at]);
