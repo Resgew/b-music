@@ -1592,7 +1592,8 @@ namespace DesktopLyrics {
             data.DisplayPos = ImVec2(0.0f, 0.0f);
             data.DisplaySize = ImVec2((float) w, (float) h);
             data.FramebufferScale = ImVec2(1.0f, 1.0f);
-            data.Textures = &ImGui::GetPlatformIO().Textures;
+            ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+            data.Textures = atlas != nullptr ? &atlas->TexList : &ImGui::GetPlatformIO().Textures;
             data.AddDrawList(list);
             GLint previousTarget = 0;
             GLint viewport[4] = {0, 0, 0, 0};
