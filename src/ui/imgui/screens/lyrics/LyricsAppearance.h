@@ -16,13 +16,14 @@ namespace LyricsAppearance {
         bool words = true;
         bool spring = true;
         bool blur = true;
+        bool foldBacking = true;
         bool coverSpring = true;
     };
 
     struct Effect {
         const char* label;
         const char* key;
-        bool Options::*value;
+        bool Options::* value;
         Part part;
         bool fluidOnly = false;
     };
@@ -36,6 +37,7 @@ namespace LyricsAppearance {
             Effect{"逐字高亮", "lyricWordHighlight", &Options::words, Part::Lyrics},
             Effect{"歌词弹簧滚动", "lyricSpring", &Options::spring, Part::Lyrics},
             Effect{"聚焦当前行并模糊其他行", "lyricFocusBlur", &Options::blur, Part::Lyrics},
+            Effect{"副歌词折叠", "lyricFoldBacking", &Options::foldBacking, Part::Lyrics},
             Effect{"封面缩放动画", "lyricCoverSpring", &Options::coverSpring, Part::Cover},
     };
 

@@ -870,6 +870,7 @@ namespace MiniPlayer {
             frame.delta = std::clamp(LyricsFeed::delta(), 0.0f, 0.05f);
             frame.blocked = blocked;
             frame.covered = translated && NewUi::rawHit(toolX, toolY, TOOL, TOOL);
+            frame.compact = true;
             LyricsScroll::Result result = lyricsView.draw(frame, lyricMetrics(frame.w));
             if (result.moving || (Player::state() == Player::State::Playing && Lyrics::synced())) {
                 UiState::keepLive();
