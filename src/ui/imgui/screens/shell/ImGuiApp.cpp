@@ -665,6 +665,13 @@ namespace ImGuiApp {
             }
             ShowWindow(window.hwnd, SW_HIDE);
         };
+        bool livePreviewRequested = false;
+        auto sendLivePreview = [&](bool frameReady) {
+            if (livePreviewRequested) {
+                livePreviewRequested = false;
+                TaskbarControls::livePreview(window.width, window.height, window.framed, frameReady);
+            }
+        };
         MusicDrop::attach(window.hwnd);
         window.onMessage = [&](UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& result) {
             if (msg == WM_DROPFILES) {
@@ -710,6 +717,12 @@ namespace ImGuiApp {
                 TaskbarControls::restart();
             }
             if (msg == WM_DWMSENDICONICTHUMBNAIL && TaskbarControls::thumbnail(lParam)) {
+                result = 0;
+                return true;
+            }
+            if (msg == WM_DWMSENDICONICLIVEPREVIEWBITMAP) {
+                // Capture a complete frame without re-entering ImGui from the window procedure.
+                livePreviewRequested = true;
                 result = 0;
                 return true;
             }
@@ -931,6 +944,7 @@ namespace ImGuiApp {
             glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT);
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+            sendLivePreview(true);
             window.swap();
             if (window.preparingResize()) {
                 return;
@@ -1091,6 +1105,11 @@ namespace ImGuiApp {
                     releaseMemory();
                 }
                 refreshTaskbar();
+                if (livePreviewRequested) {
+                    // The minimized drawable is empty. Render once at the last non-minimized client size.
+                    window.renderOffscreen();
+                    sendLivePreview(false);
+                }
                 bool exporting = LyricsExport::running();
                 if (exporting ||
                     (DesktopLyrics::enabled() && (DesktopLyrics::busy() || sinceMs(lastOverlay) >= IDLE_FRAME_MS))) {
@@ -1107,7 +1126,7 @@ namespace ImGuiApp {
                 continue;
             }
             bool waiting = GImGui != nullptr && GImGui->InputEventsQueue.Size > 0;
-            if (!waiting && started < nextMain && needsLyricsFrame()) {
+            if (!livePreviewRequested && !waiting && started < nextMain && needsLyricsFrame()) {
                 if (!lightFrame()) {
                     holdUntil(started, frameMs);
                     continue;

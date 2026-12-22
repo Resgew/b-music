@@ -18,13 +18,14 @@
 #include "app/system/TaskThreads.h"
 
 #include <ole2.h>
-#include <wrl/implements.h>
+#include <winrt/base.h>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <memory>
+#include <new>
 #include <semaphore>
 #include <string>
 #include <type_traits>
@@ -47,8 +48,6 @@ namespace MusicDrop {
         bool enabled = true;
 
 #if defined(_WIN32)
-        using namespace Microsoft::WRL;
-
         struct Preview {
             std::vector<std::filesystem::path> files;
             DropStatus status = DropStatus::Unknown;
@@ -151,7 +150,7 @@ namespace MusicDrop {
             preview->checking = !preview->finished.try_acquire_for(std::chrono::milliseconds(8));
         }
 
-        class Target final : public RuntimeClass<RuntimeClassFlags<ClassicCom>, IDropTarget> {
+        class Target : public winrt::implements<Target, IDropTarget, winrt::non_agile, winrt::no_weak_ref> {
         public:
             HRESULT STDMETHODCALLTYPE DragEnter(IDataObject* data, DWORD keys, POINTL point, DWORD* effect) override {
                 clear();
@@ -247,8 +246,12 @@ namespace MusicDrop {
         host = hwnd;
         initialized = SUCCEEDED(OleInitialize(nullptr));
         if (initialized) {
-            auto target = Make<Target>();
-            registered = target && SUCCEEDED(RegisterDragDrop(host, target.Get()));
+            try {
+                auto target = winrt::make<Target>();
+                registered = SUCCEEDED(RegisterDragDrop(host, target.get()));
+            } catch (const std::bad_alloc&) {
+                registered = false;
+            }
         }
         setEnabled(true);
     }
