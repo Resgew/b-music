@@ -11,7 +11,6 @@
 #include "app/system/SystemColors.h"
 #include "app/system/Text.h"
 
-#include <GL/gl.h>
 #include <dwmapi.h>
 #include <shobjidl.h>
 
@@ -32,7 +31,6 @@ namespace TaskbarControls {
         constexpr UINT ID_LIKE = 4;
         constexpr double THEME_POLL_MS = 1000.0;
         constexpr double ADD_RETRY_MS = 250.0;
-        constexpr double PEEK_REFRESH_MS = 1000.0;
         constexpr unsigned char INK_DARK = 0x20;
         constexpr unsigned char INK_LIGHT = 0xFF;
 
@@ -49,10 +47,12 @@ namespace TaskbarControls {
         };
 
         HWND host = nullptr;
+        HWND proxy = nullptr;
+        ITaskbarList4* taskbar = nullptr;
+        UINT buttonCreated = 0;
+        bool buttonReady = false;
         std::shared_ptr<const Pixels> cover;
         int thumbnailLimit = 0;
-        bool peekSent = false;
-        Clock::time_point peekAt;
 
         int queryThumbnailLimit() {
             HWND target = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", nullptr, WS_POPUP, 0, 0, 1, 1,
@@ -62,7 +62,7 @@ namespace TaskbarControls {
             }
             HTHUMBNAIL handle = nullptr;
             SIZE size{};
-            HRESULT result = DwmRegisterThumbnail(target, host, &handle);
+            HRESULT result = DwmRegisterThumbnail(target, proxy, &handle);
             if (SUCCEEDED(result)) {
                 result = DwmQueryThumbnailSourceSize(handle, &size);
                 DwmUnregisterThumbnail(handle);
@@ -114,35 +114,101 @@ namespace TaskbarControls {
             if (!bitmap) {
                 return false;
             }
-            HRESULT result = DwmSetIconicThumbnail(host, bitmap, 0);
+            HRESULT result = DwmSetIconicThumbnail(proxy, bitmap, 0);
             DeleteObject(bitmap);
             return SUCCEEDED(result);
         }
 
-        void invalidate() {
-            peekSent = false;
-            DwmInvalidateIconicBitmaps(host);
-            if (cover) {
-                publishThumbnail();
-            }
+        STPFLAG tabProperties(bool hasCover) {
+            return hasCover ? STPF_USEAPPPEEKALWAYS
+                            : (STPFLAG) (STPF_USEAPPPEEKALWAYS | STPF_USEAPPTHUMBNAILALWAYS);
         }
 
         void setCover(std::shared_ptr<const Pixels> next) {
             if (cover == next) {
                 return;
             }
-            BOOL enabled = next != nullptr;
-            bool toggle = !cover || !next;
-            cover = std::move(next);
-            if (toggle) {
-                DwmSetWindowAttribute(host, DWMWA_FORCE_ICONIC_REPRESENTATION, &enabled, sizeof(enabled));
-                DwmSetWindowAttribute(host, DWMWA_HAS_ICONIC_BITMAP, &enabled, sizeof(enabled));
-                thumbnailLimit = enabled ? queryThumbnailLimit() : 0;
+            if ((!cover || !next) && FAILED(taskbar->SetTabProperties(proxy, tabProperties(next != nullptr)))) {
+                return;
             }
-            invalidate();
+            cover = std::move(next);
+            DwmInvalidateIconicBitmaps(proxy);
+            if (cover) {
+                if (thumbnailLimit <= 0) {
+                    thumbnailLimit = queryThumbnailLimit();
+                }
+                publishThumbnail();
+            }
         }
 
-        ITaskbarList3* taskbar = nullptr;
+        LRESULT CALLBACK proxyProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+            switch (msg) {
+                case WM_DWMSENDICONICTHUMBNAIL:
+                    thumbnailLimit = std::min(HIWORD(lParam), LOWORD(lParam));
+                    if (publishThumbnail()) {
+                        return 0;
+                    }
+                    break;
+                case WM_ACTIVATE:
+                    if (LOWORD(wParam) != WA_INACTIVE) {
+                        if (IsIconic(host)) {
+                            ShowWindow(host, SW_RESTORE);
+                        }
+                        SetForegroundWindow(host);
+                    }
+                    return 0;
+                case WM_CLOSE:
+                    PostMessageW(host, WM_SYSCOMMAND, SC_CLOSE, 0);
+                    return 0;
+                case WM_SYSCOMMAND:
+                    PostMessageW(host, msg, wParam, lParam);
+                    return 0;
+                case WM_COMMAND:
+                    if (message(msg, wParam, lParam)) {
+                        return 0;
+                    }
+                    break;
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
+
+        HWND createProxy() {
+            WNDCLASSW wc{};
+            wc.lpfnWndProc = proxyProc;
+            wc.hInstance = GetModuleHandleW(nullptr);
+            wc.lpszClassName = L"b-music.taskbar";
+            if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+                return nullptr;
+            }
+            std::wstring title(GetWindowTextLengthW(host) + 1, L'\0');
+            GetWindowTextW(host, title.data(), (int) title.size());
+            RECT rect{};
+            GetClientRect(host, &rect);
+            HWND tab = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, title.c_str(),
+                                       WS_POPUP, 0, 0, rect.right, rect.bottom, nullptr, nullptr, wc.hInstance, nullptr);
+            if (!tab) {
+                return nullptr;
+            }
+            for (int icon : {ICON_SMALL, ICON_BIG}) {
+                SendMessageW(tab, WM_SETICON, icon, SendMessageW(host, WM_GETICON, icon, 0));
+            }
+            BOOL enabled = TRUE;
+            if (FAILED(DwmSetWindowAttribute(tab, DWMWA_FORCE_ICONIC_REPRESENTATION, &enabled, sizeof(enabled))) ||
+                FAILED(DwmSetWindowAttribute(tab, DWMWA_HAS_ICONIC_BITMAP, &enabled, sizeof(enabled))) ||
+                FAILED(taskbar->RegisterTab(tab, host))) {
+                DestroyWindow(tab);
+                return nullptr;
+            }
+            if (FAILED(taskbar->SetTabOrder(tab, nullptr)) ||
+                FAILED(taskbar->SetTabProperties(tab, tabProperties(false))) ||
+                FAILED(taskbar->SetTabActive(tab, host, 0))) {
+                taskbar->UnregisterTab(tab);
+                DestroyWindow(tab);
+                return nullptr;
+            }
+            return tab;
+        }
+
         bool comReady = false;
         bool added = false;
         bool sentValid = false;
@@ -152,6 +218,20 @@ namespace TaskbarControls {
         Clock::time_point themeAt;
         Clock::time_point addAt;
         std::map<std::tuple<int, bool, bool>, HICON> icons;
+
+        void resetButton() {
+            if (proxy) {
+                HWND tab = proxy;
+                proxy = nullptr;
+                taskbar->UnregisterTab(tab);
+                DestroyWindow(tab);
+            }
+            cover.reset();
+            thumbnailLimit = 0;
+            buttonReady = false;
+            added = false;
+            sentValid = false;
+        }
 
         double sinceMs(Clock::time_point at) {
             return std::chrono::duration<double, std::milli>(Clock::now() - at).count();
@@ -263,7 +343,8 @@ namespace TaskbarControls {
         host = hwnd;
         iconSize = std::max(16, (int) GetSystemMetrics(SM_CXSMICON));
         comReady = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
-        ITaskbarList3* made = nullptr;
+        buttonCreated = RegisterWindowMessageW(L"TaskbarButtonCreated");
+        ITaskbarList4* made = nullptr;
         if (SUCCEEDED(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&made))) &&
             made != nullptr && SUCCEEDED(made->HrInit())) {
             taskbar = made;
@@ -276,7 +357,7 @@ namespace TaskbarControls {
     }
 
     void detach() {
-        setCover(nullptr);
+        resetButton();
         for (auto& [key, icon] : icons) {
             if (icon != nullptr) {
                 DestroyIcon(icon);
@@ -292,31 +373,23 @@ namespace TaskbarControls {
             comReady = false;
         }
         host = nullptr;
-        added = false;
-        sentValid = false;
-    }
-
-    void restart() {
-        setCover(nullptr);
-        added = false;
-        sentValid = false;
+        buttonCreated = 0;
     }
 
     void refresh() {
-        if (taskbar == nullptr || host == nullptr) {
+        if (taskbar == nullptr || host == nullptr || !buttonReady || !IsWindowVisible(host)) {
             return;
         }
-        if (!IsWindowVisible(host)) {
-            added = false;
-            sentValid = false;
+        if (!added && sinceMs(addAt) < ADD_RETRY_MS) {
             return;
         }
-        if (!MediaControls::artworkPending()) {
+        if (!proxy && !added) {
+            proxy = createProxy();
+        }
+        if (proxy && !MediaControls::artworkPending()) {
             setCover(MediaControls::artwork());
         }
-        if (peekSent && sinceMs(peekAt) >= PEEK_REFRESH_MS) {
-            invalidate();
-        }
+        HWND target = proxy ? proxy : host;
         if (sinceMs(themeAt) >= THEME_POLL_MS) {
             themeAt = Clock::now();
             dark = systemDark();
@@ -328,11 +401,8 @@ namespace TaskbarControls {
         THUMBBUTTON buttons[BUTTON_COUNT];
         build(now, buttons);
         if (!added) {
-            if (sinceMs(addAt) < ADD_RETRY_MS) {
-                return;
-            }
             addAt = Clock::now();
-            if (FAILED(taskbar->ThumbBarAddButtons(host, BUTTON_COUNT, buttons))) {
+            if (FAILED(taskbar->ThumbBarAddButtons(target, BUTTON_COUNT, buttons))) {
                 return;
             }
             added = true;
@@ -340,7 +410,7 @@ namespace TaskbarControls {
             sentValid = true;
             return;
         }
-        if (SUCCEEDED(taskbar->ThumbBarUpdateButtons(host, BUTTON_COUNT, buttons))) {
+        if (SUCCEEDED(taskbar->ThumbBarUpdateButtons(target, BUTTON_COUNT, buttons))) {
             sent = now;
             sentValid = true;
         } else {
@@ -348,48 +418,19 @@ namespace TaskbarControls {
         }
     }
 
-    bool thumbnail(LPARAM size) {
-        thumbnailLimit = std::min(HIWORD(size), LOWORD(size));
-        return publishThumbnail();
-    }
-
-    void livePreview(int width, int height, bool framed, bool frameReady) {
-        if (!host || !cover || width <= 0 || height <= 0) {
-            return;
+    bool message(UINT msg, WPARAM wParam, LPARAM lParam) {
+        if (msg == buttonCreated && buttonCreated != 0) {
+            resetButton();
+            buttonReady = true;
+            return true;
         }
-        if (frameReady && wglGetCurrentContext()) {
-            void* bits = nullptr;
-            if (HBITMAP bitmap = createDib(width, height, &bits)) {
-                glGetError();
-                glPushClientAttrib(GL_CLIENT_PIXEL_STORE_BIT);
-                glPixelStorei(GL_PACK_ALIGNMENT, 4);
-                glPixelStorei(GL_PACK_ROW_LENGTH, 0);
-                glPixelStorei(GL_PACK_SKIP_ROWS, 0);
-                glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
-                glReadPixels(0, 0, width, height, GL_BGRA_EXT, GL_UNSIGNED_BYTE, bits);
-                glPopClientAttrib();
-                DWORD flags = framed ? DWM_SIT_DISPLAYFRAME : 0;
-                bool sent = glGetError() == GL_NO_ERROR &&
-                        SUCCEEDED(DwmSetIconicLivePreviewBitmap(host, bitmap, nullptr, flags));
-                DeleteObject(bitmap);
-                if (sent) {
-                    peekSent = true;
-                    peekAt = Clock::now();
-                    return;
-                }
-            }
+        if ((msg == WM_SHOWWINDOW && !wParam) || msg == WM_DESTROY) {
+            resetButton();
         }
-        if (HBITMAP bitmap = coverBitmap(std::min(width, height))) {
-            if (SUCCEEDED(DwmSetIconicLivePreviewBitmap(host, bitmap, nullptr, 0))) {
-                peekSent = true;
-                peekAt = Clock::now();
-            }
-            DeleteObject(bitmap);
+        if (proxy && (msg == WM_SETTEXT || msg == WM_SETICON)) {
+            SendMessageW(proxy, msg, wParam, lParam);
         }
-    }
-
-    bool message(WPARAM wParam) {
-        if (HIWORD(wParam) != THBN_CLICKED) {
+        if (msg != WM_COMMAND || HIWORD(wParam) != THBN_CLICKED) {
             return false;
         }
         const MusicSearch::Song* song = Player::current();

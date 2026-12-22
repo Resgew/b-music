@@ -796,12 +796,6 @@ bool BorderlessWindow::preparingResize() const {
     return resizeSurface && resizeSurface->preparing();
 }
 
-void BorderlessWindow::renderOffscreen() {
-    if (!inSizeMove) {
-        prepareResize(width, height, true);
-    }
-}
-
 void BorderlessWindow::prepareResize(int clientWidth, int clientHeight, bool refresh) {
     if (!onModalFrame || inModalFrame || clientWidth <= 0 || clientHeight <= 0 ||
         (!refresh && clientWidth == width && clientHeight == height &&

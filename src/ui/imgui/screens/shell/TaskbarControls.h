@@ -14,11 +14,8 @@ namespace TaskbarControls {
 
     void attach(HWND hwnd);
     void detach();
-    void restart();
     void refresh();
-    bool thumbnail(LPARAM size);
-    void livePreview(int width, int height, bool framed, bool frameReady);
-    bool message(WPARAM wParam);
+    bool message(UINT msg, WPARAM wParam, LPARAM lParam);
 }
 
 #endif
