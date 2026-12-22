@@ -280,7 +280,8 @@ namespace SongSelection {
             }
             run(MusicMenus::Operation::Context, NewUi::mouseX, NewUi::mouseY, w);
         }
-        float lit = UiState::motion("select#" + key + "#" + std::to_string(i), state.rows.contains(i) ? 1.f : 0.f, 30.f);
+        float lit =
+                UiState::motion("select#" + key + "#" + std::to_string(i), state.rows.contains(i) ? 1.f : 0.f, 30.f);
         if (lit > 0.001f || hover) {
             UiRender::roundRect(x, y, w, h, 8.f, UiTheme::accentSoft(Ui::round(48 * lit + (hover ? 14 : 0))));
         }
@@ -340,7 +341,7 @@ namespace SongSelection {
             if (disabled) {
                 UiRender::alphaMul *= 0.45f;
             }
-            if (Page::button(id + name, name, right, y + 8, w, op == Op::Play, blocked || disabled, glyph, 32)) {
+            if (Page::button(id + "#" + std::to_string((int) op), name, right, y + 8, w, op == Op::Play, blocked || disabled, glyph, 32)) {
                 run(op, right + w, y - 4, width);
             }
             UiRender::alphaMul = saved * shown;
@@ -350,7 +351,7 @@ namespace SongSelection {
             state = {};
         }
         right -= 36;
-        button("···", 0, 34, Op::More);
+        button("", Icon::ELLIPSIS, 34, Op::More);
         bool online = visible && (n == 0 || std::any_of(state.rows.begin(), state.rows.end(),
                                                        [](const auto& row) { return row.second.song.id > 0; }));
         if (width >= 760 && online && state.source != MusicMenus::LOCAL && state.source != DOWNLOADS) {

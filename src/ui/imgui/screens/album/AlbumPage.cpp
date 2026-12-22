@@ -1,5 +1,5 @@
-#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/album/AlbumPage.h"
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "app/music/Account.h"
 #include "app/music/Albums.h"
 #include "app/music/Downloads.h"
@@ -222,7 +222,8 @@ namespace AlbumPage {
                 }
             }
         } else {
-            MusicRows::songs("album#" + std::to_string(detail.id), detail.tracks, left, bodyY, width, top, bottom, blocked || locate.hovered);
+            MusicRows::songs("album#" + std::to_string(detail.id), detail.tracks, left, bodyY, width, top, bottom,
+                             blocked || locate.hovered);
             if (detail.tracks.empty()) {
                 MusicGrid::footer("album#songs", std::string(), false, true, "专辑里还没有歌曲", left, right, bodyY,
                                   blocked);

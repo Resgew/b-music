@@ -1,5 +1,5 @@
-#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/shell/Page.h"
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/panel/Icon.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
 #include "ui/imgui/screens/shell/SvgIcon.h"
@@ -627,7 +627,8 @@ namespace Page {
         clipping = false;
         UiRender::unscissor();
         SongSelection::toolbar(SongSelection::Surface::Page, left,
-                               std::min(bottom, MainWindow::contentBottom() - MainWindow::contentInset()), width, occluded());
+                               std::min(bottom, MainWindow::contentBottom() - MainWindow::contentInset()), width,
+                               occluded());
         if (maxScroll < 0.5f) {
             return;
         }

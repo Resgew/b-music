@@ -88,6 +88,7 @@ namespace NewUi {
     std::string tooltipText;
     std::string tooltipKey;
     bool tooltipGlass = false;
+    bool overlayGlass = false;
     float tooltipX;
     float tooltipY;
 
@@ -423,6 +424,7 @@ namespace NewUi {
         s.tooltipText = tooltipText;
         s.tooltipKey = tooltipKey;
         s.tooltipGlass = tooltipGlass;
+        s.overlayGlass = overlayGlass;
         s.tooltipX = tooltipX;
         s.tooltipY = tooltipY;
         s.tooltipWaiting = tooltipWaiting;
@@ -452,6 +454,7 @@ namespace NewUi {
         tooltipText = s.tooltipText;
         tooltipKey = s.tooltipKey;
         tooltipGlass = s.tooltipGlass;
+        overlayGlass = s.overlayGlass;
         tooltipX = s.tooltipX;
         tooltipY = s.tooltipY;
         tooltipWaiting = s.tooltipWaiting;
@@ -469,6 +472,7 @@ namespace NewUi {
         }
         tooltipLayer();
         tooltipGlass = false;
+        overlayGlass = false;
         UiSelection::endFrame();
         drawingOverlay = false;
         if (overlaysEnabled && pendingClick && (dismissClick || !clickConsumed) &&
@@ -1038,9 +1042,7 @@ namespace NewUi {
         uint32_t ink = tooltipGlass ? UiRender::color(255, 255, 255, 242) : UiTheme::textPrimary();
         uint32_t subInk = tooltipGlass ? UiRender::color(255, 255, 255, 190) : UiTheme::textSecondary();
         if (tooltipGlass) {
-            UiRender::blur(tx, ty, m.w, m.h, m.radius, 8.0f, true);
-            UiRender::roundRect(tx, ty, m.w, m.h, m.radius, UiRender::color(0, 0, 0, 77));
-            UiRender::outline(tx, ty, m.w, m.h, m.radius, UiRender::color(255, 255, 255, 20), 0xF, 0.5f);
+            UiWidgets::glassPanel(tx, ty, m.w, m.h, m.radius);
         } else {
             UiRender::shadow(tx, ty, m.w, m.h, m.radius, m.compact ? 5.0f : 8.0f, m.compact ? 2.0f : 3.0f,
                              UiTheme::shadow());

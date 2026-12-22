@@ -1,5 +1,5 @@
-#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/player/QueuePanel.h"
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/player/QueueRows.h"
 #include "ui/imgui/panel/Icon.h"
 #include "app/player/Player.h"
@@ -204,8 +204,14 @@ namespace QueuePanel {
             rectH = std::max(120.0f, PlayerBar::top() - GAP - rectY);
             float saved = UiRender::alphaMul;
             UiRender::alphaMul = saved * open;
-            UiRender::shadow(rectX, rectY, rectW, rectH, Page::CARD_RADIUS, 20.0f, 6.0f, UiRender::color(0, 0, 0, 80));
-            Page::card(rectX, rectY, rectW, rectH);
+            UiWidgets::GlassScope glass(NewUi::overlayGlass);
+            if (NewUi::overlayGlass) {
+                UiWidgets::glassPanel(rectX, rectY, rectW, rectH, Page::CARD_RADIUS);
+            } else {
+                UiRender::shadow(rectX, rectY, rectW, rectH, Page::CARD_RADIUS, 20.0f, 6.0f,
+                                 UiRender::color(0, 0, 0, 80));
+                Page::card(rectX, rectY, rectW, rectH);
+            }
             NewUi::markOverlayUnion(rectX, rectY, rectW, rectH);
             bool covered = !opened || UiOverlays::top() != &layer;
             bool controlsBlocked = covered || rows.holding();

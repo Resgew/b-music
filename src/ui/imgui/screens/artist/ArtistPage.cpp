@@ -1,5 +1,5 @@
-#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/artist/ArtistPage.h"
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "app/music/Account.h"
 #include "app/music/Artists.h"
 #include "app/player/Player.h"
@@ -310,7 +310,8 @@ namespace ArtistPage {
                 }
             }
         } else {
-            MusicRows::songs("artist#" + std::to_string(detail.id), detail.songs, left, bodyY, width, top, bottom, blocked || locate.hovered);
+            MusicRows::songs("artist#" + std::to_string(detail.id), detail.songs, left, bodyY, width, top, bottom,
+                             blocked || locate.hovered);
             if (detail.songs.empty()) {
                 if (MusicGrid::footer("artist#songs", detail.problem, detail.loading, true, "还没有歌曲", left, right,
                                       bodyY, blocked)) {

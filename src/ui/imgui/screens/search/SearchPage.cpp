@@ -1,5 +1,5 @@
-#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/search/SearchPage.h"
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/panel/Icon.h"
 #include "app/music/Account.h"
 #include "app/music/Library.h"

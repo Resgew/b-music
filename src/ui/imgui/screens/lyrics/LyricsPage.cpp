@@ -1,11 +1,15 @@
 #include "ui/imgui/screens/lyrics/LyricsPage.h"
 #include "app/music/Account.h"
+#include "app/music/Downloads.h"
 #include "app/music/Library.h"
+#include "app/music/LocalIndex.h"
 #include "app/music/Lyrics.h"
 #include "app/music/SongBeats.h"
 #include "app/player/AudioPulse.h"
 #include "app/player/Player.h"
 #include "app/system/Config.h"
+#include "app/system/Platform.h"
+#include "app/system/Text.h"
 #include "ui/imgui/menu/MenuItems.h"
 #include "ui/imgui/panel/Icon.h"
 #include "ui/imgui/screens/account/LoginDialog.h"
@@ -74,6 +78,9 @@ namespace LyricsPage {
         constexpr float DOCK_ROW = 42.0f;
         constexpr float DOCK_TITLE = 16.0f;
         constexpr float DOCK_ARTIST = 13.0f;
+        constexpr float ICON_BOX = 30.0f;
+        constexpr float ICON_STEP = 32.0f;
+        constexpr float LONG_PRESS = 0.5f;
 
         struct Spring {
             float value = 0.0f;
@@ -112,6 +119,7 @@ namespace LyricsPage {
         int coverPixels = 0;
         int coverPreviousPixels = 0;
         float coverMix = 1.0f;
+        float heartHold = -1.0f;
 
         uint32_t white(float alpha) {
             int a = (int) std::lround(std::clamp(alpha, 0.0f, 1.0f) * 255.0f);
@@ -219,26 +227,93 @@ namespace LyricsPage {
                 return;
             }
             bool liked = Library::likes(song.id);
-            float x = cx - 15.0f;
-            float y = cy - 15.0f;
-            bool hovered = !blocked && NewUi::hit(x, y, 30.0f, 30.0f);
+            float x = cx - ICON_BOX * 0.5f;
+            float y = cy - ICON_BOX * 0.5f;
+            bool hovered = !blocked && NewUi::hit(x, y, ICON_BOX, ICON_BOX);
+            bool clicked = !blocked && NewUi::click(x, y, ICON_BOX, ICON_BOX);
+            bool holding = hovered && NewUi::mouseDown && NewUi::pressedIn(x, y, ICON_BOX, ICON_BOX);
+            if (!holding) {
+                heartHold = -1.0f;
+            } else if (heartHold < 0.0f) {
+                heartHold = clock;
+            }
+            float squeeze = heartHold < 0.0f ? 0.0f : std::min(1.0f, (clock - heartHold) / LONG_PRESS);
             float lit = UiState::motion("lyrics#like", hovered ? 1.0f : 0.0f, 18.0f);
             uint32_t ink = liked ? 0xFFFC3D49u : white(0.6f + 0.4f * lit);
-            SvgIcon::draw(SvgIcon::Shape::Heart, cx, cy, 19.0f, ink, liked);
+            SvgIcon::draw(SvgIcon::Shape::Heart, cx, cy, 19.0f * (1.0f - 0.12f * squeeze), ink, liked);
+            bool collect = false;
             if (hovered) {
                 UiCursor::hand();
-                Page::tooltip(liked ? "取消喜欢" : "喜欢", x, y, 30.0f, 30.0f);
+                Page::tooltip(liked ? "取消喜欢，长按收藏到歌单" : "喜欢，长按收藏到歌单", x, y, ICON_BOX, ICON_BOX);
                 if (NewUi::rightClick) {
                     NewUi::rightClick = false;
+                    collect = true;
                 }
             }
-            if (!blocked && NewUi::click(x, y, 30.0f, 30.0f)) {
+            if (holding && squeeze >= 1.0f) {
+                NewUi::cancelClick();
+                heartHold = -1.0f;
+                collect = true;
+            }
+            if (collect) {
+                UiSound::request(UiSound::TICK);
+                if (!Account::signedIn()) {
+                    LoginDialog::open();
+                } else {
+                    MusicMenus::collect(song.id, NewUi::mouseX, NewUi::mouseY);
+                }
+            } else if (clicked) {
                 UiSound::request(UiSound::TICK);
                 if (!Account::signedIn()) {
                     LoginDialog::open();
                 } else {
                     Library::like(song.id, !liked, song.name);
                 }
+            }
+        }
+
+        void download(const MusicSearch::Song& song, float cx, float cy, bool blocked) {
+            if (song.id <= 0) {
+                return;
+            }
+            bool saved = !song.file.empty() || Downloads::downloaded(song.id) || LocalIndex::hasLocal(song.id);
+            bool pending = !saved && Downloads::pending(song.id);
+            bool locked = !saved && Player::copyrightLocked(song);
+            bool usable = !pending && !locked;
+            float x = cx - ICON_BOX * 0.5f;
+            float y = cy - ICON_BOX * 0.5f;
+            bool hovered = !blocked && NewUi::hit(x, y, ICON_BOX, ICON_BOX);
+            float lit = UiState::motion("lyrics#download", hovered && usable ? 1.0f : 0.0f, 18.0f);
+            float rest = usable ? 0.6f : 0.3f;
+            SvgIcon::draw(saved ? SvgIcon::Shape::Check : SvgIcon::Shape::Download, cx, cy, 19.0f,
+                          white(rest + 0.4f * lit));
+            if (hovered) {
+                if (usable) {
+                    UiCursor::hand();
+                }
+                Page::tooltip(saved ? "打开文件所在目录" : pending ? "下载中" : locked ? "无版权" : "下载", x, y,
+                              ICON_BOX, ICON_BOX);
+                if (NewUi::rightClick) {
+                    NewUi::rightClick = false;
+                }
+            }
+            if (blocked || !usable || !NewUi::click(x, y, ICON_BOX, ICON_BOX)) {
+                return;
+            }
+            UiSound::request(UiSound::TICK);
+            if (!saved) {
+                Downloads::add(song);
+                return;
+            }
+            std::string path = song.file;
+            if (path.empty()) {
+                path = LocalIndex::bestPath(song.id);
+            }
+            if (path.empty()) {
+                path = Downloads::pathOf(song.id);
+            }
+            if (!path.empty()) {
+                Platform::reveal(Text::toPath(path));
             }
         }
 
@@ -327,12 +402,13 @@ namespace LyricsPage {
             }
             float left = cx - size * 0.5f;
             float textTop = top + size + COVER_GAP;
-            float room = size - 36.0f;
+            float room = size - 36.0f - ICON_STEP;
             auto [missing, locked] = MusicRows::copyrightHint(&song);
             auto title = MusicRows::songTitle(song.name, missing, UiFont::STRONG, TITLE_SIZE, room);
             UiSelection::textLine(title, left, textTop, TITLE_H, white(locked ? 0.4f : 0.96f), UiFont::STRONG,
                                   TITLE_SIZE);
             heart(song, left + size - 14.0f, textTop + TITLE_H * 0.5f, blocked);
+            download(song, left + size - 14.0f - ICON_STEP, textTop + TITLE_H * 0.5f, blocked);
             if (MusicRows::linked(song.artistIds)) {
                 if (MusicRows::artistLinks("lyrics#artists", song.artistNames, song.artistIds, left, textTop + TITLE_H,
                                            ARTIST_H, size, ARTIST_SIZE, white(0.6f), white(0.95f), blocked)) {
@@ -375,11 +451,13 @@ namespace LyricsPage {
             float cy = h - DOCK_ROW;
             float room = std::max(120.0f, w * 0.5f - MARGIN - 150.0f);
             auto [missing, locked] = MusicRows::copyrightHint(&song);
-            auto title = MusicRows::songTitle(song.name, missing, UiFont::STRONG, DOCK_TITLE, room - 40.0f);
+            auto title =
+                    MusicRows::songTitle(song.name, missing, UiFont::STRONG, DOCK_TITLE, room - 40.0f - ICON_STEP);
             float titleW = UiFont::width(title, UiFont::STRONG, DOCK_TITLE);
             UiSelection::textLine(title, MARGIN, cy - 21.0f, 22.0f, white(locked ? 0.4f : 0.96f), UiFont::STRONG,
                                   DOCK_TITLE);
             heart(song, MARGIN + titleW + 22.0f, cy - 10.0f, blocked);
+            download(song, MARGIN + titleW + 22.0f + ICON_STEP, cy - 10.0f, blocked);
             if (MusicRows::linked(song.artistIds)) {
                 if (MusicRows::artistLinks("lyrics#dockArtists", song.artistNames, song.artistIds, MARGIN, cy + 1.0f,
                                            20.0f, room, DOCK_ARTIST, white(0.6f), white(0.95f), blocked)) {
@@ -485,7 +563,9 @@ namespace LyricsPage {
             SvgIcon::draw(SvgIcon::Shape::Settings, cell.cx, cell.cy, cell.icon, white(0.62f + 0.38f * lit));
             if (hovered) {
                 UiCursor::hand();
-                Page::tooltip("全屏播放器样式", cell.x, cell.y, cell.box, cell.box);
+                if (NewUi::menuOwner != owner) {
+                    Page::tooltip("全屏播放器样式", cell.x, cell.y, cell.box, cell.box);
+                }
             }
             if (!blocked && NewUi::click(cell.x, cell.y, cell.box, cell.box)) {
                 UiSound::request(UiSound::TICK);

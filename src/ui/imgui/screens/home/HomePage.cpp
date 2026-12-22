@@ -1,5 +1,5 @@
-#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/home/HomePage.h"
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "app/music/Account.h"
 #include "app/music/Downloads.h"
 #include "app/music/Home.h"
@@ -227,7 +227,8 @@ namespace HomePage {
                 MusicRows::Row item = MusicRows::songRow(section.songs[i]);
                 item.key = "home#" + item.key;
                 item.stat.clear();
-                if (MusicRows::row(item, cellX, cellY, cellW, MusicRows::ROW_H, 0, 1, std::string(), blocked, &selection, (int) i)) {
+                if (MusicRows::row(item, cellX, cellY, cellW, MusicRows::ROW_H, 0, 1, std::string(), blocked,
+                                   &selection, (int) i)) {
                     Player::play(section.songs, i);
                 }
             }

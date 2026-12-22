@@ -41,6 +41,37 @@ namespace UiTheme {
         return current;
     }
 
+    Palette glass(const Palette& base) {
+        auto white = [](uint32_t alpha) { return (alpha << 24) | 0x00FFFFFFu; };
+        auto black = [](uint32_t alpha) { return alpha << 24; };
+        Palette out = base;
+        out.light = false;
+        out.tokens[SURFACE] = black(77);
+        out.tokens[SURFACE_RAISED] = black(77);
+        out.tokens[SURFACE_SUNKEN] = black(40);
+        out.tokens[MENU] = black(77);
+        out.tokens[TEXT_PRIMARY] = white(242);
+        out.tokens[TEXT_SECONDARY] = white(190);
+        out.tokens[TEXT_MUTED] = white(150);
+        out.tokens[TEXT_FAINT] = white(100);
+        out.tokens[OUTLINE] = white(40);
+        out.tokens[OUTLINE_SOFT] = white(20);
+        out.tokens[PANEL_OUTLINE] = white(20);
+        out.tokens[GROUP_OUTLINE] = white(20);
+        out.tokens[BUTTON_OUTLINE] = white(40);
+        out.tokens[DIVIDER] = white(26);
+        out.tokens[OVERLAY] = white(255);
+        out.tokens[ROW_HOVER] = white(20);
+        out.tokens[HOVER] = white(20);
+        out.tokens[HOVER_STRONG] = white(36);
+        out.tokens[SCROLL_TRACK] = white(16);
+        out.tokens[SCROLL_THUMB] = white(70);
+        out.tokens[TOAST_FILL] = black(77);
+        out.tokens[TOAST_TEXT] = white(242);
+        out.scalars[OVERLAY_GAIN] = 1.0f;
+        return out;
+    }
+
     unsigned generation() {
         return revision;
     }

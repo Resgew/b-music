@@ -28,6 +28,7 @@ namespace Icon {
     constexpr int CALENDAR_SYNC = 0xe636;
     constexpr int USER_PEN = 0xe5fc;
     constexpr int DOWNLOAD = 0xe0b2;
+    constexpr int ELLIPSIS = 0xe0b6;
     constexpr int EXTERNAL = 0xe0b9;
     constexpr int FILL = 0xe2e6;
     constexpr int FOLDER_OPEN = 0xe247;

@@ -61,6 +61,7 @@ namespace NewUi {
     extern std::string tooltipText;
     extern std::string tooltipKey;
     extern bool tooltipGlass;
+    extern bool overlayGlass;
     extern float tooltipX;
     extern float tooltipY;
     extern std::string tooltipWaiting;
@@ -210,6 +211,7 @@ namespace NewUi {
         std::string tooltipText;
         std::string tooltipKey;
         bool tooltipGlass = false;
+        bool overlayGlass = false;
         float tooltipX = 0, tooltipY = 0;
         std::string tooltipWaiting;
         float tooltipWaited = 0;

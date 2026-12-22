@@ -1,5 +1,5 @@
-#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/playlist/PlaylistPage.h"
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/panel/Icon.h"
 #include "app/music/Account.h"
 #include "app/music/Downloads.h"
@@ -445,8 +445,9 @@ namespace PlaylistPage {
             float width = right - left;
             int count = hits != nullptr ? (int) hits->size() : (int) detail.tracks.size();
             auto at = [&](int i) { return hits != nullptr ? (size_t) (*hits)[(size_t) i] : (size_t) i; };
-            SongSelection::List selection("playlist#" + std::to_string(detail.id) + "#" + query, count,
-                                          [&](size_t i) -> const auto& { return detail.tracks[at((int) i)]; }, detail.id);
+            SongSelection::List selection(
+                    "playlist#" + std::to_string(detail.id) + "#" + query, count,
+                    [&](size_t i) -> const auto& { return detail.tracks[at((int) i)]; }, detail.id);
             if (SongSelection::loading(detail.more(), !detail.problem.empty()) && !detail.fetching) {
                 Playlists::more(detail.id);
             }
@@ -462,7 +463,8 @@ namespace PlaylistPage {
             int last = dragging ? -1 : std::min(count - 1, (int) std::ceil((bottom - y) / MusicRows::ROW_H));
             for (int i = first; i <= last; i++) {
                 if (MusicRows::row(MusicRows::songRow(detail.tracks[at(i)], detail.id), left,
-                                   y + (float) i * MusicRows::ROW_H, width, MusicRows::ROW_H, i, count, query, blocked, &selection)) {
+                                   y + (float) i * MusicRows::ROW_H, width, MusicRows::ROW_H, i, count, query, blocked,
+                                   &selection)) {
                     Player::play(detail.tracks, at(i));
                 }
             }

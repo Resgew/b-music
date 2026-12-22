@@ -254,6 +254,9 @@ namespace Notifications {
                     ShaderUtil::flushBlur();
                 }
                 UiRender::roundRect(drawX, cy, w, HEIGHT, 5.0f, withAlpha(UiTheme::toastFill(), opacity));
+                if (NewUi::overlayGlass) {
+                    UiRender::outline(drawX, cy, w, HEIGHT, 5.0f, withAlpha(0x14FFFFFFu, opacity), 0xF, 0.5f);
+                }
                 UiRender::textY(Ui::encode((char32_t) item.style.icon), drawX + 10.0f, cy, HEIGHT,
                                 withAlpha(UiTheme::token((UiTheme::Token) item.style.tone), opacity), UiFont::ICON,
                                 10.0f);

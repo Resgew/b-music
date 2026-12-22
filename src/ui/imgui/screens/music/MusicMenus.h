@@ -29,6 +29,7 @@ namespace MusicMenus {
     enum class Operation { Play, Next, Collect, Download, More, Context };
     void batch(std::shared_ptr<const Batch> batch, Operation action, float x, float y, float width);
     void song(const MusicSearch::Song& song, std::int64_t playlist, float x, float y);
+    void collect(std::int64_t song, float x, float y);
     void playlist(std::int64_t id, const std::string& name, const std::string& creator, float x, float y);
     void shareSong(const MusicSearch::Song& song, float x, float y);
     void share(Share::Kind kind, std::int64_t id, const std::string& name, const std::string& detail,

@@ -1,5 +1,5 @@
-#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/panel/Icon.h"
 #include "app/music/Account.h"
 #include "app/music/Library.h"
@@ -220,6 +220,7 @@ namespace MainWindow {
                 if (MiniPlayer::active()) {
                     Notifications::renderCompact(layoutWidth, layoutHeight);
                 } else {
+                    UiWidgets::GlassScope glass(NewUi::overlayGlass);
                     Notifications::render(layoutWidth, layoutHeight, 0.0f, false, TITLE_HEIGHT + 6.0f);
                 }
             }
@@ -1812,5 +1813,6 @@ namespace MainWindow {
             searchShortcut();
         }
         NewUi::tooltipGlass = lyric > 0.5f;
+        NewUi::overlayGlass = lyric > 0.5f;
     }
 }

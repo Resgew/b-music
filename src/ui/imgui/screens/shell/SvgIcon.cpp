@@ -178,6 +178,10 @@ namespace SvgIcon {
                     body = R"(<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/>)";
                     break;
                 case Shape::Gauge: body = R"(<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>)"; break;
+                case Shape::Download:
+                    body = R"(<path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>)";
+                    break;
+                case Shape::Check: body = R"(<path d="M20 6 9 17l-5-5"/>)"; break;
             }
             std::string fill = filled ? "#ffffff" : "none";
             return R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill=")" +

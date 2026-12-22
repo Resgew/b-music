@@ -217,6 +217,36 @@ namespace UiWidgets {
         overlayPanel(x, y, w, h, 14.0f, UiTheme::menu(), 0xF, ThemePaintSpec::MENU);
     }
 
+    void glassPanel(float x, float y, float w, float h, float radius) {
+        UiRender::blur(x, y, w, h, radius, 8.0f, true);
+        UiRender::roundRect(x, y, w, h, radius, UiRender::color(0, 0, 0, 77));
+        UiRender::outline(x, y, w, h, radius, UiRender::color(255, 255, 255, 20), 0xF, 0.5f);
+    }
+
+    namespace {
+        int glassDepth = 0;
+    }
+
+    GlassScope::GlassScope(bool on) : active(on && glassDepth == 0) {
+        if (!active) {
+            return;
+        }
+        glassDepth++;
+        saved = UiTheme::palette();
+        UiTheme::apply(UiTheme::glass(saved));
+        generation = UiTheme::generation();
+    }
+
+    GlassScope::~GlassScope() {
+        if (!active) {
+            return;
+        }
+        glassDepth--;
+        if (UiTheme::generation() == generation) {
+            UiTheme::apply(saved);
+        }
+    }
+
     void overlayPanel(float x, float y, float w, float h, float radius, uint32_t fill, int cornerMask) {
         overlayPanel(x, y, w, h, radius, fill, cornerMask, ThemePaintSpec::REGION_COUNT);
     }

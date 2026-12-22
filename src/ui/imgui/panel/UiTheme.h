@@ -85,6 +85,7 @@ namespace UiTheme {
     };
 
     void apply(const Palette& palette);
+    Palette glass(const Palette& base);
     const Palette& palette();
     unsigned generation();
     uint32_t token(Token id);

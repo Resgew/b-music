@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ui/imgui/panel/UiTheme.h"
 #include "ui/imgui/theme/ThemePaintSpec.h"
 
 #include <cstdint>
@@ -38,6 +39,7 @@ namespace UiWidgets {
     void colorSwatch(float x, float y, uint32_t rgba);
     void dotsButton(const std::string& id, float x, float y, bool open, bool hovered);
     void menuPanel(float x, float y, float w, float h);
+    void glassPanel(float x, float y, float w, float h, float radius);
     void overlayPanel(float x, float y, float w, float h, float radius, uint32_t fill, int cornerMask);
     void overlayPanel(float x, float y, float w, float h, float radius, uint32_t fill, int cornerMask,
                       ThemePaintSpec::Region region);
@@ -51,4 +53,17 @@ namespace UiWidgets {
     void subSlider(const std::string& id, float x, float y, float trackWidth, float amount, bool hovered, bool active,
                    const std::string& valueText);
     void subToggle(const std::string& id, float x, float y, bool value, bool hovered);
+
+    class GlassScope {
+    public:
+        explicit GlassScope(bool on);
+        ~GlassScope();
+        GlassScope(const GlassScope&) = delete;
+        GlassScope& operator=(const GlassScope&) = delete;
+
+    private:
+        bool active = false;
+        unsigned generation = 0;
+        UiTheme::Palette saved;
+    };
 }

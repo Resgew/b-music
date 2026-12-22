@@ -128,10 +128,15 @@ bool ContextMenu::covers(float mx, float my) {
 }
 
 void ContextMenu::paint() {
+    UiWidgets::GlassScope glass(NewUi::overlayGlass);
     w = menuWidth();
     h = menuHeight();
     drawn = true;
-    UiWidgets::menuPanel(x, y, w, h);
+    if (NewUi::overlayGlass) {
+        UiWidgets::glassPanel(x, y, w, h, 14.0f);
+    } else {
+        UiWidgets::menuPanel(x, y, w, h);
+    }
     NewUi::markOverlayUnion(x, y, w, h);
     NewUi::markAbove(x, y, w, h);
     paintRows(x, y + 4.0f, w);

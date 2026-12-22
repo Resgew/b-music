@@ -1,5 +1,5 @@
-#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/music/MusicMenus.h"
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/playlist/CreatePlaylistDialog.h"
 #include "ui/imgui/screens/messages/ShareDialog.h"
 #include "ui/imgui/screens/library/CloudMatchDialog.h"
@@ -123,6 +123,14 @@ namespace MusicMenus {
         }
     }
 
+    void collect(std::int64_t song, float x, float y) {
+        if (song <= 0) {
+            return;
+        }
+        auto ids = std::make_shared<const std::vector<std::int64_t>>(std::vector<std::int64_t>{song});
+        NewUi::openMenu("song#collect", collectItems(ids), x, y, WIDTH);
+    }
+
     void batch(std::shared_ptr<const Batch> data, Operation action, float x, float y, float width) {
         using Op = Operation;
         auto ids = std::shared_ptr<const std::vector<std::int64_t>>(data, &data->ids);
@@ -158,7 +166,8 @@ namespace MusicMenus {
         bool context = action == Op::Context;
         MenuItems items;
         if (context) {
-            items.push_back(ActionMenuItem::make("播放选中的 " + std::to_string(data->songs.size()) + " 首", Icon::PLAY, play));
+            items.push_back(ActionMenuItem::make("播放选中的 " + std::to_string(data->songs.size()) + " 首",
+                                                 Icon::PLAY, play));
         }
         if ((context || width < 760) && !Player::temporary()) {
             items.push_back(ActionMenuItem::make("下一首播放", Icon::LIST_MUSIC, next));

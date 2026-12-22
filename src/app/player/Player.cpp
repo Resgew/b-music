@@ -585,7 +585,8 @@ namespace Player {
                 }
             }
             auto found = std::find(shuffled.begin(), shuffled.end(), at);
-            size_t after = append || found == shuffled.end() ? shuffled.size() : (size_t) (found - shuffled.begin()) + 1;
+            size_t after =
+                    append || found == shuffled.end() ? shuffled.size() : (size_t) (found - shuffled.begin()) + 1;
             for (size_t i = 0; i < count; i++) {
                 shuffled.insert(shuffled.begin() + (std::ptrdiff_t) (after + i), where + i);
             }
