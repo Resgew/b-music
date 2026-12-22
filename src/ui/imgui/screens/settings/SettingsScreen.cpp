@@ -188,7 +188,7 @@ namespace SettingsScreen {
         }
 
         float afterLabel(const std::string& label) {
-            return mainX() + 16.0f + UiFont::width(label, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) + 10.0f;
+            return Page::labelX() + UiFont::width(label, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) + LABEL_GAP;
         }
 
         void note(const std::string& label, const std::string& text, float rowY, uint32_t color) {

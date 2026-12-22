@@ -53,7 +53,8 @@ namespace Page {
     void card(float x, float y, float w, float h);
     void listCard(float x, float y, float w, float rowHeight, int rows);
     void card(float y, int rows);
-    void label(const std::string& text, float y);
+    float labelX();
+    void label(const std::string& text, float y, float maxWidth = -1.0f, bool blocked = false);
     bool revealRow(const std::string& text, float y);
     void reveal(const std::string& text);
     void collect(std::vector<std::string>* sink);

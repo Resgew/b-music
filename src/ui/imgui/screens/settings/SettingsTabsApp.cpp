@@ -262,24 +262,17 @@ namespace SettingsScreen::detail {
             return out;
         }
 
-        void playerToolsRow(float y, bool blocked) {
-            Page::label("播放栏按钮", y);
+        void playerToolsRow(float y, bool blocked, float width) {
             auto choice = std::make_shared<ToolChoice>();
-            select(TOOLS_ID, choice, y, blocked);
+            select(TOOLS_ID, choice, y, blocked, width);
             if (openTools && UiOverlays::isEmpty()) {
                 openTools = false;
-                NewUi::openChoice(choice, Page::controlRight() - SELECT_W, y + Page::FIELD_Y, SELECT_W, TOOLS_ID);
+                NewUi::openChoice(choice, Page::controlRight() - width, y + Page::FIELD_Y, width, TOOLS_ID);
             }
         }
 
-        void systemThemeRow(bool dark, float y, bool blocked) {
+        void systemThemeRow(bool dark, float y, bool blocked, float width) {
             std::string id = dark ? "settings#themeDark" : "settings#themeLight";
-            bool off = !ThemeRuntime::followsSystem();
-            float savedAlpha = UiRender::alphaMul;
-            if (off) {
-                UiRender::alphaMul = savedAlpha * 0.45f;
-            }
-            Page::label(dark ? "暗色主题" : "亮色主题", y);
             std::vector<std::pair<std::string, std::string>> options;
             for (const auto& theme : Appearance::themes()) {
                 options.emplace_back(theme.key, theme.label);
@@ -289,8 +282,25 @@ namespace SettingsScreen::detail {
                            id, [dark] { return ThemeRuntime::systemTheme(dark); },
                            [dark](const std::string& key) { ThemeRuntime::setSystemTheme(dark, key); },
                            std::move(options)),
-                   y, blocked || off, DEVICE_W);
-            UiRender::alphaMul = savedAlpha;
+                   y, blocked, width);
+        }
+
+        Row themeSelect(const ThemeSetting& setting, const std::string& label) {
+            std::string id = "settings#themes#setting#" + setting.id;
+            return Row::select(
+                    id, label,
+                    [id, name = setting.id, options = setting.options] {
+                        return std::make_shared<ModeBinding>(
+                                id,
+                                [name] {
+                                    nlohmann::json now = ThemeRuntime::settingValues();
+                                    auto it = now.find(name);
+                                    return it != now.end() && it->is_string() ? it->get<std::string>() : std::string();
+                                },
+                                [name](const std::string& picked) { ThemeRuntime::setSetting(name, picked); },
+                                [options] { return options; });
+                    },
+                    "主题设置 theme " + setting.id);
         }
 
         void accentRow(float y, bool blocked) {
@@ -517,9 +527,10 @@ namespace SettingsScreen::detail {
                                                  {{true, "贴在底部"}, {false, "悬浮卡片"}});
                                      },
                                      "底部 悬浮 卡片 bar docked"),
-                             Row::custom("settings#playerTools", "播放栏按钮",
-                                         optionWords(*std::make_shared<ToolChoice>(), "顺序 显示 折叠 隐藏 tool bar"),
-                                         playerToolsRow, RowKind::Select),
+                             Row::customSelect(
+                                     TOOLS_ID, "播放栏按钮",
+                                     optionWords(*std::make_shared<ToolChoice>(), "顺序 显示 折叠 隐藏 tool bar"),
+                                     playerToolsRow),
                              Row::toggle(
                                      "settings#barTint", "播放栏颜色跟随封面", [] { return PlayerBar::coverTint(); },
                                      [](bool on) { PlayerBar::setCoverTint(on); }, "颜色 封面 取色 tint cover"),
@@ -531,14 +542,14 @@ namespace SettingsScreen::detail {
                  "主题模式",
                  [] {
                      return std::vector<Row>{
-                             Row::custom(
+                             Row::customSelect(
                                      "settings#themeLight", "亮色主题", "亮色 浅色 主题 light theme",
-                                     [](float y, bool blocked) { systemThemeRow(false, y, blocked); },
-                                     RowKind::Select),
-                             Row::custom(
+                                     [](float y, bool blocked, float w) { systemThemeRow(false, y, blocked, w); },
+                                     DEVICE_W, ThemeRuntime::followsSystem),
+                             Row::customSelect(
                                      "settings#themeDark", "暗色主题", "暗色 深色 主题 dark theme",
-                                     [](float y, bool blocked) { systemThemeRow(true, y, blocked); },
-                                     RowKind::Select),
+                                     [](float y, bool blocked, float w) { systemThemeRow(true, y, blocked, w); },
+                                     DEVICE_W, ThemeRuntime::followsSystem),
                              Row::toggle(
                                      "settings#themeFollowSystem", "主题跟随系统", ThemeRuntime::followsSystem,
                                      ThemeRuntime::setFollowSystem,
@@ -564,7 +575,8 @@ namespace SettingsScreen::detail {
                          if (setting.type == "toggle") {
                              kind = RowKind::Toggle;
                          } else if (setting.type == "select") {
-                             kind = RowKind::Select;
+                             rows.push_back(themeSelect(setting, label));
+                             continue;
                          } else if (setting.type == "color") {
                              kind = RowKind::Color;
                          }

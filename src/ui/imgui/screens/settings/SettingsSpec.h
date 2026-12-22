@@ -13,18 +13,23 @@ namespace SettingsScreen::spec {
     enum class RowKind { Toggle, Select, Color, Text, Font, Action, Custom };
 
     struct Row {
+        using SelectDraw = std::function<void(float y, bool blocked, float width)>;
+
         std::string id;
         std::string label;
         std::string keywords;
         RowKind kind = RowKind::Custom;
         std::function<bool()> visible;
         std::function<void(float y, bool blocked)> draw;
+        SelectDraw drawSelect;
 
         static Row toggle(std::string id, std::string label, std::function<bool()> read,
                           std::function<void(bool)> write, std::string keywords = {},
                           std::function<bool()> visible = {});
         static Row select(std::string id, std::string label, std::function<std::shared_ptr<Choice>()> choice,
                           std::string keywords = {}, float width = 180.0f, std::function<bool()> visible = {});
+        static Row customSelect(std::string id, std::string label, std::string keywords, SelectDraw draw,
+                                float width = 180.0f, std::function<bool()> enabled = {});
         static Row font(std::string id, std::string label, int slot, std::string keywords = {},
                         std::function<bool()> visible = {});
         static Row action(std::string id, std::string label, std::string buttonText, int glyph,
@@ -66,6 +71,7 @@ namespace SettingsScreen::spec {
 
     bool pageVisible(const Page& page);
     std::vector<Row> visibleRows(const Group& group);
+    void renderRows(const std::vector<Row>& rows, float y, bool blocked);
     std::vector<SearchRow> searchRows(const std::vector<Page>& pages);
     void renderPage(const Page& page, bool covered);
 }

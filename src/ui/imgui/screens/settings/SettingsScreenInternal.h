@@ -14,6 +14,7 @@
 namespace SettingsScreen::detail {
 
     constexpr float SELECT_W = 180.0f;
+    constexpr float LABEL_GAP = 10.0f;
     constexpr float DEVICE_W = 250.0f;
     constexpr float WIDE_FIELD = 320.0f;
     constexpr float SIDE_W_MIN = 140.0f;
@@ -36,8 +37,7 @@ namespace SettingsScreen::detail {
         return Page::right() - mainX();
     }
 
-    bool select(const std::string& id, const std::shared_ptr<Choice>& choice, float rowY, bool blocked,
-                float width = SELECT_W);
+    bool select(const std::string& id, const std::shared_ptr<Choice>& choice, float rowY, bool blocked, float width);
     bool toggle(const std::string& id, std::function<bool()> read, std::function<void(bool)> write, float rowY,
                 bool blocked);
     bool action(const std::string& id, const std::string& text, int glyph, float rowY, bool blocked);
