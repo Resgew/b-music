@@ -721,7 +721,6 @@ namespace ImGuiApp {
                 return true;
             }
             if (msg == WM_DWMSENDICONICLIVEPREVIEWBITMAP) {
-                // Capture a complete frame without re-entering ImGui from the window procedure.
                 livePreviewRequested = true;
                 result = 0;
                 return true;
@@ -1106,7 +1105,6 @@ namespace ImGuiApp {
                 }
                 refreshTaskbar();
                 if (livePreviewRequested) {
-                    // The minimized drawable is empty. Render once at the last non-minimized client size.
                     window.renderOffscreen();
                     sendLivePreview(false);
                 }
