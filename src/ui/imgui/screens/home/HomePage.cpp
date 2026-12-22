@@ -1,3 +1,4 @@
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/home/HomePage.h"
 #include "app/music/Account.h"
 #include "app/music/Downloads.h"
@@ -214,6 +215,7 @@ namespace HomePage {
             float width = right - left;
             int columns = songColumns(width);
             float cellW = (width - SONG_GAP * (float) (columns - 1)) / (float) columns;
+            SongSelection::List selection("home#" + section.code, section.songs);
             for (size_t i = 0; i < section.songs.size(); i++) {
                 int column = (int) i % columns;
                 int row = (int) i / columns;
@@ -225,7 +227,7 @@ namespace HomePage {
                 MusicRows::Row item = MusicRows::songRow(section.songs[i]);
                 item.key = "home#" + item.key;
                 item.stat.clear();
-                if (MusicRows::row(item, cellX, cellY, cellW, MusicRows::ROW_H, 0, 1, std::string(), blocked)) {
+                if (MusicRows::row(item, cellX, cellY, cellW, MusicRows::ROW_H, 0, 1, std::string(), blocked, &selection, (int) i)) {
                     Player::play(section.songs, i);
                 }
             }
@@ -296,12 +298,18 @@ namespace HomePage {
         float cursor = y + sectionsOffset;
         for (const Home::Section& section : state.sections) {
             float h = sectionHeight(section, width);
+            if (!section.songs.empty() && (cursor + h < top || cursor > bottom)) {
+                SongSelection::List hidden("home#" + section.code, section.songs.size(),
+                                           [&section](size_t i) -> const auto& { return section.songs[i]; }, 0,
+                                           SongSelection::Surface::Page, false);
+            }
             if (cursor + h >= top && cursor <= bottom) {
                 float titleY = cursor + SECTION_GAP;
                 UiSelection::textLine(UiFont::fitEnd(section.title, UiFont::BOLD, SECTION_SIZE, width), left, titleY,
                                    SECTION_H, UiTheme::textPrimary(), UiFont::BOLD, SECTION_SIZE);
                 float bodyY = titleY + SECTION_H + SECTION_BODY;
                 if (!section.songs.empty()) {
+                    SongSelection::entry(section.code, right - 68, titleY, blocked);
                     songGrid(section, left, right, bodyY, top, bottom, blocked);
                 } else {
                     int clicked = MusicGrid::draw("home#" + section.code, playlistCards(section.playlists), left, bodyY,
@@ -361,6 +369,8 @@ namespace HomePage {
             }
             const std::string download = "下载全部";
             float downloadW = Page::buttonWidth(download, Icon::DOWNLOAD);
+            SongSelection::entry("daily", x + playW + downloadW + 20, y + DAILY_COVER - DAILY_BUTTON_H, blocked,
+                                 DAILY_BUTTON_H);
             if (Page::button("daily#download", download, x + playW + 10.0f, y + DAILY_COVER - DAILY_BUTTON_H, downloadW,
                              false, blocked || daily.songs.empty(), Icon::DOWNLOAD, DAILY_BUTTON_H)) {
                 Downloads::add(daily.songs);

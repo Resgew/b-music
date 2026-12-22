@@ -1,3 +1,4 @@
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
 #include "ui/imgui/panel/Icon.h"
 #include "app/music/Account.h"
@@ -1736,6 +1737,10 @@ namespace MainWindow {
         Together::tick();
         UiRender::reset();
         titleControls.clear();
+        if (NewUi::escapePending && !SongSelection::active(SongSelection::Surface::Recognition) &&
+            SongSelection::escape()) {
+            NewUi::escapePending = false;
+        }
         if (MiniPlayer::active()) {
             MiniPlayer::draw(layoutWidth, layoutHeight, cornerRadius);
             NewUi::tooltipGlass = !MiniPlayer::compact() || !UiTheme::isLight();

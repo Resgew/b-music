@@ -564,7 +564,8 @@ namespace SearchOverlay {
             UiRender::pivotX = savedPivotX;
             UiRender::pivotY = savedPivotY;
 
-            if (opened && (closing || ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {
+            bool escape = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+            if (opened && (closing || escape)) {
                 close();
             }
         }

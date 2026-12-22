@@ -67,6 +67,7 @@ namespace Shelf {
     void moreCloud();
     void refreshCloud();
     void upload(const std::vector<std::filesystem::path>& files);
+    void removeMany(const std::vector<std::int64_t>& ids);
     void remove(std::int64_t cloudId);
     void match(std::int64_t cloudId, std::int64_t target, std::function<void(bool)> done);
     void clear();

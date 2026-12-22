@@ -1,3 +1,4 @@
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/music/MusicRows.h"
 #include "ui/imgui/screens/music/MusicMenus.h"
 #include "ui/imgui/panel/Icon.h"
@@ -634,7 +635,12 @@ namespace MusicRows {
     }
 
     bool row(const Row& item, float x, float y, float w, float h, int index, int count, const std::string& highlight,
-             bool blocked) {
+             bool blocked, const SongSelection::List* selection, int position) {
+        size_t place = (size_t) (position < 0 ? index : position);
+        if (selection) {
+            blocked = selection->input(place, x, y, w, h, blocked);
+        }
+        bool selecting = selection && selection->active();
         float right = x + w - PAD;
         float heartX = right - 6.0f;
         bool overLink = false;
@@ -660,11 +666,14 @@ namespace MusicRows {
         }
         float iconY = y + (h - ICON) * 0.5f;
         cover(item.cover, x + PAD, iconY, ICON, item.round ? ICON * 0.5f : ICON_RADIUS, item.glyph);
+        if (selection) {
+            selection->mark(place, x + PAD + ICON / 2, iconY + ICON / 2, ICON);
+        }
         float textX = x + PAD + ICON + PAD;
         float limit = right;
         bool play = false;
         float cy = y + h * 0.5f;
-        if (item.song > 0) {
+        if (!selecting && item.song > 0) {
             heart(item.key, item.song, item.title, heartX, cy, blocked);
             limit = heartX - 20.0f;
         }
@@ -681,7 +690,7 @@ namespace MusicRows {
             }
             limit = statX - (slots ? 6.0f : 20.0f);
         }
-        if (item.song > 0 && item.track && !item.local) {
+        if (!selecting && item.song > 0 && item.track && !item.local) {
             float downloadX = limit - GLYPH_HIT * 0.5f;
             bool downloaded = Downloads::downloaded(item.song);
             bool saved = downloaded || LocalIndex::hasLocal(item.song);
@@ -716,7 +725,7 @@ namespace MusicRows {
             }
             limit = downloadX - GLYPH_HIT * 0.5f - 2.0f;
         }
-        if (item.track) {
+        if (!selecting && item.track) {
             float playX = limit - GLYPH_HIT * 0.5f;
             bool overPlay = hovered && NewUi::hit(limit - GLYPH_HIT, cy - GLYPH_HIT * 0.5f, GLYPH_HIT, GLYPH_HIT);
             if (lit > 0.01f || overPlay) {
@@ -728,7 +737,7 @@ namespace MusicRows {
             }
             limit = playX - GLYPH_HIT * 0.5f - 2.0f;
         }
-        if (item.song > 0 && item.remove) {
+        if (!selecting && item.song > 0 && item.remove) {
             float removeX = limit - GLYPH_HIT * 0.5f;
             bool overRemove =
                     !blocked && NewUi::hit(removeX - GLYPH_HIT * 0.5f, cy - GLYPH_HIT * 0.5f, GLYPH_HIT, GLYPH_HIT);
@@ -743,7 +752,7 @@ namespace MusicRows {
             }
             limit = removeX - GLYPH_HIT * 0.5f - 2.0f;
         }
-        if (slots) {
+        if (slots && !selecting) {
             limit -= 14.0f;
         }
         int lines = 1 + (item.detail.empty() && item.extra.empty() ? 0 : 1) + (item.lyric.empty() ? 0 : 1);
@@ -892,7 +901,7 @@ namespace MusicRows {
     }
 
     int list(const std::vector<Row>& items, float x, float y, float w, float h, float top, float bottom,
-             const std::string& highlight, bool blocked) {
+             const std::string& highlight, bool blocked, const SongSelection::List* selection) {
         int count = (int) items.size();
         card(x, y, w, h, count, top, bottom);
         int clicked = -1;
@@ -901,7 +910,7 @@ namespace MusicRows {
             if (rowY + h < top || rowY > bottom) {
                 continue;
             }
-            if (row(items[(size_t) i], x, rowY, w, h, i, count, highlight, blocked)) {
+            if (row(items[(size_t) i], x, rowY, w, h, i, count, highlight, blocked, selection)) {
                 clicked = i;
             }
         }
@@ -975,6 +984,7 @@ namespace MusicRows {
 
     void songs(const std::string& id, const std::vector<MusicSearch::Song>& tracks, float x, float y, float w,
                float top, float bottom, bool blocked) {
+        SongSelection::List selection(id, tracks);
         int count = (int) tracks.size();
         card(x, y, w, ROW_H, count, top, bottom);
         int first = std::max(0, (int) std::floor((top - y) / ROW_H));
@@ -982,7 +992,7 @@ namespace MusicRows {
         for (int i = first; i <= last; i++) {
             Row item = songRow(tracks[(size_t) i]);
             item.key = id + "#" + item.key;
-            if (row(item, x, y + (float) i * ROW_H, w, ROW_H, i, count, std::string(), blocked)) {
+            if (row(item, x, y + (float) i * ROW_H, w, ROW_H, i, count, std::string(), blocked, &selection)) {
                 Player::play(tracks, (size_t) i);
             }
         }
@@ -1035,7 +1045,8 @@ namespace MusicRows {
         button.id = id;
         button.size = LOCATE_SIZE;
         button.x = right - LOCATE_SIZE - LOCATE_MARGIN;
-        button.y = bottom - LOCATE_SIZE - LOCATE_MARGIN;
+        auto surface = id == "queue#locate" ? SongSelection::Surface::Queue : SongSelection::Surface::Page;
+        button.y = bottom - LOCATE_SIZE - LOCATE_MARGIN - (SongSelection::active(surface) ? SongSelection::SPACE : 0);
         button.visible = visible;
         button.busy = busy;
         button.hovered = visible && !blocked && inLocateCircle(button);

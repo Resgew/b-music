@@ -1,3 +1,4 @@
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/search/SearchPage.h"
 #include "ui/imgui/panel/Icon.h"
 #include "app/music/Account.h"
@@ -260,7 +261,13 @@ namespace SearchPage {
 
         void rows(const std::vector<Row>& items, float x, float y, float w, float h, float top, float bottom,
                   bool blocked, const std::vector<MusicSearch::Song>* songs = nullptr) {
-            int clicked = MusicRows::list(items, x, y, w, h, top, bottom, query, blocked);
+            std::optional<SongSelection::List> selection;
+            if (tab == TAB_SONGS && songs && !items.empty() && items.size() <= songs->size()) {
+                selection.emplace("search#" + std::to_string(tab) + "#" + query, items.size(),
+                                  [songs](size_t i) -> const auto& { return (*songs)[i]; });
+            }
+            int clicked = MusicRows::list(items, x, y, w, h, top, bottom, query, blocked,
+                                          selection ? &*selection : nullptr);
             if (clicked < 0) {
                 return;
             }
@@ -331,13 +338,14 @@ namespace SearchPage {
             } else if (!state.problem.empty()) {
                 failure(state.problem, kind, left, right, y + listH, STATUS_H, blocked);
             }
+            bool loadAll = index == TAB_SONGS && SongSelection::loading(state.more, !state.problem.empty());
             scroll.end();
             if (MusicRows::drawLocate(locate, Page::occluded())) {
                 Page::scrollTo(scrollId, MusicRows::locateTarget(0.0f, playingRow, rowH, viewH, maxScroll));
                 MusicRows::flashPlaying();
             }
             if (state.more && !state.loading && state.problem.empty() && state.started &&
-                scroll.offset + (bottom - top) > contentH - LOAD_AHEAD) {
+                (loadAll || scroll.offset + (bottom - top) > contentH - LOAD_AHEAD)) {
                 MusicSearch::more(kind);
             }
         }
@@ -480,7 +488,7 @@ namespace SearchPage {
         }
 
         float actionsWidth() {
-            return ACTION_STEP + GLYPH_HIT;
+            return 2 * ACTION_STEP + GLYPH_HIT;
         }
 
         void actions(float right, float cy) {
@@ -488,6 +496,13 @@ namespace SearchPage {
             glyphButton("search#collectAll", Icon::FOLDER_PLUS, "收藏全部", collect, cy, 13.0f, UiTheme::textFaint(),
                         UiTheme::textFaint(), false, false);
             const std::vector<MusicSearch::Song>& songs = MusicSearch::listing(Kind::Songs).songs;
+            bool selecting = SongSelection::active();
+            if (glyphButton("search#multi", Icon::LIST_CHECKS, selecting ? "取消多选" : "多选",
+                            collect - 2 * ACTION_STEP, cy, 13.0f,
+                            songs.empty() ? UiTheme::textFaint() : selecting ? UiTheme::accent() : UiTheme::textMuted(),
+                            UiTheme::textPrimary(), !songs.empty(), false)) {
+                SongSelection::toggle(SongSelection::Surface::Page);
+            }
             if (glyphButton("search#playAll", Icon::PLAY, "播放全部", collect - ACTION_STEP, cy, 12.0f,
                             songs.empty() ? UiTheme::textFaint() : UiTheme::textMuted(), UiTheme::textPrimary(),
                             !songs.empty(), false)) {
@@ -510,13 +525,13 @@ namespace SearchPage {
         std::string title = UiFont::fitEnd(query, UiFont::BOLD, TITLE_SIZE, std::max(0.0f, right - left));
         UiSelection::textLine(title, left, titleY, TITLE_H, UiTheme::textPrimary(), UiFont::BOLD, TITLE_SIZE);
         float tabsY = titleY + TITLE_H + TITLE_GAP;
-        bool songs = tab == TAB_SONGS;
-        float room = right - left - (songs ? actionsWidth() + 16.0f : 0.0f);
+        float controls = tab == TAB_SONGS ? actionsWidth() + 16.0f : 0.0f;
+        float room = right - left - controls;
         int next = Segments::draw("search", tab, tabItems(), left, tabsY, false, room);
         if (next != tab) {
             select(next);
         }
-        if (songs) {
+        if (tab == TAB_SONGS) {
             actions(right, tabsY + Segments::HEIGHT * 0.5f);
         }
         float top = tabsY + Segments::HEIGHT + TABS_GAP;

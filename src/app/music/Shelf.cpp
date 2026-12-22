@@ -4,6 +4,7 @@
 #include "app/system/Notices.h"
 
 #include <algorithm>
+#include <unordered_set>
 #include <span>
 #include <utility>
 
@@ -301,16 +302,17 @@ namespace Shelf {
     }
 
     void remove(std::int64_t song) {
-        if (song <= 0 || !MusicApi::ready()) {
+        removeMany({song});
+    }
+
+    void removeMany(const std::vector<std::int64_t>& ids) {
+        if (ids.empty() || !MusicApi::ready() || std::any_of(ids.begin(), ids.end(), [](auto id) { return id <= 0; })) {
             return;
         }
         int serial = generation;
         MusicApi::request<bool>(
-                [song](MusicApi::Client& client) {
-                    std::int64_t ids[1] = {song};
-                    return client.delete_cloud_disk_songs(std::span<const std::int64_t>(ids, 1));
-                },
-                [song, serial](MusicApi::Result<bool> result) {
+                [ids](MusicApi::Client& client) { return client.delete_cloud_disk_songs(ids); },
+                [ids, serial](MusicApi::Result<bool> result) {
                     if (!result || !*result) {
                         Notices::add(Notices::Kind::Failed,
                                      !result ? MusicApi::describe(result.error()) : std::string("删除失败，请稍后重试"),
@@ -318,14 +320,16 @@ namespace Shelf {
                         return;
                     }
                     if (serial == generation) {
-                        auto found = std::find_if(cloudState.items.begin(), cloudState.items.end(),
-                                                  [song](const Stored& item) { return item.cloudId == song; });
-                        if (found != cloudState.items.end()) {
-                            cloudState.used = std::max<std::int64_t>(0, cloudState.used - found->size);
-                            cloudState.items.erase(found);
+                        std::unordered_set<std::int64_t> gone(ids.begin(), ids.end());
+                        std::erase_if(cloudState.items, [&](const Stored& item) {
+                            if (!gone.contains(item.cloudId)) {
+                                return false;
+                            }
+                            cloudState.used = std::max<std::int64_t>(0, cloudState.used - item.size);
                             cloudState.count = std::max(0, cloudState.count - 1);
                             cloudState.offset = std::max(0, cloudState.offset - 1);
-                        }
+                            return true;
+                        });
                     }
                     Notices::add(Notices::Kind::Done, "已从网盘删除", 2000);
                 });

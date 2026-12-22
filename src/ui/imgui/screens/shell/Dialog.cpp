@@ -1,3 +1,4 @@
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/shell/Dialog.h"
 #include "ui/imgui/screens/player/MiniPlayer.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
@@ -165,6 +166,9 @@ namespace Dialog {
             if (NewUi::click(0.0f, 0.0f, windowW, windowH) && !inside) {
                 close();
             } else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+                if (SongSelection::active(SongSelection::Surface::Recognition) && SongSelection::escape()) {
+                    return;
+                }
                 if (covered) {
                     UiOverlays::closeAbove(&layer);
                 } else {

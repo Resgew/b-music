@@ -697,6 +697,18 @@ namespace Downloads {
         save();
     }
 
+    void removeRecords(const std::vector<std::uint64_t>& ids) {
+        std::unordered_set<std::uint64_t> selected(ids.begin(), ids.end());
+        auto removed = std::erase_if(list, [&](const Task& task) {
+            return task.state == State::Done && selected.contains(task.id);
+        });
+        if (removed) {
+            ++tasksRevision;
+            save();
+            Notices::add(Notices::Kind::Done, "已移除 " + std::to_string(removed) + " 条下载记录", 2000);
+        }
+    }
+
     void clearFinished() {
         size_t before = list.size();
         list.erase(std::remove_if(list.begin(), list.end(),

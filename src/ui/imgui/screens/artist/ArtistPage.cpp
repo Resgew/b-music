@@ -1,3 +1,4 @@
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/artist/ArtistPage.h"
 #include "app/music/Account.h"
 #include "app/music/Artists.h"
@@ -121,6 +122,10 @@ namespace ArtistPage {
                 }
             }
             cursor += w + BUTTON_GAP;
+            if (tab == TAB_SONGS) {
+                SongSelection::entry("artist", cursor, actionsY, blocked, BUTTON_H);
+                cursor += 68 + BUTTON_GAP;
+            }
             if (detail.userId > 0) {
                 const std::string home = "个人主页";
                 float homeW = Page::buttonWidth(home, Icon::USER);
@@ -305,7 +310,7 @@ namespace ArtistPage {
                 }
             }
         } else {
-            MusicRows::songs("artist", detail.songs, left, bodyY, width, top, bottom, blocked || locate.hovered);
+            MusicRows::songs("artist#" + std::to_string(detail.id), detail.songs, left, bodyY, width, top, bottom, blocked || locate.hovered);
             if (detail.songs.empty()) {
                 if (MusicGrid::footer("artist#songs", detail.problem, detail.loading, true, "还没有歌曲", left, right,
                                       bodyY, blocked)) {

@@ -1,3 +1,4 @@
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/search/RecognizeDialog.h"
 #include "app/music/MusicSearch.h"
 #include "app/music/Recognizer.h"
@@ -178,6 +179,9 @@ namespace RecognizeDialog {
             }
             if (showingResults()) {
                 h += (float) Recognizer::matches().size() * ROW_H;
+                if (SongSelection::active(SongSelection::Surface::Recognition)) {
+                    h += SongSelection::SPACE;
+                }
             } else {
                 h += STAGE_H;
             }
@@ -207,14 +211,24 @@ namespace RecognizeDialog {
             }
             if (showingResults()) {
                 const std::vector<Recognizer::Match>& found = Recognizer::matches();
+                SongSelection::entry("recognize", x + w - 118, y + 12, false);
+                SongSelection::List selection("recognize", found.size(),
+                                              [&](size_t i) -> const auto& { return found[i].song; }, 0,
+                                              SongSelection::Surface::Recognition);
                 for (size_t i = 0; i < found.size(); i++) {
-                    if (songRow(found[i].song, left - 8.0f, cy, width + 16.0f, false)) {
+                    bool busy = selection.input(i, left - 8, cy, width + 16, ROW_H, false);
+                    if (songRow(found[i].song, left - 8.0f, cy, width + 16.0f, busy)) {
                         Player::playNow(found[i].song);
                         Dialog::close();
                         UiRender::unscissor();
                         return;
                     }
+                    selection.mark(i, left + THUMB / 2, cy + ROW_H / 2, THUMB);
                     cy += ROW_H;
+                }
+                if (selection.active()) {
+                    cy += SongSelection::SPACE;
+                    SongSelection::toolbar(selection.surface, left, cy, width, false);
                 }
             } else {
                 stage(x, cy, w);

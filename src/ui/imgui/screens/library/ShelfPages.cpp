@@ -1,3 +1,4 @@
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/library/ShelfPages.h"
 #include "app/music/LocalDatabase.h"
 #include "app/music/LocalIndex.h"
@@ -72,18 +73,27 @@ namespace ShelfPages {
                              blocked || songs.empty(), Icon::PLAY, BUTTON_H)) {
                 Player::playAll(songs);
             }
-            return right - playW;
+            SongSelection::entry(id, right - playW - 78, y + (TITLE_H - BUTTON_H) / 2, blocked, BUTTON_H);
+            return right - playW - 78;
         }
 
         void rows(const std::vector<MusicRows::Row>& items, const std::vector<MusicSearch::Song>& songs, float x,
                   float y, float w, float top, float bottom, bool blocked) {
+            auto source = items.empty() ? 0 : items.front().source;
+            SongSelection::Resource resource;
+            if (source == MusicMenus::CLOUD) {
+                resource = [](size_t i) { return Shelf::cloud().items[i].cloudId; };
+            }
+            SongSelection::List selection(items.empty() ? "shelf" : items.front().key, songs.size(),
+                                          [&songs](size_t i) -> const auto& { return songs[i]; }, source,
+                                          SongSelection::Surface::Page, true, resource);
             int count = (int) items.size();
             MusicRows::card(x, y, w, MusicRows::ROW_H, count, top, bottom);
             int first = std::max(0, (int) std::floor((top - y) / MusicRows::ROW_H));
             int last = std::min(count - 1, (int) std::ceil((bottom - y) / MusicRows::ROW_H));
             for (int i = first; i <= last; i++) {
                 if (MusicRows::row(items[(size_t) i], x, y + (float) i * MusicRows::ROW_H, w, MusicRows::ROW_H, i,
-                                   count, std::string(), blocked)) {
+                                   count, std::string(), blocked, &selection)) {
                     Player::play(songs, (size_t) i);
                 }
             }
@@ -350,6 +360,9 @@ namespace ShelfPages {
         }
         float listY = y + listOffset;
         rows(items, songs, left, listY, width, top, bottom, blocked || locate.hovered);
+        if (SongSelection::loading(cloud.more, !cloud.problem.empty()) && !cloud.loading) {
+            Shelf::moreCloud();
+        }
         float footY = listY + (float) items.size() * MusicRows::ROW_H;
         if (MusicGrid::footer("cloud#status", cloud.problem, cloud.loading || cloud.more, items.empty(),
                               "网盘里还没有歌曲", left, right, footY, blocked)) {

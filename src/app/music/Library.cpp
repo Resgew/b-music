@@ -205,6 +205,47 @@ namespace Library {
         return likedSongs.count(song) != 0;
     }
 
+    void likeMany(const std::vector<std::int64_t>& songs, bool on) {
+        if (!MusicApi::ready() || likedId <= 0) {
+            Notices::add(Notices::Kind::Failed, "暂时无法访问我喜欢的音乐", 2000);
+            return;
+        }
+        std::vector<std::int64_t> changes;
+        for (auto id : songs) {
+            if (id > 0 && (!on || !likes(id))) {
+                changes.push_back(id);
+            }
+        }
+        if (changes.empty()) {
+            Notices::add(Notices::Kind::Info, "所选歌曲已在我喜欢的音乐中", 2000);
+            return;
+        }
+        auto id = likedId;
+        MusicApi::request<bool>(
+                [id, changes, on](MusicApi::Client& client) {
+                    return client.manipulate_playlist_tracks(id, changes, on);
+                },
+                [id, changes, on, serial = generation](MusicApi::Result<bool> result) {
+                    if (serial != generation || id != likedId) {
+                        return;
+                    }
+                    if (!result || !*result) {
+                        Notices::add(Notices::Kind::Failed, result ? "更新喜欢的歌曲失败" : reason(result.error()), 3000);
+                        return;
+                    }
+                    for (auto song : changes) {
+                        if (on) {
+                            likedSongs.insert(song);
+                        } else {
+                            likedSongs.erase(song);
+                        }
+                    }
+                    Playlists::open(id);
+                    std::string text = on ? "已喜欢 " : "已取消喜欢 ";
+                    Notices::add(Notices::Kind::Done, text + std::to_string(changes.size()) + " 首歌曲", 2000);
+                });
+    }
+
     void like(std::int64_t song, bool on, const std::string& name) {
         if (on) {
             likedSongs.insert(song);
