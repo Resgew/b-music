@@ -1738,7 +1738,7 @@ namespace MainWindow {
         UiRender::reset();
         titleControls.clear();
         if (NewUi::escapePending && !SongSelection::active(SongSelection::Surface::Recognition) &&
-            !SongSelection::active(SongSelection::Surface::Suggestions) && SongSelection::escape()) {
+            SongSelection::escape()) {
             NewUi::escapePending = false;
         }
         if (MiniPlayer::active()) {

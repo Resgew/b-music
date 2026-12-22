@@ -7,9 +7,11 @@
 #include "ui/imgui/panel/Icon.h"
 #include "ui/imgui/panel/NewUi.h"
 #include "ui/imgui/panel/UiCommon.h"
+#include "ui/imgui/panel/UiCursor.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiInput.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/panel/UiTheme.h"
 #include "ui/imgui/panel/UiWidgets.h"
@@ -131,6 +133,33 @@ namespace SongSelection {
     void entry(const std::string& id, float x, float y, bool blocked, float h) {
         if (Page::button(id + "#multi", "多选", x, y, 68.0f, false, blocked, Icon::CHECK, h)) {
             request = ImGui::GetFrameCount();
+        }
+    }
+
+    void toggle(Surface surface) {
+        if (active(surface)) {
+            state = {};
+        } else {
+            request = ImGui::GetFrameCount();
+        }
+    }
+
+    void queueEntry(float right, float y, float h, bool blocked) {
+        bool selecting = active(Surface::Queue);
+        const char* label = selecting ? "取消" : "多选";
+        float size = UiWidgets::TEXT_SMALL;
+        float width = UiFont::width(label, UiFont::MEDIUM, size);
+        float x = right - width;
+        bool hovered = !blocked && NewUi::hit(x - 6, y, width + 12, h);
+        auto ink = UiTheme::textMuted();
+        UiRender::textLine(label, x, y, h, hovered ? UiTheme::textPrimary() : ink, UiFont::MEDIUM, size,
+                           16.0f);
+        if (hovered) {
+            UiCursor::hand();
+            if (NewUi::click(x - 6, y, width + 12, h)) {
+                UiSound::request(UiSound::TICK);
+                toggle(Surface::Queue);
+            }
         }
     }
 

@@ -1,4 +1,3 @@
-#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/search/SearchOverlay.h"
 #include "app/system/Notices.h"
 #include "app/music/MusicApi.h"
@@ -242,8 +241,7 @@ namespace SearchOverlay {
         }
 
         float section(const std::string& caption, const std::vector<Row>& rows, float x, float cursor, float w,
-                      float top, float bottom, bool blocked, const std::function<void(size_t)>& pick = nullptr,
-                      const SongSelection::List* selection = nullptr) {
+                      float top, float bottom, bool blocked, const std::function<void(size_t)>& pick = nullptr) {
             if (rows.empty()) {
                 return cursor;
             }
@@ -261,12 +259,8 @@ namespace SearchOverlay {
                     if (y + ROW_H < top || y > bottom) {
                         continue;
                     }
-                    bool busy = selection ? selection->input(i, x, y, w, ROW_H, blocked) : blocked;
-                    if (row(rows[i], (int) i, (int) rows.size(), x, y, w, busy) && pick) {
+                    if (row(rows[i], (int) i, (int) rows.size(), x, y, w, blocked) && pick) {
                         pick(i);
-                    }
-                    if (selection) {
-                        selection->mark(i, x + THUMB_X + THUMB / 2, y + ROW_H / 2, THUMB);
                     }
                 }
             }
@@ -426,17 +420,10 @@ namespace SearchOverlay {
                                  close();
                                  MainWindow::showSearch(word);
                              });
-            std::vector<Row> songs = songRows(found);
-            if (!songs.empty() && cursor >= listTop && cursor + CAPTION_H < listBottom) {
-                SongSelection::entry("suggest", x + w - 68, cursor, blocked, CAPTION_H);
-            }
-            SongSelection::List selection("suggest#" + lastQuery, found.songs.size(),
-                                          [&](size_t i) -> const auto& { return found.songs[i]; }, 0,
-                                          SongSelection::Surface::Suggestions);
-            cursor = section("单曲", songs, x, cursor, w, listTop, listBottom, blocked, [&found](size_t i) {
+            cursor = section("单曲", songRows(found), x, cursor, w, listTop, listBottom, blocked, [&found](size_t i) {
                 Player::play(found.songs, i);
                 close();
-            }, &selection);
+            });
             cursor = section("歌手", artistRows(found), x, cursor, w, listTop, listBottom, blocked);
             cursor = section("专辑", albumRows(found), x, cursor, w, listTop, listBottom, blocked);
             cursor = section("歌单", playlistRows(found), x, cursor, w, listTop, listBottom, blocked,
@@ -543,17 +530,11 @@ namespace SearchOverlay {
             if (listH > 1.0f) {
                 UiRender::hLine(px + 14.0f, px + sizeX - 14.0f, listTop, UiTheme::surfaceRaised());
                 UiRender::scissor(px, listTop + 1.0f, sizeX, std::max(0.0f, listH - 3.0f));
-                bool overBar = SongSelection::active(SongSelection::Surface::Suggestions) &&
-                        NewUi::mouseY > listBottom - SongSelection::SPACE;
-                bool blocked = overBar || !NewUi::rawHit(px, listTop, sizeX, listH);
+                bool blocked = !NewUi::rawHit(px, listTop, sizeX, listH);
                 float end = query.empty()
                         ? hotList(px + 14.0f, contentTop - scrollSmooth, sizeX - 28.0f, listTop, listBottom, blocked)
                         : results(px + 14.0f, contentTop - scrollSmooth, sizeX - 28.0f, listTop, listBottom, blocked);
                 contentH = end - (contentTop - scrollSmooth);
-                if (SongSelection::active(SongSelection::Surface::Suggestions)) {
-                    contentH += SongSelection::SPACE;
-                    SongSelection::toolbar(SongSelection::Surface::Suggestions, px + 14, listBottom, sizeX - 28, false);
-                }
                 UiRender::unscissor();
             } else if (showing) {
                 float visible = UiRender::alphaMul;
@@ -584,9 +565,6 @@ namespace SearchOverlay {
             UiRender::pivotY = savedPivotY;
 
             bool escape = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
-            if (escape && SongSelection::active(SongSelection::Surface::Suggestions) && SongSelection::escape()) {
-                escape = false;
-            }
             if (opened && (closing || escape)) {
                 close();
             }

@@ -41,6 +41,7 @@ namespace Icon {
     constexpr int INFO = 0xe0f9;
     constexpr int KEYBOARD = 0xe284;
     constexpr int LAYERS = 0xe529;
+    constexpr int LIST_CHECKS = 0xe1d0;
     constexpr int LIST_MUSIC = 0xe2e0;
     constexpr int LIST_ORDERED = 0xe1d1;
     constexpr int LOCATE = 0xe1db;

@@ -11,7 +11,7 @@ namespace SongSelection {
     constexpr std::int64_t DOWNLOADS = -5;
     constexpr float SPACE = 64.0f;
 
-    enum class Surface { Page, Queue, Suggestions, Recognition };
+    enum class Surface { Page, Queue, Recognition };
     using Getter = std::function<const MusicSearch::Song&(size_t)>;
 
     using Resource = std::function<std::uint64_t(size_t)>;
@@ -38,6 +38,8 @@ namespace SongSelection {
     bool active(Surface surface = Surface::Page);
     bool modified();
     void entry(const std::string& id, float x, float y, bool blocked, float h = 28.0f);
+    void queueEntry(float right, float y, float h, bool blocked);
+    void toggle(Surface surface);
     void toolbar(Surface surface, float x, float bottom, float width, bool blocked);
     bool escape();
     bool loading(bool more, bool failed);

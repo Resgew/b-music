@@ -444,6 +444,8 @@ namespace Page {
         float textW = UiFont::width(text, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
         if (busy) {
             spinner(x + w * 0.5f, y + h * 0.5f, std::max(4.0f, std::round(h * 0.2f)), ink);
+        } else if (glyph != 0 && text.empty()) {
+            UiWidgets::icon(Ui::glyph(glyph), x + w * 0.5f, y + h * 0.5f, ink, 10.0f);
         } else if (glyph != 0 && ThemeStyle::icons()) {
             float contentW = BUTTON_ICON + BUTTON_ICON_GAP + textW;
             float iconX = x + (w - contentW) * 0.5f;

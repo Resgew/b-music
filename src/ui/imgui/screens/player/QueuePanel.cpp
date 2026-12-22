@@ -100,7 +100,9 @@ namespace QueuePanel {
             const std::string clear = temporary ? "返回原队列" : "清空";
             float clearW = UiFont::width(clear, UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
             float clearX = x + w - 18.0f - clearW;
-            SongSelection::entry("queue", clearX - 82, y + 14, blocked || songs.empty());
+            if (!songs.empty()) {
+                SongSelection::queueEntry(clearX - 18, y + 14, 28, blocked);
+            }
             bool hovered = !blocked && NewUi::hit(clearX - 6.0f, y + 14.0f, clearW + 12.0f, 28.0f);
             UiRender::textLine(clear, clearX, y + 14.0f, 28.0f, hovered ? UiTheme::textPrimary() : UiTheme::textMuted(),
                                UiFont::MEDIUM, UiWidgets::TEXT_SMALL, 16.0f);
