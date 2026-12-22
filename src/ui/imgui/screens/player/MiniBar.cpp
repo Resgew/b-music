@@ -1,3 +1,4 @@
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/player/MiniBar.h"
 
 #include "app/music/Account.h"
@@ -462,7 +463,8 @@ namespace MiniBar {
             const std::vector<MusicSearch::Song>& songs = Player::queue();
             float view = bottom - top;
             float room = std::max(view, BAR + LIST - 6.0f - top);
-            float maxOffset = std::max(0.0f, (float) songs.size() * ROW_H - room);
+            float maxOffset = std::max(0.0f, (float) songs.size() * ROW_H - room +
+                    (SongSelection::active(SongSelection::Surface::Queue) ? SongSelection::SPACE : 0));
             if (center) {
                 center = false;
                 offset = std::clamp((float) Player::place() * ROW_H - room * 0.5f + ROW_H * 0.5f, 0.0f, maxOffset);

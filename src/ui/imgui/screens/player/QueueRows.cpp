@@ -1,3 +1,4 @@
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/player/QueueRows.h"
 #include "app/player/Player.h"
 #include "ui/imgui/panel/NewUi.h"
@@ -42,6 +43,9 @@ void QueueRows::draw(const MusicRows::TrackFrame& frame, float smooth, float& of
         revision = Player::queueRevision();
         lastRow = (size_t) -1;
     }
+    using namespace SongSelection;
+    List selection("queue", count, [](size_t i) -> const auto& { return Player::queue()[Player::slot(i)]; },
+                   QUEUE, Surface::Queue, !blocked, Player::slot);
     float y = top - smooth;
     if (drag.update(revision, count, blocked || !Player::canReorderQueue())) {
         lastRow = (size_t) -1;
@@ -61,11 +65,19 @@ void QueueRows::draw(const MusicRows::TrackFrame& frame, float smooth, float& of
         }
         return;
     }
+    bool overBar = selection.active() && NewUi::mouseY >= bottom - SPACE;
     int first = std::max(0, (int) std::floor(smooth / rowH));
     for (int i = first; i < count; i++) {
         float rowY = y + (float) i * rowH;
-        if (rowY > bottom || drawRow((size_t) i, Player::slot((size_t) i), rowY, blocked)) {
+        if (rowY > bottom) {
             break;
         }
+        bool busy = selection.input(i, frame.x, rowY, frame.width, rowH, blocked || overBar || NewUi::mouseY < top ||
+                                    NewUi::mouseY > bottom);
+        if (drawRow((size_t) i, Player::slot((size_t) i), rowY, busy)) {
+            break;
+        }
+        selection.mark(i, frame.x + 22, rowY + rowH / 2, 0);
     }
+    toolbar(Surface::Queue, frame.x, bottom, frame.width, blocked);
 }

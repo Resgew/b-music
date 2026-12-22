@@ -34,6 +34,8 @@ namespace Player {
     void replaceQueue(const std::vector<MusicSearch::Song>& songs, size_t index, bool start);
     void jump(size_t index);
     void playNext(const std::vector<MusicSearch::Song>& songs);
+    void appendQueue(const std::vector<MusicSearch::Song>& songs);
+    void removeQueueItems(const std::vector<size_t>& indices);
     void playNow(const MusicSearch::Song& song);
     bool temporary();
     void playTemporary(std::vector<MusicSearch::Song> songs);

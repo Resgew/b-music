@@ -1,3 +1,4 @@
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/user/RecordPage.h"
 #include "app/music/Account.h"
 #include "app/music/Users.h"
@@ -113,6 +114,7 @@ namespace RecordPage {
             }
             const std::string play = "播放全部";
             float playW = Page::buttonWidth(play, Icon::PLAY);
+            SongSelection::entry("record", right - playW - 78, y + (TITLE_H - BUTTON_H) / 2, blocked, BUTTON_H);
             if (Page::button("record#play", play, right - playW, y + (TITLE_H - BUTTON_H) * 0.5f, playW, true,
                              blocked || record.songs.empty(), Icon::PLAY, BUTTON_H)) {
                 Player::playAll(record.songs);
@@ -125,13 +127,14 @@ namespace RecordPage {
             tab = Segments::draw("record", tab, tabs, left, tabsY, blocked, width);
         }
         float listY = y + listOffset;
+        SongSelection::List selection(scrollId, record.songs);
         int count = (int) items.size();
         MusicRows::card(left, listY, width, MusicRows::ROW_H, count, top, bottom);
         int first = std::max(0, (int) std::floor((top - listY) / MusicRows::ROW_H));
         int last = std::min(count - 1, (int) std::ceil((bottom - listY) / MusicRows::ROW_H));
         for (int i = first; i <= last; i++) {
             if (MusicRows::row(items[(size_t) i], left, listY + (float) i * MusicRows::ROW_H, width, MusicRows::ROW_H,
-                               i, count, std::string(), blocked || locate.hovered)) {
+                               i, count, std::string(), blocked || locate.hovered, &selection)) {
                 Player::play(record.songs, (size_t) i);
             }
         }

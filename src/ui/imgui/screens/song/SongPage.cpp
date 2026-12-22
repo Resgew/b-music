@@ -1,3 +1,4 @@
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/song/SongPage.h"
 #include "app/music/Account.h"
 #include "app/music/Comments.h"
@@ -163,6 +164,7 @@ namespace SongPage {
             if (!info.similar.empty()) {
                 if (y + PART_TITLE_H > top && y < bottom) {
                     partTitle("相似歌曲", left, y);
+                    SongSelection::entry("similar", left + width - 68, y, blocked);
                 }
                 y += PART_TITLE_H + PART_GAP;
                 MusicRows::songs("song#similar#" + std::to_string(id), info.similar, left, y, width, top, bottom,

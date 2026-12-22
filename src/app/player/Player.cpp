@@ -573,7 +573,7 @@ namespace Player {
             return playMode == Mode::Shuffle && shuffled.size() == list.size();
         }
 
-        void spliceOrder(size_t where, size_t count) {
+        void spliceOrder(size_t where, size_t count, bool append = false) {
             ++revision;
             if (shuffled.size() + count != list.size()) {
                 reshuffle();
@@ -585,7 +585,7 @@ namespace Player {
                 }
             }
             auto found = std::find(shuffled.begin(), shuffled.end(), at);
-            size_t after = found == shuffled.end() ? shuffled.size() : (size_t) (found - shuffled.begin()) + 1;
+            size_t after = append || found == shuffled.end() ? shuffled.size() : (size_t) (found - shuffled.begin()) + 1;
             for (size_t i = 0; i < count; i++) {
                 shuffled.insert(shuffled.begin() + (std::ptrdiff_t) (after + i), where + i);
             }
@@ -2150,7 +2150,7 @@ namespace Player {
         load(index, 0.0, true);
     }
 
-    void playNext(const std::vector<MusicSearch::Song>& songs) {
+    static void enqueue(const std::vector<MusicSearch::Song>& songs, bool append) {
         if (original || songs.empty()) {
             return;
         }
@@ -2161,7 +2161,7 @@ namespace Player {
             }
         }
         if (!needRights.empty() && SongRights::pending(needRights)) {
-            SongRights::whenReady(needRights, [songs] { playNext(songs); });
+            SongRights::whenReady(needRights, [songs, append] { enqueue(songs, append); });
             return;
         }
         auto keyOf = [](const MusicSearch::Song& song) {
@@ -2196,7 +2196,7 @@ namespace Player {
             }
             return;
         }
-        std::string message = "已添加到下一首播放";
+        std::string message = append ? "已添加到播放队列" : "已添加到下一首播放";
         if (songs.size() > 1) {
             message += " " + std::to_string(adding.size()) + " 首";
         }
@@ -2215,11 +2215,19 @@ namespace Player {
             }
             dropOrder(i);
         }
-        size_t where = std::min(at + 1, list.size());
+        size_t where = append ? list.size() : std::min(at + 1, list.size());
         list.insert(list.begin() + (std::ptrdiff_t) where, adding.begin(), adding.end());
-        spliceOrder(where, adding.size());
+        spliceOrder(where, adding.size(), append);
         saveQueue();
         Notices::add(Notices::Kind::Done, message, 1500);
+    }
+
+    void playNext(const std::vector<MusicSearch::Song>& songs) {
+        enqueue(songs, false);
+    }
+
+    void appendQueue(const std::vector<MusicSearch::Song>& songs) {
+        enqueue(songs, true);
     }
 
     void playNow(const MusicSearch::Song& song) {
@@ -2298,6 +2306,57 @@ namespace Player {
             ++at;
         }
         saveQueue();
+    }
+
+    void removeQueueItems(const std::vector<size_t>& indices) {
+        if (list.empty() || indices.empty()) {
+            return;
+        }
+        std::vector<bool> removed(list.size());
+        for (size_t index : indices) {
+            if (index >= list.size()) {
+                return;
+            }
+            removed[index] = true;
+        }
+        size_t next = at;
+        if (removed[at]) {
+            size_t start = place();
+            for (size_t i = 1; i < list.size(); ++i) {
+                next = slot((start + i) % list.size());
+                if (!removed[next]) {
+                    break;
+                }
+            }
+            if (removed[next]) {
+                clear();
+                return;
+            }
+        }
+        bool reload = removed[at];
+        std::vector<size_t> remap(list.size());
+        size_t count = 0;
+        for (size_t i = 0; i < list.size(); ++i) {
+            if (!removed[i]) {
+                remap[i] = count;
+                if (count != i) {
+                    list[count] = std::move(list[i]);
+                }
+                ++count;
+            }
+        }
+        list.resize(count);
+        at = remap[next];
+        std::erase_if(shuffled, [&](size_t i) { return removed[i]; });
+        for (size_t& i : shuffled) {
+            i = remap[i];
+        }
+        ++revision;
+        if (reload) {
+            load(at, 0.0, status == State::Playing || status == State::Loading);
+        } else {
+            saveQueue();
+        }
     }
 
     void remove(size_t index) {

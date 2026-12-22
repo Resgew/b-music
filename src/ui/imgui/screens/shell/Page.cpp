@@ -1,3 +1,4 @@
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/shell/Page.h"
 #include "ui/imgui/panel/Icon.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
@@ -535,6 +536,9 @@ namespace Page {
           width(width) {
         ScrollState& state = scrolls[this->id];
         touched.insert(this->id);
+        if (SongSelection::active()) {
+            contentHeight += SongSelection::SPACE;
+        }
         maxScroll = std::max(0.0f, contentHeight - (bottom - top));
         if (NewUi::hit(left - 16.0f, top, width + 32.0f, bottom - top) && NewUi::wheel() != 0.0f && !occluded()) {
             state.target -= NewUi::wheel() * ROW_H * 1.5f;
@@ -611,13 +615,17 @@ namespace Page {
         clipping = true;
         clipTop = top;
         clipBottom = bottom;
-        return !NewUi::rawHit(left - 4.0f, top, width + 8.0f, bottom - top) || occluded();
+        float safeBottom = std::min(bottom, MainWindow::contentBottom() - MainWindow::contentInset());
+        bool overBar = SongSelection::active() && NewUi::mouseY > safeBottom - SongSelection::SPACE;
+        return overBar || !NewUi::rawHit(left - 4.0f, top, width + 8.0f, bottom - top) || occluded();
     }
 
     void Scroll::end() {
         scrollActive = false;
         clipping = false;
         UiRender::unscissor();
+        SongSelection::toolbar(SongSelection::Surface::Page, left,
+                               std::min(bottom, MainWindow::contentBottom() - MainWindow::contentInset()), width, occluded());
         if (maxScroll < 0.5f) {
             return;
         }

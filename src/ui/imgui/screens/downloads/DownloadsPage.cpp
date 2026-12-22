@@ -1,3 +1,4 @@
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/downloads/DownloadsPage.h"
 #include "app/music/Downloads.h"
 #include "app/player/Player.h"
@@ -416,6 +417,10 @@ namespace DownloadsPage {
         bool broken = std::any_of(items.begin(), items.end(), [](const Task* task) {
             return task->state == State::Failed || task->state == State::Cancelled;
         });
+        if (std::any_of(items.begin(), items.end(), [](const Task* task) { return task->state == State::Done; })) {
+            float gap = broken ? Page::buttonWidth("清除失败的") + 10 : 0;
+            SongSelection::entry("downloads", right - openW - gap - 78, buttonY, false, 30);
+        }
         if (broken) {
             const std::string clear = "清除失败的";
             float clearW = Page::buttonWidth(clear);
@@ -478,6 +483,11 @@ namespace DownloadsPage {
         float y = listTop - scroll.offset;
         int count = (int) items.size();
         Page::listCard(left, y, width, ROW_H, count);
+        auto start = items.size() - finished.size();
+        SongSelection::List selection("downloads", finished.size(),
+                                      [&](size_t i) -> const auto& { return finished[i]; },
+                                      SongSelection::DOWNLOADS, SongSelection::Surface::Page, true,
+                                      [&](size_t i) { return items[start + i]->id; });
         int finishedIndex = 0;
         for (int i = 0; i < count; i++) {
             float rowY = y + (float) i * ROW_H;
@@ -486,7 +496,14 @@ namespace DownloadsPage {
             if (rowY + ROW_H < listTop || rowY > listBottom) {
                 continue;
             }
-            row(task, finished, index, left, rowY, width, i, count, blocked || locate.hovered);
+            bool busy = blocked || locate.hovered;
+            if (index >= 0) {
+                busy = selection.input(index, left, rowY, width, ROW_H, busy);
+            }
+            row(task, finished, index, left, rowY, width, i, count, busy);
+            if (index >= 0) {
+                selection.mark(index, left + PAD + COVER / 2, rowY + ROW_H / 2, COVER);
+            }
         }
         scroll.end();
         if (MusicRows::drawLocate(locate, Page::occluded())) {

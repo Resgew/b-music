@@ -1,3 +1,4 @@
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/player/QueuePanel.h"
 #include "ui/imgui/screens/player/QueueRows.h"
 #include "ui/imgui/panel/Icon.h"
@@ -99,6 +100,7 @@ namespace QueuePanel {
             const std::string clear = temporary ? "返回原队列" : "清空";
             float clearW = UiFont::width(clear, UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
             float clearX = x + w - 18.0f - clearW;
+            SongSelection::entry("queue", clearX - 82, y + 14, blocked || songs.empty());
             bool hovered = !blocked && NewUi::hit(clearX - 6.0f, y + 14.0f, clearW + 12.0f, 28.0f);
             UiRender::textLine(clear, clearX, y + 14.0f, 28.0f, hovered ? UiTheme::textPrimary() : UiTheme::textMuted(),
                                UiFont::MEDIUM, UiWidgets::TEXT_SMALL, 16.0f);
@@ -210,7 +212,8 @@ namespace QueuePanel {
             float top = rectY + HEADER_H + 4.0f;
             float bottom = rectY + rectH - 8.0f;
             float view = std::max(0.0f, bottom - top);
-            maxOffset = std::max(0.0f, (float) songs.size() * ROW_H - view);
+            maxOffset = std::max(0.0f, (float) songs.size() * ROW_H - view +
+                    (SongSelection::active(SongSelection::Surface::Queue) ? SongSelection::SPACE : 0));
             if (center) {
                 center = false;
                 offset = std::clamp((float) Player::place() * ROW_H - view * 0.5f + ROW_H * 0.5f, 0.0f, maxOffset);

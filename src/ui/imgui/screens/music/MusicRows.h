@@ -14,6 +14,8 @@ namespace MusicSearch {
     struct Song;
 }
 
+namespace SongSelection { struct List; }
+
 namespace MusicRows {
 
     constexpr float ROW_H = 56.0f;
@@ -139,9 +141,9 @@ namespace MusicRows {
                      uint32_t rest, uint32_t hover, bool enabled, bool blocked);
     void card(float x, float y, float w, float rowH, int count, float top, float bottom);
     bool row(const Row& item, float x, float y, float w, float h, int index, int count, const std::string& highlight,
-             bool blocked);
+             bool blocked, const SongSelection::List* selection = nullptr, int position = -1);
     int list(const std::vector<Row>& items, float x, float y, float w, float h, float top, float bottom,
-             const std::string& highlight, bool blocked);
+             const std::string& highlight, bool blocked, const SongSelection::List* selection = nullptr);
     void open(const Row& item);
     bool textLink(const std::string& id, const std::string& text, float x, float y, float h, float room, float size,
                   uint32_t ink, uint32_t hover, bool blocked, int family = 0);

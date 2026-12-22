@@ -1,3 +1,4 @@
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/playlist/PlaylistPage.h"
 #include "ui/imgui/panel/Icon.h"
 #include "app/music/Account.h"
@@ -204,6 +205,9 @@ namespace PlaylistPage {
             cursor += downloadW + BUTTON_GAP;
             const std::string share = "分享";
             float shareW = Page::buttonWidth(share, Icon::SHARE);
+            if (tab == TAB_SONGS && cursor + shareW + BUTTON_GAP + 68 <= Page::right() && !detail.tracks.empty()) {
+                SongSelection::entry("playlist", cursor + shareW + BUTTON_GAP, y, blocked, BUTTON_H);
+            }
             if (Page::button("playlist#share", share, cursor, y, shareW, false, blocked, Icon::SHARE, BUTTON_H)) {
                 MusicMenus::share(Share::Kind::Playlist, detail.id, detail.name, detail.creator, detail.cover, cursor,
                                   y + BUTTON_H + 4.0f);
@@ -441,7 +445,12 @@ namespace PlaylistPage {
             float width = right - left;
             int count = hits != nullptr ? (int) hits->size() : (int) detail.tracks.size();
             auto at = [&](int i) { return hits != nullptr ? (size_t) (*hits)[(size_t) i] : (size_t) i; };
-            bool canDrag = reorderable(detail, hits);
+            SongSelection::List selection("playlist#" + std::to_string(detail.id) + "#" + query, count,
+                                          [&](size_t i) -> const auto& { return detail.tracks[at((int) i)]; }, detail.id);
+            if (SongSelection::loading(detail.more(), !detail.problem.empty()) && !detail.fetching) {
+                Playlists::more(detail.id);
+            }
+            bool canDrag = !selection.active() && !SongSelection::modified() && reorderable(detail, hits);
             if (!canDrag) {
                 trackDrag = {};
             }
@@ -453,7 +462,7 @@ namespace PlaylistPage {
             int last = dragging ? -1 : std::min(count - 1, (int) std::ceil((bottom - y) / MusicRows::ROW_H));
             for (int i = first; i <= last; i++) {
                 if (MusicRows::row(MusicRows::songRow(detail.tracks[at(i)], detail.id), left,
-                                   y + (float) i * MusicRows::ROW_H, width, MusicRows::ROW_H, i, count, query, blocked)) {
+                                   y + (float) i * MusicRows::ROW_H, width, MusicRows::ROW_H, i, count, query, blocked, &selection)) {
                     Player::play(detail.tracks, at(i));
                 }
             }

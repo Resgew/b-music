@@ -1,3 +1,4 @@
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/search/SearchPage.h"
 #include "ui/imgui/panel/Icon.h"
 #include "app/music/Account.h"
@@ -260,7 +261,13 @@ namespace SearchPage {
 
         void rows(const std::vector<Row>& items, float x, float y, float w, float h, float top, float bottom,
                   bool blocked, const std::vector<MusicSearch::Song>* songs = nullptr) {
-            int clicked = MusicRows::list(items, x, y, w, h, top, bottom, query, blocked);
+            std::optional<SongSelection::List> selection;
+            if (songs && !items.empty() && items.size() <= songs->size()) {
+                selection.emplace("search#" + std::to_string(tab) + "#" + query, items.size(),
+                                  [songs](size_t i) -> const auto& { return (*songs)[i]; });
+            }
+            int clicked = MusicRows::list(items, x, y, w, h, top, bottom, query, blocked,
+                                          selection ? &*selection : nullptr);
             if (clicked < 0) {
                 return;
             }
@@ -331,13 +338,15 @@ namespace SearchPage {
             } else if (!state.problem.empty()) {
                 failure(state.problem, kind, left, right, y + listH, STATUS_H, blocked);
             }
+            bool loadAll = (index == TAB_SONGS || index == TAB_LYRICS) &&
+                    SongSelection::loading(state.more, !state.problem.empty());
             scroll.end();
             if (MusicRows::drawLocate(locate, Page::occluded())) {
                 Page::scrollTo(scrollId, MusicRows::locateTarget(0.0f, playingRow, rowH, viewH, maxScroll));
                 MusicRows::flashPlaying();
             }
             if (state.more && !state.loading && state.problem.empty() && state.started &&
-                scroll.offset + (bottom - top) > contentH - LOAD_AHEAD) {
+                (loadAll || scroll.offset + (bottom - top) > contentH - LOAD_AHEAD)) {
                 MusicSearch::more(kind);
             }
         }
@@ -507,7 +516,13 @@ namespace SearchPage {
         float left = Page::left();
         float right = Page::right();
         float titleY = Page::top();
-        std::string title = UiFont::fitEnd(query, UiFont::BOLD, TITLE_SIZE, std::max(0.0f, right - left));
+        bool selectable = (tab == TAB_ALL || tab == TAB_SONGS || tab == TAB_LYRICS) &&
+                !MusicSearch::listing(tab == TAB_LYRICS ? kindOf(tab) : Kind::Songs).songs.empty();
+        if (selectable) {
+            SongSelection::entry("search", right - 68, titleY, false);
+        }
+        float titleRoom = right - left - (selectable ? 78 : 0);
+        std::string title = UiFont::fitEnd(query, UiFont::BOLD, TITLE_SIZE, std::max(0.0f, titleRoom));
         UiSelection::textLine(title, left, titleY, TITLE_H, UiTheme::textPrimary(), UiFont::BOLD, TITLE_SIZE);
         float tabsY = titleY + TITLE_H + TITLE_GAP;
         bool songs = tab == TAB_SONGS;

@@ -1,3 +1,4 @@
+#include "ui/imgui/screens/music/SongSelection.h"
 #include "ui/imgui/screens/album/AlbumPage.h"
 #include "app/music/Account.h"
 #include "app/music/Albums.h"
@@ -131,6 +132,9 @@ namespace AlbumPage {
             const std::string share = "分享";
             float shareX = x + playW + BUTTON_GAP + w + BUTTON_GAP + downloadW + BUTTON_GAP;
             float shareW = Page::buttonWidth(share, Icon::SHARE);
+            if (tab == TAB_SONGS && shareX + shareW + BUTTON_GAP + 68 <= right) {
+                SongSelection::entry("album", shareX + shareW + BUTTON_GAP, actionsY, blocked, BUTTON_H);
+            }
             if (Page::button("album#share", share, shareX, actionsY, shareW, false, blocked, Icon::SHARE, BUTTON_H)) {
                 MusicMenus::share(Share::Kind::Album, detail.id, detail.name, detail.artists, detail.cover, shareX,
                                   actionsY + BUTTON_H + 4.0f);
@@ -218,7 +222,7 @@ namespace AlbumPage {
                 }
             }
         } else {
-            MusicRows::songs("album", detail.tracks, left, bodyY, width, top, bottom, blocked || locate.hovered);
+            MusicRows::songs("album#" + std::to_string(detail.id), detail.tracks, left, bodyY, width, top, bottom, blocked || locate.hovered);
             if (detail.tracks.empty()) {
                 MusicGrid::footer("album#songs", std::string(), false, true, "专辑里还没有歌曲", left, right, bodyY,
                                   blocked);
