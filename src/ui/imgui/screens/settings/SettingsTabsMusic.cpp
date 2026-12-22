@@ -72,7 +72,7 @@ namespace SettingsScreen::detail {
                 for (const auto& source : Player::sourceOptions().sources) {
                     if (source.enabled) {
                         if (!text.empty()) {
-                            text += " → ";
+                            text += "、";
                         }
                         text += source.name;
                     }
@@ -294,41 +294,35 @@ namespace SettingsScreen::detail {
                                      "漫游 推荐 口味 熟悉 探索 roam taste", DEVICE_W),
                      };
                  }},
-                {.id = "playback.source",
-                 .caption = "音源",
-                 .rows =
-                         [] {
-                             return std::vector<Row>{
-                                     Row::toggle(
-                                             "settings#unblock", "无版权和试听歌曲使用其他音源",
-                                             [] { return Player::unblock(); }, [](bool on) { Player::setUnblock(on); },
-                                             "解封 音源 无版权 灰歌 替换 unblock source"),
-                                     Row::custom(
-                                             SOURCES_ID, "自定义其他音源",
-                                             "音源 优先级 排序 酷我 Kuwo GDStudio Toubiec source",
-                                             [](float y, bool blocked) {
-                                                 const std::string label = "自定义其他音源";
-                                                 bool enabled = Player::unblock();
-                                                 float alpha = UiRender::alphaMul;
-                                                 if (!enabled) {
-                                                     UiRender::alphaMul *= 0.45f;
-                                                 }
-                                                 Page::label(label, y);
-                                                 float width = std::clamp(Page::controlRight() - afterLabel(label),
-                                                                          0.0f, 210.0f);
-                                                 select(SOURCES_ID, std::make_shared<SourceChoice>(), y,
-                                                        blocked || !enabled, width);
-                                                 UiRender::alphaMul = alpha;
-                                             },
-                                             RowKind::Select),
-                                     Row::toggle(
-                                             "settings#allowTrial", "允许播放试听片段",
-                                             [] { return Player::allowTrial(); },
-                                             [](bool on) { Player::setAllowTrial(on); },
-                                             "试听 片段 VIP 音源 trial preview"),
-                             };
-                         },
-                 .keepOrder = true},
+                {"playback.source", "音源",
+                 [] {
+                     return std::vector<Row>{
+                             Row::custom(
+                                     SOURCES_ID, "自定义其他音源", "音源 优先级 排序 酷我 Kuwo GDStudio Toubiec source",
+                                     [](float y, bool blocked) {
+                                         const std::string label = "自定义其他音源";
+                                         bool enabled = Player::unblock();
+                                         float alpha = UiRender::alphaMul;
+                                         if (!enabled) {
+                                             UiRender::alphaMul *= 0.45f;
+                                         }
+                                         Page::label(label, y);
+                                         float width =
+                                                 std::clamp(Page::controlRight() - afterLabel(label), 0.0f, 210.0f);
+                                         select(SOURCES_ID, std::make_shared<SourceChoice>(), y, blocked || !enabled,
+                                                width);
+                                         UiRender::alphaMul = alpha;
+                                     },
+                                     RowKind::Select),
+                             Row::toggle(
+                                     "settings#unblock", "无版权和试听歌曲使用其他音源",
+                                     [] { return Player::unblock(); }, [](bool on) { Player::setUnblock(on); },
+                                     "解封 音源 无版权 灰歌 替换 unblock source"),
+                             Row::toggle(
+                                     "settings#allowTrial", "允许播放试听片段", [] { return Player::allowTrial(); },
+                                     [](bool on) { Player::setAllowTrial(on); }, "试听 片段 VIP 音源 trial preview"),
+                     };
+                 }},
                 {"playback.local", "本地播放",
                  [] {
                      return std::vector<Row>{

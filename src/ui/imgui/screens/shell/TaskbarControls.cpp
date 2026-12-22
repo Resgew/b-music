@@ -32,6 +32,7 @@ namespace TaskbarControls {
         constexpr UINT ID_LIKE = 4;
         constexpr double THEME_POLL_MS = 1000.0;
         constexpr double ADD_RETRY_MS = 250.0;
+        constexpr double PEEK_REFRESH_MS = 1000.0;
         constexpr unsigned char INK_DARK = 0x20;
         constexpr unsigned char INK_LIGHT = 0xFF;
 
@@ -50,9 +51,10 @@ namespace TaskbarControls {
         HWND host = nullptr;
         std::shared_ptr<const Pixels> cover;
         int thumbnailLimit = 0;
+        bool peekSent = false;
+        Clock::time_point peekAt;
 
         int queryThumbnailLimit() {
-            // DWM needs a separate top-level destination to query the size before the first preview.
             HWND target = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", nullptr, WS_POPUP, 0, 0, 1, 1,
                                           nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
             if (!target) {
@@ -117,6 +119,14 @@ namespace TaskbarControls {
             return SUCCEEDED(result);
         }
 
+        void invalidate() {
+            peekSent = false;
+            DwmInvalidateIconicBitmaps(host);
+            if (cover) {
+                publishThumbnail();
+            }
+        }
+
         void setCover(std::shared_ptr<const Pixels> next) {
             if (cover == next) {
                 return;
@@ -129,10 +139,7 @@ namespace TaskbarControls {
                 DwmSetWindowAttribute(host, DWMWA_HAS_ICONIC_BITMAP, &enabled, sizeof(enabled));
                 thumbnailLimit = enabled ? queryThumbnailLimit() : 0;
             }
-            // The taskbar measures the cached bitmap before asking for one. Invalidation discards it.
-            if (!cover || !publishThumbnail()) {
-                DwmInvalidateIconicBitmaps(host);
-            }
+            invalidate();
         }
 
         ITaskbarList3* taskbar = nullptr;
@@ -307,6 +314,9 @@ namespace TaskbarControls {
         if (!MediaControls::artworkPending()) {
             setCover(MediaControls::artwork());
         }
+        if (peekSent && sinceMs(peekAt) >= PEEK_REFRESH_MS) {
+            invalidate();
+        }
         if (sinceMs(themeAt) >= THEME_POLL_MS) {
             themeAt = Clock::now();
             dark = systemDark();
@@ -348,10 +358,8 @@ namespace TaskbarControls {
             return;
         }
         if (frameReady && wglGetCurrentContext()) {
-            // A bottom-up DIB matches the OpenGL row order. Read before the back buffer is swapped.
             void* bits = nullptr;
             if (HBITMAP bitmap = createDib(width, height, &bits)) {
-                // Ignore errors left by earlier draw calls when checking the readback.
                 glGetError();
                 glPushClientAttrib(GL_CLIENT_PIXEL_STORE_BIT);
                 glPixelStorei(GL_PACK_ALIGNMENT, 4);
@@ -365,12 +373,17 @@ namespace TaskbarControls {
                         SUCCEEDED(DwmSetIconicLivePreviewBitmap(host, bitmap, nullptr, flags));
                 DeleteObject(bitmap);
                 if (sent) {
+                    peekSent = true;
+                    peekAt = Clock::now();
                     return;
                 }
             }
         }
         if (HBITMAP bitmap = coverBitmap(std::min(width, height))) {
-            DwmSetIconicLivePreviewBitmap(host, bitmap, nullptr, 0);
+            if (SUCCEEDED(DwmSetIconicLivePreviewBitmap(host, bitmap, nullptr, 0))) {
+                peekSent = true;
+                peekAt = Clock::now();
+            }
             DeleteObject(bitmap);
         }
     }
