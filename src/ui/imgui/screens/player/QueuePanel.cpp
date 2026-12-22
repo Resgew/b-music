@@ -132,7 +132,7 @@ namespace QueuePanel {
                 }
             }
             float cy = y + ROW_H * 0.5f;
-            bool locked = Player::copyrightLocked(song);
+            auto [missing, locked] = MusicRows::copyrightHint(&song);
             if (hovered) {
                 if (MusicRows::glyphButton("queue#play#" + std::to_string(index), Icon::PLAY,
                                            locked ? "无版权" : "播放", x + 30.0f, cy, 12.0f,
@@ -153,7 +153,7 @@ namespace QueuePanel {
             float rightX = x + w - 18.0f;
             float room = std::max(0.0f, rightX - textX - 52.0f);
             auto ink = locked ? UiTheme::textFaint() : current ? UiTheme::accentText() : UiTheme::textPrimary();
-            MusicRows::queueTitle(song, locked, textX, y + 7.0f, 20.0f, room, UiFont::MEDIUM, ink);
+            MusicRows::queueTitle(song, missing, textX, y + 7.0f, 20.0f, room, UiFont::MEDIUM, ink);
             UiRender::textLine(UiFont::fitEnd(song.artists, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room), textX,
                                y + 27.0f, 18.0f, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
             if (hovered) {

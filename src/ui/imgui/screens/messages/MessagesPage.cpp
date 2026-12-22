@@ -436,7 +436,7 @@ namespace MessagesPage {
             float cardW = layout.bubbleW - BUBBLE_PAD * 2.0f;
             MusicSearch::Song song;
             song.id = content.resource;
-            bool locked = content.kind == "song" && Player::copyrightLocked(song);
+            auto [missing, locked] = MusicRows::copyrightHint(content.kind == "song" ? &song : nullptr);
             if (locked && !blocked && NewUi::hit(textX, lineY, cardW, CARD_H)) {
                 Page::tooltip("无版权", textX, lineY, cardW, CARD_H);
             }
@@ -455,7 +455,7 @@ namespace MessagesPage {
             float infoX = textX + 7.0f + CARD_COVER + 10.0f;
             float room = std::max(0.0f, textX + cardW - 8.0f - infoX);
             auto title =
-                    MusicRows::songTitle(cardTitle(content), locked, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room);
+                    MusicRows::songTitle(cardTitle(content), missing, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, room);
             auto ink = locked ? UiTheme::textFaint() : UiTheme::textPrimary();
             auto cardText = link ? UiRender::textLine : UiSelection::textLine;
             if (content.detail.empty()) {

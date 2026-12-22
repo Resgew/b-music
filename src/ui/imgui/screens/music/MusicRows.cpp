@@ -6,6 +6,7 @@
 #include "app/music/Library.h"
 #include "app/music/LocalIndex.h"
 #include "app/music/MusicSearch.h"
+#include "app/music/SongRights.h"
 #include "app/player/Player.h"
 #include "ui/imgui/screens/account/LoginDialog.h"
 #include "ui/imgui/screens/shell/Covers.h"
@@ -89,8 +90,8 @@ namespace MusicRows {
             return song.copyright == MusicSearch::Copyright::Exempt && !song.copyrightSession;
         }
 
-        float vipSpace(const MusicSearch::Song& song, bool locked, float room) {
-            if (!song.vip || locked || song.id <= 0 || song.name.empty() || !song.file.empty() ||
+        float vipSpace(const MusicSearch::Song& song, bool missing, float room) {
+            if (!song.vip || missing || song.id <= 0 || song.name.empty() || !song.file.empty() ||
                 permanentlyExempt(song)) {
                 return 0.0f;
             }
@@ -244,11 +245,25 @@ namespace MusicRows {
         return value > 0 ? std::to_string(value) + unit : std::string();
     }
 
-    std::string songTitle(const std::string& name, bool locked, int font, float size, float width) {
-        if (!locked) {
+    CopyrightHint copyrightHint(const MusicSearch::Song* song) {
+        if (!song) {
+            return {};
+        }
+        bool missing = Player::copyrightMissing(*song);
+        return {missing, missing && !SongRights::unblock()};
+    }
+
+    constexpr const char* COPYRIGHT_SUFFIX = " (无版权)";
+
+    std::string songTitle(const std::string& name, bool missing) {
+        return missing ? name + COPYRIGHT_SUFFIX : name;
+    }
+
+    std::string songTitle(const std::string& name, bool missing, int font, float size, float width) {
+        if (!missing) {
             return UiFont::fitEnd(name, font, size, width);
         }
-        const std::string suffix = " (无版权)";
+        const std::string suffix = COPYRIGHT_SUFFIX;
         float room = width - UiFont::width(suffix, font, size);
         if (room <= 0.0f) {
             return UiFont::fitEnd("(无版权)", font, size, width);
@@ -256,10 +271,10 @@ namespace MusicRows {
         return UiFont::fitEnd(name, font, size, room) + suffix;
     }
 
-    float queueTitle(const MusicSearch::Song& song, bool locked, float x, float y, float h, float room, int font,
+    float queueTitle(const MusicSearch::Song& song, bool missing, float x, float y, float h, float room, int font,
                      uint32_t ink) {
-        float vipW = vipSpace(song, locked, room);
-        auto title = songTitle(song.name, locked, font, UiWidgets::TEXT_CONTROL, room - vipW);
+        float vipW = vipSpace(song, missing, room);
+        auto title = songTitle(song.name, missing, font, UiWidgets::TEXT_CONTROL, room - vipW);
         UiRender::textLine(title, x, y, h, ink, font, UiWidgets::TEXT_CONTROL);
         float titleW = UiFont::width(title, font, UiWidgets::TEXT_CONTROL);
         if (vipW > 0.0f) {
@@ -653,7 +668,7 @@ namespace MusicRows {
             heart(item.key, item.song, item.title, heartX, cy, blocked);
             limit = heartX - 20.0f;
         }
-        bool locked = item.track && !item.local && Player::copyrightLocked(*item.track);
+        auto [missing, locked] = copyrightHint(item.local ? nullptr : item.track.get());
         bool slots = item.track || (item.song > 0 && item.remove);
         if (!item.stat.empty()) {
             float statW = UiFont::width(item.stat, UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
@@ -735,8 +750,8 @@ namespace MusicRows {
         float blockH = 20.0f + (float) (lines - 1) * 20.0f;
         float titleY = y + (h - blockH) * 0.5f;
         const std::string lockLabel = "无版权";
-        float lockW = locked ? UiFont::width(lockLabel, UiFont::MEDIUM, UiWidgets::TEXT_SMALL) + 20.0f : 0.0f;
-        float vipW = item.track && !item.local ? vipSpace(*item.track, locked, limit - textX) : 0.0f;
+        float lockW = missing ? UiFont::width(lockLabel, UiFont::MEDIUM, UiWidgets::TEXT_SMALL) + 20.0f : 0.0f;
+        float vipW = item.track && !item.local ? vipSpace(*item.track, missing, limit - textX) : 0.0f;
         float tagW =
                 item.badge.empty() ? 0.0f : UiFont::width(item.badge, UiFont::MEDIUM, UiWidgets::TEXT_SMALL) + 12.0f;
         float badgeReserve =
@@ -746,7 +761,7 @@ namespace MusicRows {
         float titleW = marked(item.title, highlight, textX, titleY, 20.0f, textLimit - textX - lockW,
                               UiWidgets::TEXT_BODY, titleInk, UiFont::MEDIUM);
         float tagX = textX + titleW + TAG_GAP;
-        if (locked && tagX + lockW - TAG_GAP <= textLimit + 0.5f) {
+        if (missing && tagX + lockW - TAG_GAP <= textLimit + 0.5f) {
             tagX += Page::tag(lockLabel, tagX, titleY + 10.0f - Page::ROW_H * 0.5f, UiTheme::surfaceRaised(),
                               UiTheme::textFaint()) +
                     TAG_GAP;

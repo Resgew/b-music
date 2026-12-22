@@ -328,8 +328,8 @@ namespace LyricsPage {
             float left = cx - size * 0.5f;
             float textTop = top + size + COVER_GAP;
             float room = size - 36.0f;
-            bool locked = Player::copyrightLocked(song);
-            auto title = MusicRows::songTitle(song.name, locked, UiFont::STRONG, TITLE_SIZE, room);
+            auto [missing, locked] = MusicRows::copyrightHint(&song);
+            auto title = MusicRows::songTitle(song.name, missing, UiFont::STRONG, TITLE_SIZE, room);
             UiSelection::textLine(title, left, textTop, TITLE_H, white(locked ? 0.4f : 0.96f), UiFont::STRONG,
                                   TITLE_SIZE);
             heart(song, left + size - 14.0f, textTop + TITLE_H * 0.5f, blocked);
@@ -374,8 +374,8 @@ namespace LyricsPage {
             seekBar(MARGIN, seekY, w - MARGIN * 2.0f, blocked);
             float cy = h - DOCK_ROW;
             float room = std::max(120.0f, w * 0.5f - MARGIN - 150.0f);
-            bool locked = Player::copyrightLocked(song);
-            auto title = MusicRows::songTitle(song.name, locked, UiFont::STRONG, DOCK_TITLE, room - 40.0f);
+            auto [missing, locked] = MusicRows::copyrightHint(&song);
+            auto title = MusicRows::songTitle(song.name, missing, UiFont::STRONG, DOCK_TITLE, room - 40.0f);
             float titleW = UiFont::width(title, UiFont::STRONG, DOCK_TITLE);
             UiSelection::textLine(title, MARGIN, cy - 21.0f, 22.0f, white(locked ? 0.4f : 0.96f), UiFont::STRONG,
                                   DOCK_TITLE);

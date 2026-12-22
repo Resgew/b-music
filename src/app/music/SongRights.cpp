@@ -51,31 +51,28 @@ namespace SongRights {
             auto it = entries.find(id);
             return it != entries.end() && it->second.waiting;
         }
+    }
 
-        Copyright resolve(const MusicSearch::Song& song, bool* pending = nullptr) {
-            if (unblock() || song.id <= 0 || !song.file.empty()) {
-                return Copyright::Exempt;
-            }
-            syncSession();
-            if (song.copyright != Copyright::Unknown && (!song.copyrightSession || song.copyrightSession == session)) {
-                return song.copyright;
-            }
-            if (!MusicApi::ready()) {
-                return Copyright::Unknown;
-            }
-            auto [it, inserted] = entries.try_emplace(song.id);
-            Entry& entry = it->second;
-            if (inserted ||
-                (!dispatching && actions.empty() && entry.retryAt != Clock::time_point{} &&
-                 Clock::now() >= entry.retryAt)) {
-                queued.push_back(song.id);
-                entry = {};
-            }
-            if (pending) {
-                *pending = entry.waiting;
-            }
-            return entry.status;
+    Status status(const MusicSearch::Song& song) {
+        if (song.id <= 0 || !song.file.empty()) {
+            return {};
         }
+        syncSession();
+        if (song.copyright != Copyright::Unknown && (!song.copyrightSession || song.copyrightSession == session)) {
+            return {song.copyright == Copyright::Missing};
+        }
+        if (!MusicApi::ready()) {
+            return {};
+        }
+        auto [it, inserted] = entries.try_emplace(song.id);
+        Entry& entry = it->second;
+        if (inserted ||
+            (!dispatching && actions.empty() && entry.retryAt != Clock::time_point{} &&
+             Clock::now() >= entry.retryAt)) {
+            queued.push_back(song.id);
+            entry = {};
+        }
+        return {entry.status == Copyright::Missing, entry.waiting};
     }
 
     void setUnblock(bool enabled) {
@@ -87,13 +84,15 @@ namespace SongRights {
     }
 
     bool missing(const MusicSearch::Song& song) {
-        return resolve(song) == Copyright::Missing;
+        return status(song).missing;
+    }
+
+    bool blocked(const MusicSearch::Song& song) {
+        return !unblock() && missing(song);
     }
 
     bool pending(const MusicSearch::Song& song) {
-        bool checking = false;
-        resolve(song, &checking);
-        return checking;
+        return !unblock() && status(song).checking;
     }
 
     bool pending(std::span<const MusicSearch::Song> songs) {
@@ -138,7 +137,7 @@ namespace SongRights {
             }
         }
         dispatching = false;
-        if (loading || queued.empty() || unblock()) {
+        if (loading || queued.empty() || Account::restoring()) {
             return;
         }
         loading = true;

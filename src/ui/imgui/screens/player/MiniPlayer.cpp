@@ -515,11 +515,8 @@ namespace MiniPlayer {
 
             float textX = SMALL_COVER_X + SMALL_COVER + 14.0f;
             float textRoom = std::max(0.0f, w - textX - (song != nullptr ? 52.0f : 18.0f));
-            bool locked = song != nullptr && Player::copyrightLocked(*song);
-            std::string title = song != nullptr ? song->name : std::string("B Music");
-            if (locked) {
-                title += " (无版权)";
-            }
+            auto [missing, locked] = MusicRows::copyrightHint(song);
+            std::string title = song ? MusicRows::songTitle(song->name, missing) : "B Music";
             std::string credits;
             if (song == nullptr) {
                 credits = "没有正在播放的歌曲";
@@ -890,7 +887,7 @@ namespace MiniPlayer {
                 UiRender::roundRect(10.0f, y + 2.0f, w - 20.0f, QUEUE_ROW_H - 4.0f, 8.0f, white(0.11f * lit));
             }
             bool current = index == Player::index();
-            bool locked = Player::copyrightLocked(song);
+            auto [missing, locked] = MusicRows::copyrightHint(&song);
             float cy = y + QUEUE_ROW_H * 0.5f;
             float thumbSize = 30.0f;
             float thumbX = 18.0f;
@@ -916,7 +913,7 @@ namespace MiniPlayer {
             float lengthW = UiFont::width(length, UiFont::MEDIUM, UiWidgets::TEXT_CAPTION);
             float room = std::max(0.0f, w - 20.0f - lengthW - 10.0f - textX);
             int font = current ? UiFont::BOLD : UiFont::MEDIUM;
-            std::string title = MusicRows::songTitle(song.name, locked, font, UiWidgets::TEXT_CONTROL, room);
+            std::string title = MusicRows::songTitle(song.name, missing, font, UiWidgets::TEXT_CONTROL, room);
             UiRender::textLine(title, textX, y + 4.0f, 19.0f, locked ? white(0.42f) : white(current ? 0.99f : 0.92f),
                                font, UiWidgets::TEXT_CONTROL);
             if (!song.artists.empty()) {
@@ -1086,11 +1083,8 @@ namespace MiniPlayer {
                 }
 
                 float room = std::max(0.0f, w - 104.0f);
-                bool locked = song != nullptr && Player::copyrightLocked(*song);
-                std::string title = song != nullptr ? song->name : std::string("B Music");
-                if (locked) {
-                    title += " (无版权)";
-                }
+                auto [missing, locked] = MusicRows::copyrightHint(song);
+                std::string title = song ? MusicRows::songTitle(song->name, missing) : "B Music";
                 std::string artist = song != nullptr ? song->artists : std::string("双击封面查看歌词");
                 syncMarquee(song, title, artist);
                 drawMarqueeText(title, 52.0f, 38.0f, 22.0f, room, white(locked ? 0.55f : 0.98f), UiFont::BOLD, 15.0f);

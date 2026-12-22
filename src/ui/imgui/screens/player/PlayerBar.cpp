@@ -371,8 +371,8 @@ namespace PlayerBar {
             if (Player::trial()) {
                 trialW = UiFont::width("试听", UiFont::MEDIUM, UiWidgets::TEXT_SMALL) + 16.0f;
             }
-            bool locked = Player::copyrightLocked(song);
-            auto title = MusicRows::songTitle(song.name, locked, UiFont::MEDIUM, UiWidgets::TEXT_BODY,
+            auto [missing, locked] = MusicRows::copyrightHint(&song);
+            auto title = MusicRows::songTitle(song.name, missing, UiFont::MEDIUM, UiWidgets::TEXT_BODY,
                                               std::max(0.0f, room - trialW));
             float titleW = UiFont::width(title, UiFont::MEDIUM, UiWidgets::TEXT_BODY);
             UiRender::textLine(title, textX, cy - 20.0f, 20.0f, locked ? UiTheme::textFaint() : UiTheme::textPrimary(),

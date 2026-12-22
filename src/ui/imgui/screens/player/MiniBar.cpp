@@ -101,8 +101,8 @@ namespace MiniBar {
             UiRender::alphaMul = saved * alpha;
             std::string title = song != nullptr ? song->name : std::string("B Music");
             std::string artists = song != nullptr ? song->artists : std::string("没有正在播放的歌曲");
-            bool locked = song && Player::copyrightLocked(*song);
-            title = MusicRows::songTitle(title, locked, UiFont::MEDIUM, UiWidgets::TEXT_BODY, room);
+            auto [missing, locked] = MusicRows::copyrightHint(song);
+            title = MusicRows::songTitle(title, missing, UiFont::MEDIUM, UiWidgets::TEXT_BODY, room);
             UiRender::textLine(title, x, 12.0f, 20.0f, locked ? UiTheme::textFaint() : UiTheme::textPrimary(),
                                UiFont::MEDIUM, UiWidgets::TEXT_BODY);
             UiRender::textLine(UiFont::fitEnd(artists, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room), x, 33.0f, 18.0f,
@@ -403,7 +403,7 @@ namespace MiniBar {
                                     UiTheme::overlay(Ui::round(14 * lit)));
             }
             bool current = index == Player::index();
-            bool locked = Player::copyrightLocked(song);
+            auto [missing, locked] = MusicRows::copyrightHint(&song);
             float cy = y + ROW_H * 0.5f;
             if (hovered) {
                 if (MusicRows::glyphButton("mini#play#" + std::to_string(index), Icon::PLAY, locked ? "无版权" : "播放",
@@ -426,7 +426,7 @@ namespace MiniBar {
             float room = std::max(0.0f, w - 16.0f - lengthW - 12.0f - textX);
             int font = current ? UiFont::BOLD : UiFont::MEDIUM;
             auto ink = locked ? UiTheme::textFaint() : UiTheme::textPrimary();
-            float nameW = MusicRows::queueTitle(song, locked, textX, y, ROW_H, room, font, ink);
+            float nameW = MusicRows::queueTitle(song, missing, textX, y, ROW_H, room, font, ink);
             float artistRoom = room - nameW - 8.0f;
             if (artistRoom > 24.0f && !song.artists.empty()) {
                 UiRender::textLine(UiFont::fitEnd(song.artists, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, artistRoom),
