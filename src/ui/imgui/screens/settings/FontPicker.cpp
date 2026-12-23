@@ -14,6 +14,7 @@
 #include "ui/imgui/screens/lyrics/LyricFonts.h"
 #include "ui/imgui/screens/shell/Dialog.h"
 #include "ui/imgui/screens/shell/Page.h"
+#include "ui/imgui/screens/theme/ThemeFonts.h"
 #include "ui/imgui/widget/InputWidget.h"
 
 #include <algorithm>
@@ -39,6 +40,7 @@ namespace FontPicker {
         constexpr int FIND_LIMIT = 40;
         constexpr int SCROLL_HEFT = 600;
         constexpr int MOTION_HEFT = 500;
+        constexpr int UI_HEFT = 400;
         const char* const SAMPLE = "晚风吹过旧街角 Lyrics 0123";
 
         struct Lane {
@@ -47,6 +49,7 @@ namespace FontPicker {
         };
 
         int slot = 0;
+        bool uiMode = false;
         LyricFonts::Choice picked;
         std::vector<int> shown;
         std::string builtQuery;
@@ -212,11 +215,10 @@ namespace FontPicker {
                 int index = shown[(size_t) (i - (leading ? 1 : 0))];
                 const FontCatalog::Family& family = all[(size_t) index];
                 bool selected = holds(family);
-                if (row("fontPicker#family#" + std::to_string(index), family.name, x, rowY, rowW, selected,
-                        inside) &&
+                if (row("fontPicker#family#" + std::to_string(index), family.name, x, rowY, rowW, selected, inside) &&
                     !selected) {
-                    const FontCatalog::Style* style =
-                            FontCatalog::pick(family, slot == UiFont::LYRIC_SCROLL ? SCROLL_HEFT : MOTION_HEFT);
+                    int preferred = uiMode ? UI_HEFT : (slot == UiFont::LYRIC_SCROLL ? SCROLL_HEFT : MOTION_HEFT);
+                    const FontCatalog::Style* style = FontCatalog::pick(family, preferred);
                     if (style != nullptr) {
                         choose(family, *style);
                         styleLane = Lane();
@@ -226,7 +228,8 @@ namespace FontPicker {
             UiRender::unscissor();
             thumb(familyLane, x + w - 3.0f, y, LIST_H, content);
             if (count == 0) {
-                Page::centredText("没有找到字体", x + w * 0.5f, y, LIST_H, UiTheme::textMuted(), UiWidgets::TEXT_CONTROL);
+                Page::centredText("没有找到字体", x + w * 0.5f, y, LIST_H, UiTheme::textMuted(),
+                                  UiWidgets::TEXT_CONTROL);
             }
         }
 
@@ -278,7 +281,9 @@ namespace FontPicker {
         }
 
         void body(float x, float y, float w, float h) {
-            if (Dialog::header(DIALOG, slot == UiFont::LYRIC_SCROLL ? "滚动歌词字体" : "动态歌词字体", x, y, w)) {
+            const char* heading =
+                    uiMode ? "界面字体" : (slot == UiFont::LYRIC_SCROLL ? "滚动歌词字体" : "动态歌词字体");
+            if (Dialog::header(DIALOG, heading, x, y, w)) {
                 return;
             }
             float left = x + Dialog::PAD;
@@ -305,7 +310,7 @@ namespace FontPicker {
             UiRender::roundRect(left, previewY, width, PREVIEW_H, Dialog::FIELD_RADIUS, UiTheme::surfaceSunken());
             int family = UiFont::PREVIEW;
             if (picked.file.empty()) {
-                family = slot == UiFont::LYRIC_SCROLL ? UiFont::STRONG : UiFont::SERIF;
+                family = uiMode ? UiFont::MEDIUM : (slot == UiFont::LYRIC_SCROLL ? UiFont::STRONG : UiFont::SERIF);
             }
             std::string sample = UiFont::fitEnd(SAMPLE, family, PREVIEW_SIZE, width - 32.0f);
             float sampleW = UiFont::width(sample, family, PREVIEW_SIZE);
@@ -315,7 +320,30 @@ namespace FontPicker {
             int pressed =
                     Dialog::footer(x, y, w, h, {{"fontPicker#cancel", "取消"}, {"fontPicker#confirm", "确定", true}});
             if (pressed == 1) {
-                LyricFonts::set(slot, picked);
+                if (uiMode) {
+                    ThemeFonts::Choice choice;
+                    choice.name = picked.name;
+                    choice.style = picked.style;
+                    choice.file = picked.file;
+                    choice.face = picked.face;
+                    choice.weight = picked.weight;
+                    if (!choice.file.empty()) {
+                        for (const FontCatalog::Family& item : FontCatalog::families()) {
+                            if (holds(item)) {
+                                int boldTarget = std::clamp(picked.weight > 0 ? picked.weight + 200 : 700, 600, 700);
+                                if (const FontCatalog::Style* bold = FontCatalog::pick(item, boldTarget)) {
+                                    choice.boldFile = bold->file;
+                                    choice.boldFace = bold->face;
+                                    choice.boldWeight = bold->weight;
+                                }
+                                break;
+                            }
+                        }
+                    }
+                    ThemeFonts::setUserFont(choice);
+                } else {
+                    LyricFonts::set(slot, picked);
+                }
                 Dialog::close();
                 return;
             }
@@ -333,8 +361,29 @@ namespace FontPicker {
     }
 
     void open(int target) {
+        uiMode = false;
         slot = target;
         picked = LyricFonts::current(slot);
+        built = false;
+        reveal = true;
+        familyLane = Lane();
+        styleLane = Lane();
+        UiInput::set(FIND, "");
+        FontCatalog::load();
+        preview();
+        Dialog::open(DIALOG, WIDTH, HEIGHT, body, closed);
+    }
+
+    void openUi() {
+        uiMode = true;
+        slot = 0;
+        ThemeFonts::Choice current = ThemeFonts::userFont();
+        picked = LyricFonts::Choice();
+        picked.name = current.name;
+        picked.style = current.style;
+        picked.file = current.file;
+        picked.face = current.face;
+        picked.weight = current.weight;
         built = false;
         reveal = true;
         familyLane = Lane();

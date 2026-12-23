@@ -98,7 +98,9 @@ namespace PlayerBar {
         }
 
         uint32_t glass(const MusicSearch::Song& song) {
-            return tinted(song, UiTheme::panel(), TINT_MIX, GLASS_ALPHA);
+            float mix = UiTheme::isLight() ? 0.22f : TINT_MIX;
+            int alpha = UiTheme::isLight() ? 204 : GLASS_ALPHA;
+            return tinted(song, UiTheme::panel(), mix, alpha);
         }
 
         SvgIcon::Shape modeShape(Player::Mode mode) {
@@ -310,7 +312,8 @@ namespace PlayerBar {
                     }
                     items.push_back(std::make_shared<SeparatorMenuItem>());
                 }
-                items.push_back(ActionMenuItem::make(Player::qualityName(Player::quality()), Icon::CHECK)->enabled(false));
+                items.push_back(
+                        ActionMenuItem::make(Player::qualityName(Player::quality()), Icon::CHECK)->enabled(false));
             } else {
                 for (int i = 0; i < Player::QUALITY_COUNT; i++) {
                     items.push_back(std::make_shared<QualityItem>((Player::Quality) i));
@@ -605,8 +608,8 @@ namespace PlayerBar {
                 case Tool::Quality: {
                     std::string hint = qualityTooltip();
                     bool menuOpen = NewUi::menuOwner == QUALITY_MENU;
-                    if (MusicRows::shapeButton("player#quality", (int) SvgIcon::Shape::Quality, hint, x, cy,
-                                               ICON_SIZE, menuOpen ? UiTheme::textPrimary() : UiTheme::textMuted(),
+                    if (MusicRows::shapeButton("player#quality", (int) SvgIcon::Shape::Quality, hint, x, cy, ICON_SIZE,
+                                               menuOpen ? UiTheme::textPrimary() : UiTheme::textMuted(),
                                                UiTheme::textPrimary(), blocked)) {
                         qualityMenu(x + HIT * 0.5f, cy - HIT * 0.5f - 4.0f);
                     }
@@ -1054,13 +1057,14 @@ namespace PlayerBar {
                     : (duration > 0.0 ? std::clamp((float) (Player::position() / duration), 0.0f, 1.0f) : 0.0f);
             float lit = UiState::motion(id + "#lit", hovered || drag.active ? 1.0f : 0.0f, 18.0f);
             float thickness = LINE + (LINE_HOVER - LINE) * lit;
-            UiRender::rect(x, y, w, thickness, UiTheme::overlay(22));
+            UiRender::rect(x, y, w, thickness, UiTheme::overlay(UiTheme::isLight() ? 18 : 22));
             float buffered = std::clamp(Player::buffered(), 0.0f, 1.0f);
             if (buffered > 0.0f) {
-                UiRender::rect(x, y, w * buffered, thickness, UiTheme::overlay(40));
+                UiRender::rect(x, y, w * buffered, thickness, UiTheme::overlay(UiTheme::isLight() ? 32 : 40));
             }
             if (played > 0.0f) {
-                UiRender::rect(x, y, w * played, thickness, UiTheme::textPrimary());
+                UiRender::rect(x, y, w * played, thickness,
+                               UiTheme::isLight() ? UiTheme::accent() : UiTheme::textPrimary());
             }
             if (hovered || drag.active) {
                 UiCursor::hand();
@@ -1112,9 +1116,9 @@ namespace PlayerBar {
                 UiRender::roundRect(x, y, w, HEIGHT, Page::CARD_RADIUS, color);
                 UiRender::unscissor();
             };
-            fill(1.0f, UiTheme::overlay(26));
-            fill(Player::buffered(), UiTheme::overlay(44));
-            fill(played, UiTheme::textPrimary());
+            fill(1.0f, UiTheme::overlay(UiTheme::isLight() ? 18 : 26));
+            fill(Player::buffered(), UiTheme::overlay(UiTheme::isLight() ? 32 : 44));
+            fill(played, UiTheme::isLight() ? UiTheme::accent() : UiTheme::textPrimary());
             if (hovered || drag.active) {
                 UiCursor::hand();
             }
@@ -1283,9 +1287,13 @@ namespace PlayerBar {
         float x = panel.x + MARGIN;
         float w = panel.w - MARGIN * 2.0f;
         float y = top();
+        UiRender::bloom(x, y, w, HEIGHT, Page::CARD_RADIUS, 18.0f, 1.0f,
+                        UiRender::color(0, 0, 0, UiTheme::isLight() ? 36 : 55));
         UiRender::blur(x, y, w, HEIGHT, Page::CARD_RADIUS, BLUR, true);
-        UiRender::shadow(x, y, w, HEIGHT, Page::CARD_RADIUS, 18.0f, 6.0f, UiRender::color(0, 0, 0, 55));
         UiRender::roundRect(x, y, w, HEIGHT, Page::CARD_RADIUS, glass(*song));
+        if (UiTheme::isLight()) {
+            UiRender::outline(x, y, w, HEIGHT, Page::CARD_RADIUS, UiTheme::border(UiTheme::outlineSoft()));
+        }
         float cx = x + w * 0.5f;
         float cy = y + CENTER_Y;
         left(*song, x + PAD, cy, cx - CONTROLS_HALF - ZONE_GAP, blocked);

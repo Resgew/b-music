@@ -19,7 +19,7 @@ namespace Covers {
 
     namespace {
         constexpr int MAX_ACTIVE = 12;
-        constexpr size_t MAX_ENTRIES = 256;
+        constexpr size_t MAX_ENTRIES = 160;
         constexpr int AMBIENT_SIZE = 64;
         constexpr int BLOB_SIZE = 48;
         constexpr float BLOB_CROPS[BLOB_COUNT][3] = {{0.0f, 0.0f, 0.62f}, {0.38f, 0.38f, 0.62f}, {0.04f, 0.42f, 0.55f}};
@@ -43,14 +43,69 @@ namespace Covers {
         };
 
         std::unordered_map<std::string, Entry> entries;
+        std::unordered_map<std::string, std::vector<std::string>> byUrl;
         std::vector<std::string> queue;
         std::unique_ptr<AsyncTasks> tasks;
         int active = 0;
         long long clock = 0;
         long long frame = 0;
 
+        int bucketSize(int pixels) {
+            static constexpr int TIERS[] = {64, 128, 256, 384, 512, 768, 1024};
+            for (int tier : TIERS) {
+                if (pixels <= tier) {
+                    return tier;
+                }
+            }
+            return ((pixels + 255) / 256) * 256;
+        }
+
         std::string keyOf(const std::string& url, int pixels) {
             return std::to_string(pixels) + "#" + url;
+        }
+
+        void indexKey(const std::string& url, const std::string& key) {
+            auto& keys = byUrl[url];
+            if (std::find(keys.begin(), keys.end(), key) == keys.end()) {
+                keys.push_back(key);
+            }
+        }
+
+        void unindexKey(const std::string& url, const std::string& key) {
+            auto found = byUrl.find(url);
+            if (found == byUrl.end()) {
+                return;
+            }
+            auto& keys = found->second;
+            keys.erase(std::remove(keys.begin(), keys.end(), key), keys.end());
+            if (keys.empty()) {
+                byUrl.erase(found);
+            }
+        }
+
+        uint32_t fallbackTexture(const std::string& url, bool wide, int targetPixels) {
+            auto found = byUrl.find(url);
+            if (found == byUrl.end()) {
+                return 0;
+            }
+            uint32_t bestId = 0;
+            int bestDiff = 0;
+            bool bestLarger = false;
+            for (const std::string& key : found->second) {
+                auto it = entries.find(key);
+                if (it == entries.end() || it->second.state != State::Ready || it->second.ambient ||
+                    it->second.id == 0 || (it->second.tall > 0) != wide) {
+                    continue;
+                }
+                int diff = std::abs(it->second.pixels - targetPixels);
+                bool larger = it->second.pixels >= targetPixels;
+                if (bestId == 0 || (larger && !bestLarger) || (larger == bestLarger && diff < bestDiff)) {
+                    bestId = it->second.id;
+                    bestDiff = diff;
+                    bestLarger = larger;
+                }
+            }
+            return bestId;
         }
 
         std::shared_ptr<Pixels> shrink(const std::shared_ptr<const Pixels>& decoded, int pixels, int tall) {
@@ -190,6 +245,7 @@ namespace Covers {
                     return;
                 }
                 release(oldest->second);
+                unindexKey(oldest->second.url, oldest->first);
                 entries.erase(oldest);
             }
         }
@@ -274,21 +330,23 @@ namespace Covers {
         if (source.empty() || pixels <= 0) {
             return 0;
         }
+        int bucket = bucketSize(pixels);
         std::string url = CoverCache::canonical(source);
-        std::string key = keyOf(url, pixels);
+        std::string key = keyOf(url, bucket);
         auto found = entries.find(key);
         if (found == entries.end()) {
             Entry entry;
             entry.url = url;
-            entry.pixels = pixels;
+            entry.pixels = bucket;
             entry.used = ++clock;
             entry.seen = frame;
             entries.emplace(key, std::move(entry));
+            indexKey(url, key);
             queue.push_back(key);
-            return 0;
+            return fallbackTexture(url, false, bucket);
         }
         touch(key, found->second);
-        return found->second.state == State::Ready ? found->second.id : 0;
+        return found->second.state == State::Ready ? found->second.id : fallbackTexture(url, false, bucket);
     }
 
     uint32_t texture(const std::string& source, int width, int height) {
@@ -298,22 +356,26 @@ namespace Covers {
         if (width == height) {
             return texture(source, width);
         }
+        int bucketW = bucketSize(width);
+        int bucketH = std::max(1, (int) std::lround((double) bucketW * (double) height / (double) std::max(1, width)));
+        bucketH = ((bucketH + 7) / 8) * 8;
         std::string url = CoverCache::canonical(source);
-        std::string key = std::to_string(width) + "x" + std::to_string(height) + "#" + url;
+        std::string key = std::to_string(bucketW) + "x" + std::to_string(bucketH) + "#" + url;
         auto found = entries.find(key);
         if (found == entries.end()) {
             Entry entry;
             entry.url = url;
-            entry.pixels = width;
-            entry.tall = height;
+            entry.pixels = bucketW;
+            entry.tall = bucketH;
             entry.used = ++clock;
             entry.seen = frame;
             entries.emplace(key, std::move(entry));
+            indexKey(url, key);
             queue.push_back(key);
-            return 0;
+            return fallbackTexture(url, true, bucketW);
         }
         touch(key, found->second);
-        return found->second.state == State::Ready ? found->second.id : 0;
+        return found->second.state == State::Ready ? found->second.id : fallbackTexture(url, true, bucketW);
     }
 
     Ambient ambient(const std::string& source) {
@@ -332,6 +394,7 @@ namespace Covers {
             entry.used = ++clock;
             entry.seen = frame;
             entries.emplace(key, std::move(entry));
+            indexKey(url, key);
             queue.push_back(key);
             return out;
         }
@@ -352,8 +415,21 @@ namespace Covers {
         if (url.empty() || pixels <= 0) {
             return 0;
         }
-        auto found = entries.find(keyOf(CoverCache::canonical(url), pixels));
-        return found != entries.end() && found->second.state == State::Ready ? found->second.tint : 0;
+        std::string canon = CoverCache::canonical(url);
+        auto found = entries.find(keyOf(canon, bucketSize(pixels)));
+        if (found != entries.end() && found->second.state == State::Ready && found->second.tint != 0) {
+            return found->second.tint;
+        }
+        auto group = byUrl.find(canon);
+        if (group != byUrl.end()) {
+            for (const std::string& key : group->second) {
+                auto it = entries.find(key);
+                if (it != entries.end() && it->second.state == State::Ready && it->second.tint != 0) {
+                    return it->second.tint;
+                }
+            }
+        }
+        return 0;
     }
 
     void poll() {
@@ -368,6 +444,7 @@ namespace Covers {
                                            return true;
                                        }
                                        if (found->second.seen < frame) {
+                                           unindexKey(found->second.url, found->first);
                                            entries.erase(found);
                                            return true;
                                        }
@@ -394,6 +471,7 @@ namespace Covers {
             release(entry);
         }
         entries.clear();
+        byUrl.clear();
         queue.clear();
         active = 0;
     }
