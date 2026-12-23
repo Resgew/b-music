@@ -83,7 +83,12 @@ namespace AccountPage {
             }
 
             bool scroll(double amount) override {
-                offset = std::clamp(offset - (float) amount * ROW_H, 0.0f, maxOffset);
+                if (!contains(NewUi::mouseX, NewUi::mouseY)) {
+                    return false;
+                }
+                if (UiOverlays::top() == this) {
+                    offset = std::clamp(offset - (float) amount * ROW_H, 0.0f, maxOffset);
+                }
                 return true;
             }
 
@@ -92,7 +97,8 @@ namespace AccountPage {
             }
 
             bool contains(float x, float y) override {
-                return x >= rectX && x <= rectX + rectW && y >= rectY && y <= rectY + rectH;
+                return opened && rectW > 0.0f && rectH > 0.0f && x >= rectX && x <= rectX + rectW && y >= rectY &&
+                        y <= rectY + rectH;
             }
         };
 
@@ -488,6 +494,8 @@ namespace AccountPage {
             }
             const Account::Profile& profile = Account::profile();
             if (open < 0.002f || profile.userId <= 0) {
+                rectW = 0.0f;
+                rectH = 0.0f;
                 return;
             }
             if (opened) {
@@ -624,6 +632,8 @@ namespace AccountPage {
         UiOverlays::openOn(nullptr, &layer);
         UiState::remove("account#open");
         armed = false;
+        rectW = 0.0f;
+        rectH = 0.0f;
         opened = true;
         Account::refreshMembership();
         Checkin::refresh(false);

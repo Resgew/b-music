@@ -72,6 +72,9 @@ namespace QueuePanel {
             }
 
             bool scroll(double amount) override {
+                if (!contains(NewUi::mouseX, NewUi::mouseY)) {
+                    return false;
+                }
                 if (UiOverlays::top() == this) {
                     offset = std::clamp(offset - (float) amount * ROW_H, 0.0f, maxOffset);
                 }
@@ -83,7 +86,8 @@ namespace QueuePanel {
             }
 
             bool contains(float x, float y) override {
-                return x >= rectX && x <= rectX + rectW && y >= rectY && y <= rectY + rectH;
+                return opened && rectW > 0.0f && rectH > 0.0f && x >= rectX && x <= rectX + rectW && y >= rectY &&
+                        y <= rectY + rectH;
             }
         };
 
@@ -194,6 +198,8 @@ namespace QueuePanel {
         void paint() {
             float open = UiState::motionFrom("queue#open", opened ? 1.0f : 0.0f, 14.0f, 0.0f);
             if (open < 0.002f) {
+                rectW = 0.0f;
+                rectH = 0.0f;
                 return;
             }
             float eased = 1.0f - (float) std::pow(1.0f - open, 3.0);
@@ -268,6 +274,8 @@ namespace QueuePanel {
             UiOverlays::addLayerBefore(&layer, UiOverlays::sub);
         }
         UiOverlays::openOn(nullptr, &layer);
+        rectW = 0.0f;
+        rectH = 0.0f;
         opened = true;
         center = true;
     }
