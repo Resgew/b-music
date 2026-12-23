@@ -17,6 +17,8 @@ namespace Segments {
 
     namespace {
         constexpr float ICON_ONLY_W = 40.0f;
+        constexpr float PAD_X = 12.0f;
+        constexpr float TIGHT_PAD_X = 8.0f;
 
         std::string extraOf(const Item& item) {
             if (!item.detail.empty()) {
@@ -25,17 +27,19 @@ namespace Segments {
             return item.count > 0 ? std::to_string(item.count) : std::string();
         }
 
-        float itemWidth(const Item& item, bool iconOnly = false) {
+        float itemWidth(const Item& item, bool iconOnly = false, float padX = PAD_X, bool showExtra = true) {
             if (iconOnly && item.glyph != 0) {
                 return ICON_ONLY_W;
             }
-            float w = 24.0f + UiFont::width(item.label, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
+            float w = padX * 2.0f + UiFont::width(item.label, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
             if (item.glyph != 0) {
                 w += 20.0f;
             }
-            std::string extra = extraOf(item);
-            if (!extra.empty()) {
-                w += 5.0f + UiFont::width(extra, UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
+            if (showExtra) {
+                std::string extra = extraOf(item);
+                if (!extra.empty()) {
+                    w += 5.0f + UiFont::width(extra, UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
+                }
             }
             return w;
         }
@@ -59,15 +63,50 @@ namespace Segments {
             return current;
         }
         bool compact = maxWidth > 0.0f && width(items) > maxWidth;
+        float padX = PAD_X;
+        bool showInactiveExtra = true;
+        bool showActiveExtra = true;
+        std::vector<float> widths(items.size(), 0.0f);
+        auto measure = [&]() {
+            float total = 4.0f;
+            for (size_t i = 0; i < items.size(); i++) {
+                bool isCurrent = items[i].id == current;
+                bool showExtra = isCurrent ? showActiveExtra : showInactiveExtra;
+                widths[i] = itemWidth(items[i], compact && !isCurrent, padX, showExtra);
+                total += widths[i];
+            }
+            return total;
+        };
+        float total = measure();
+        if (maxWidth > 0.0f && total > maxWidth) {
+            padX = TIGHT_PAD_X;
+            total = measure();
+        }
+        if (maxWidth > 0.0f && total > maxWidth) {
+            showInactiveExtra = false;
+            total = measure();
+        }
+        if (maxWidth > 0.0f && total > maxWidth) {
+            showActiveExtra = false;
+            total = measure();
+        }
+        bool scaled = false;
+        if (maxWidth > 0.0f && total > maxWidth) {
+            scaled = true;
+            float budget = std::max(0.0f, maxWidth - 4.0f);
+            float sum = total - 4.0f;
+            float scale = sum > 0.0f ? budget / sum : 1.0f;
+            for (float& w : widths) {
+                w = std::floor(w * scale);
+            }
+        }
         std::vector<float> starts;
-        std::vector<float> widths;
+        starts.reserve(items.size());
         float cursor = x + 2.0f;
         int index = 0;
         for (size_t i = 0; i < items.size(); i++) {
-            float w = itemWidth(items[i], compact && items[i].id != current);
             starts.push_back(cursor);
-            widths.push_back(w);
-            cursor += w;
+            cursor += widths[i];
             if (items[i].id == current) {
                 index = (int) i;
             }
@@ -91,25 +130,34 @@ namespace Segments {
             bool hovered = !covered && NewUi::hit(sx, y, w, HEIGHT);
             float focus = 1.0f - std::clamp(std::fabs(slide - (float) i), 0.0f, 1.0f);
             uint32_t rest = hovered ? UiTheme::textSecondary() : UiTheme::textMuted();
+            std::string extra = extraOf(item);
             bool iconOnly = compact && item.id != current && item.glyph != 0;
             if (iconOnly) {
                 icon(item, sx + w * 0.5f, y + HEIGHT * 0.5f, rest, focus);
                 if (hovered) {
-                    Page::tooltip(item.label, sx, y, w, HEIGHT);
+                    Page::tooltip(extra.empty() ? item.label : item.label + " (" + extra + ")", sx, y, w, HEIGHT);
                 }
             } else {
-                float tx = sx + 12.0f;
+                bool showExtra = !extra.empty() && (item.id == current ? showActiveExtra : showInactiveExtra);
+                float extraW = showExtra ? 5.0f + UiFont::width(extra, UiFont::MEDIUM, UiWidgets::TEXT_SMALL) : 0.0f;
+                float tx = sx + padX;
                 if (item.glyph != 0) {
                     icon(item, tx + 7.0f, y + HEIGHT * 0.5f, rest, focus);
                     tx += 20.0f;
                 }
-                UiRender::textLine(item.label, tx, y, HEIGHT, UiRender::mix(rest, UiTheme::textPrimary(), focus),
+                float availLabel = std::max(0.0f, sx + w - padX - extraW - tx);
+                std::string shown = scaled
+                        ? UiFont::fitEnd(item.label, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, availLabel)
+                        : item.label;
+                UiRender::textLine(shown, tx, y, HEIGHT, UiRender::mix(rest, UiTheme::textPrimary(), focus),
                                    UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
-                std::string extra = extraOf(item);
-                if (!extra.empty()) {
-                    float cx = tx + UiFont::width(item.label, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) + 5.0f;
+                if (showExtra) {
+                    float cx = tx + UiFont::width(shown, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) + 5.0f;
                     UiRender::textLine(extra, cx, y, HEIGHT, UiTheme::textFaint(), UiFont::MEDIUM,
                                        UiWidgets::TEXT_SMALL, UiWidgets::TEXT_CONTROL);
+                }
+                if (hovered && (shown != item.label || (!extra.empty() && !showExtra))) {
+                    Page::tooltip(extra.empty() ? item.label : item.label + " (" + extra + ")", sx, y, w, HEIGHT);
                 }
             }
             if (!covered && item.id != current && NewUi::click(sx, y, w, HEIGHT)) {
