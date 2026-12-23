@@ -665,13 +665,6 @@ namespace ImGuiApp {
             }
             ShowWindow(window.hwnd, SW_HIDE);
         };
-        bool livePreviewRequested = false;
-        auto sendLivePreview = [&](bool frameReady) {
-            if (livePreviewRequested) {
-                livePreviewRequested = false;
-                TaskbarControls::livePreview(window.width, window.height, window.framed, frameReady);
-            }
-        };
         MusicDrop::attach(window.hwnd);
         window.onMessage = [&](UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& result) {
             if (msg == WM_DROPFILES) {
@@ -714,14 +707,8 @@ namespace ImGuiApp {
             }
             if (taskbarCreated != 0 && msg == taskbarCreated) {
                 trayShown = false;
-                TaskbarControls::restart();
             }
-            if (msg == WM_DWMSENDICONICTHUMBNAIL && TaskbarControls::thumbnail(lParam)) {
-                result = 0;
-                return true;
-            }
-            if (msg == WM_DWMSENDICONICLIVEPREVIEWBITMAP) {
-                livePreviewRequested = true;
+            if (TaskbarControls::message(msg, wParam, lParam)) {
                 result = 0;
                 return true;
             }
@@ -733,10 +720,6 @@ namespace ImGuiApp {
                     return true;
                 }
             }
-            if (msg == WM_COMMAND && TaskbarControls::message(wParam)) {
-                result = 0;
-                return true;
-            }
             return false;
         };
 
@@ -745,13 +728,6 @@ namespace ImGuiApp {
         MiniPlayer::setWindowFollows(true);
         bool fullFramed = false;
         WINDOWPLACEMENT fullPlacement = {sizeof(fullPlacement)};
-        auto setTaskbarHidden = [&](bool hide) {
-            bool wasHidden = window.skipTaskbar();
-            window.setSkipTaskbar(hide);
-            if (window.skipTaskbar() != wasHidden) {
-                TaskbarControls::restart();
-            }
-        };
         auto refreshTaskbar = [&]() {
             if (!window.skipTaskbar()) {
                 TaskbarControls::refresh();
@@ -809,7 +785,7 @@ namespace ImGuiApp {
                     miniAnchor.start(up ? bottom : bottom - restingH);
                 }
                 POINT at = miniSpot(x, miniW, miniH, up);
-                setTaskbarHidden(MiniPlayer::hideFromTaskbar());
+                window.setSkipTaskbar(MiniPlayer::hideFromTaskbar());
                 window.setMinimumSize(miniW, miniH);
                 window.place(at.x, at.y, miniW, miniH);
                 miniAnchor.settle(at.x, at.y);
@@ -826,7 +802,7 @@ namespace ImGuiApp {
             Config::save();
             scale = dpiScale * Appearance::zoomFactor(false);
             SetWindowPos(window.hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            setTaskbarHidden(false);
+            window.setSkipTaskbar(false);
             window.resizable = true;
             window.setFramed(fullFramed);
             window.setMinimumSize(pixels(MainWindow::MIN_WIDTH, scale), pixels(MainWindow::MIN_HEIGHT, scale));
@@ -869,7 +845,7 @@ namespace ImGuiApp {
 
         auto minimizeWindow = [&]() {
             if (window.skipTaskbar()) {
-                setTaskbarHidden(false);
+                window.setSkipTaskbar(false);
                 MiniPlayer::refresh();
             }
             window.minimize();
@@ -943,7 +919,6 @@ namespace ImGuiApp {
             glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT);
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-            sendLivePreview(true);
             window.swap();
             if (window.preparingResize()) {
                 return;
@@ -1104,10 +1079,6 @@ namespace ImGuiApp {
                     releaseMemory();
                 }
                 refreshTaskbar();
-                if (livePreviewRequested) {
-                    window.renderOffscreen();
-                    sendLivePreview(false);
-                }
                 bool exporting = LyricsExport::running();
                 if (exporting ||
                     (DesktopLyrics::enabled() && (DesktopLyrics::busy() || sinceMs(lastOverlay) >= IDLE_FRAME_MS))) {
@@ -1124,7 +1095,7 @@ namespace ImGuiApp {
                 continue;
             }
             bool waiting = GImGui != nullptr && GImGui->InputEventsQueue.Size > 0;
-            if (!livePreviewRequested && !waiting && started < nextMain && needsLyricsFrame()) {
+            if (!waiting && started < nextMain && needsLyricsFrame()) {
                 if (!lightFrame()) {
                     holdUntil(started, frameMs);
                     continue;
