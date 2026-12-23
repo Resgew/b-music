@@ -230,6 +230,10 @@ namespace TtmlLyrics {
                 out += node.text;
                 return;
             }
+            if (localName(node.name) == "br") {
+                out += '\n';
+                return;
+            }
             for (const Node& child : node.children) {
                 textOf(child, out);
             }
@@ -251,6 +255,25 @@ namespace TtmlLyrics {
                 end--;
             }
             return text.substr(start, end - start);
+        }
+
+        void appendLine(std::string& out, const std::string& raw) {
+            size_t start = 0;
+            while (start <= raw.size()) {
+                size_t end = raw.find_first_of("\r\n", start);
+                size_t stop = end == std::string::npos ? raw.size() : end;
+                std::string part = trim(raw.substr(start, stop - start));
+                if (!part.empty()) {
+                    if (!out.empty()) {
+                        out += '\n';
+                    }
+                    out += part;
+                }
+                if (end == std::string::npos) {
+                    break;
+                }
+                start = end + 1;
+            }
         }
 
         int timeOf(const std::string& raw) {
@@ -308,7 +331,9 @@ namespace TtmlLyrics {
                 return;
             }
             for (const Node& child : node.children) {
-                if (child.element() && localName(child.name) == "span" && child.attr("role") == "x-bg") {
+                if (child.element() && localName(child.name) == "br") {
+                    mainOut += '\n';
+                } else if (child.element() && localName(child.name) == "span" && child.attr("role") == "x-bg") {
                     textOf(child, bgOut);
                 } else {
                     splitText(child, mainOut, bgOut);
@@ -325,14 +350,19 @@ namespace TtmlLyrics {
                 findAll(*entry, "text", texts);
                 for (const Node* text : texts) {
                     std::string key = text->attr("for");
+                    if (key.empty()) {
+                        continue;
+                    }
                     SplitText split;
                     splitText(*text, split.main, split.background);
                     split.main = trim(split.main);
                     split.background = trim(split.background);
-                    if (!key.empty() && (!split.main.empty() || !split.background.empty()) &&
-                        out.find(key) == out.end()) {
-                        out[key] = std::move(split);
+                    if (split.main.empty() && split.background.empty()) {
+                        continue;
                     }
+                    SplitText& target = out[key];
+                    appendLine(target.main, split.main);
+                    appendLine(target.background, split.background);
                 }
             }
             return out;
@@ -437,9 +467,13 @@ namespace TtmlLyrics {
                 }
                 std::string role = child.attr("role");
                 if (role == "x-translation") {
-                    splitText(child, translation, backgroundTranslation);
+                    std::string partMain;
+                    std::string partBg;
+                    splitText(child, partMain, partBg);
+                    appendLine(translation, partMain);
+                    appendLine(backgroundTranslation, partBg);
                 } else if (role == "x-roman") {
-                    roman += textOf(child);
+                    appendLine(roman, textOf(child));
                 } else if (role == "x-bg") {
                     for (const Node& inner : child.children) {
                         if (!inner.element()) {
@@ -453,7 +487,7 @@ namespace TtmlLyrics {
                         if (innerRole.empty()) {
                             background.add(inner);
                         } else if (innerRole == "x-translation") {
-                            backgroundTranslation += textOf(inner);
+                            appendLine(backgroundTranslation, textOf(inner));
                         }
                     }
                 } else {
