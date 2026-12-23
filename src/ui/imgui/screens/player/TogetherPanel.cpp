@@ -84,7 +84,9 @@ namespace TogetherPanel {
                 if (!contains(NewUi::mouseX, NewUi::mouseY)) {
                     return false;
                 }
-                offset = std::clamp(offset - (float) amount * ROW_H, 0.0f, maxOffset);
+                if (UiOverlays::top() == this) {
+                    offset = std::clamp(offset - (float) amount * ROW_H, 0.0f, maxOffset);
+                }
                 return true;
             }
 
@@ -93,7 +95,7 @@ namespace TogetherPanel {
             }
 
             bool contains(float x, float y) override {
-                return x >= rectX && x <= rectX + WIDTH && y >= rectY && y <= rectY + rectH;
+                return opened && rectH > 0.0f && x >= rectX && x <= rectX + WIDTH && y >= rectY && y <= rectY + rectH;
             }
         };
 
@@ -327,6 +329,7 @@ namespace TogetherPanel {
         void paint() {
             float open = UiState::motionFrom("together#open", opened ? 1.0f : 0.0f, 16.0f, 0.0f);
             if (open < 0.002f) {
+                rectH = 0.0f;
                 return;
             }
             if (opened && Together::room().stage == Together::Stage::Waiting && !Together::friends().loaded &&
@@ -374,6 +377,7 @@ namespace TogetherPanel {
             UiOverlays::addLayerBefore(&layer, UiOverlays::sub);
         }
         UiOverlays::openOn(nullptr, &layer);
+        rectH = 0.0f;
         opened = true;
         offset = 0.0f;
         smooth = 0.0f;
