@@ -466,6 +466,7 @@ namespace ShelfPages {
                                          [&](const LocalMusic::Folder& item) { return item.key == folder.key; });
                 if (!known) {
                     pendingFolders.push_back(std::move(folder));
+                    folderTargetScroll = (float) pendingFolders.size() * Dialog::ROW_H;
                 }
             }
         }
@@ -635,6 +636,7 @@ namespace ShelfPages {
                 localRows.push_back(std::move(row));
             }
         }
+
         struct LocalHeaderLayout {
             float height = TITLE_H;
             float titleW = 0.0f;
@@ -653,25 +655,23 @@ namespace ShelfPages {
             float refreshY = 0.0f;
         };
 
-        LocalHeaderLayout layoutLocalHeader(float left, float right, const std::string& statusText) {
+        LocalHeaderLayout layoutLocalHeader(float left, float right) {
             constexpr float ACTION_GAP = 10.0f;
             constexpr float WRAP_GAP = 8.0f;
             constexpr float MULTI_W = 68.0f;
             constexpr float REFRESH_SIZE = 28.0f;
+            constexpr float STATUS_ROOM = 72.0f;
 
             LocalHeaderLayout layout;
             float width = std::max(0.0f, right - left);
             layout.titleW = UiFont::width("本地音乐", UiFont::BOLD, TITLE_SIZE);
-            float statusW = statusText.empty()
-                    ? 0.0f
-                    : 10.0f + UiFont::width(statusText, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
             layout.playW = Page::buttonWidth("播放全部", Icon::PLAY);
             layout.chooseW = Page::buttonWidth("选择目录", Icon::FOLDER_OPEN);
             layout.syncW = Page::buttonWidth("同步网易云下载", Icon::IMPORT);
             float actionsW = layout.playW + ACTION_GAP + MULTI_W + ACTION_GAP + layout.chooseW + ACTION_GAP +
                     layout.syncW + ACTION_GAP + REFRESH_SIZE;
 
-            if (layout.titleW + statusW + 16.0f + actionsW <= width) {
+            if (layout.titleW + STATUS_ROOM + 16.0f + actionsW <= width) {
                 float buttonY = (TITLE_H - BUTTON_H) * 0.5f;
                 layout.height = TITLE_H;
                 layout.playX = right - layout.playW;
@@ -745,7 +745,7 @@ namespace ShelfPages {
         } else if (!localFilteredSongs.empty()) {
             statusText = std::to_string(localFilteredSongs.size()) + " 首";
         }
-        LocalHeaderLayout header = layoutLocalHeader(left, right, statusText);
+        LocalHeaderLayout header = layoutLocalHeader(left, right);
         float tabsOffset = header.height + TITLE_GAP;
         float listOffset = tabsOffset + Segments::HEIGHT + TITLE_GAP;
         bool footer = (busy && localRows.empty()) || localRows.empty();
