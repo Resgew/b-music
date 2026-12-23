@@ -95,6 +95,7 @@ namespace LyricsScroll {
             float width = 0.0f;
             std::string text;
             bool trailingSpace = false;
+            bool trailingNewline = false;
             std::vector<Token> tokens;
         };
 
@@ -240,6 +241,7 @@ namespace LyricsScroll {
             int row = 0;
             const std::string* text = nullptr;
             bool trailingSpace = false;
+            bool trailingNewline = false;
             float x = 0.0f;
             float y = 0.0f;
             float w = 0.0f;
@@ -299,6 +301,7 @@ namespace LyricsScroll {
                 mix((uint64_t) (uint32_t) vr.row);
                 mix((uint64_t) vr.text->size());
                 mix(vr.trailingSpace ? 1ull : 0ull);
+                mix(vr.trailingNewline ? 1ull : 0ull);
             }
             return hash;
         }
@@ -648,14 +651,38 @@ namespace LyricsScroll {
 
         void textRows(const std::string& text, int family, float size, float rowH, float top, float maxWidth,
                       std::vector<Row>& rows) {
-            std::vector<Token> tokens = plainTokens(text);
-            measure(tokens, family, size);
-            std::vector<Row> flowed;
-            flow(tokens, maxWidth, rowH, flowed);
-            for (Row& row : flowed) {
-                row.y += top;
-                row.tokens.clear();
-                rows.push_back(std::move(row));
+            std::vector<std::string> paragraphs;
+            size_t start = 0;
+            while (start <= text.size()) {
+                size_t end = text.find('\n', start);
+                size_t stop = end == std::string::npos ? text.size() : end;
+                std::string segment = text.substr(start, stop - start);
+                while (!segment.empty() && segment.back() == '\r') {
+                    segment.pop_back();
+                }
+                if (!trimmed(segment).empty()) {
+                    paragraphs.push_back(std::move(segment));
+                }
+                if (end == std::string::npos) {
+                    break;
+                }
+                start = end + 1;
+            }
+            float cursorY = top;
+            for (size_t p = 0; p < paragraphs.size(); p++) {
+                std::vector<Token> tokens = plainTokens(paragraphs[p]);
+                measure(tokens, family, size);
+                std::vector<Row> flowed;
+                flow(tokens, maxWidth, rowH, flowed);
+                for (Row& row : flowed) {
+                    row.y += cursorY;
+                    row.tokens.clear();
+                    rows.push_back(std::move(row));
+                }
+                if (p + 1 < paragraphs.size() && !flowed.empty()) {
+                    rows.back().trailingNewline = true;
+                }
+                cursorY += (float) flowed.size() * rowH;
             }
         }
 
@@ -905,6 +932,7 @@ namespace LyricsScroll {
                     vr.row = r;
                     vr.text = &row.text;
                     vr.trailingSpace = row.trailingSpace;
+                    vr.trailingNewline = row.trailingNewline;
                     vr.x = rx;
                     vr.y = ry;
                     vr.w = rw;
@@ -963,7 +991,9 @@ namespace LyricsScroll {
                 }
                 if (prev != nullptr) {
                     if (prev->item == vr.item && prev->extra == vr.extra) {
-                        if (prev->trailingSpace) {
+                        if (prev->trailingNewline) {
+                            result += '\n';
+                        } else if (prev->trailingSpace) {
                             result += ' ';
                         }
                     } else {

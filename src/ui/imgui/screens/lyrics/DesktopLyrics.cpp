@@ -440,20 +440,12 @@ namespace DesktopLyrics {
             return starts;
         }
 
-        std::vector<Row> flow(std::vector<Token> tokens, float& size, float room) {
+        std::vector<Row> flowWrapped(std::vector<Token> tokens, float size, float room) {
             std::vector<Row> rows;
             if (tokens.empty()) {
                 return rows;
             }
             measure(tokens, size);
-            float total = spanOf(tokens);
-            if (total > room) {
-                float fitted = std::floor(size * room / total);
-                if (fitted >= size * FIT_MIN) {
-                    size = fitted;
-                    measure(tokens, size);
-                }
-            }
             std::vector<size_t> starts = breaks(tokens, room);
             if (starts.size() > 1) {
                 float low = room * 0.4f;
@@ -485,6 +477,55 @@ namespace DesktopLyrics {
                 rows.push_back(std::move(row));
             }
             return rows;
+        }
+
+        std::vector<Row> flow(std::vector<Token> tokens, float& size, float room) {
+            if (tokens.empty()) {
+                return {};
+            }
+            measure(tokens, size);
+            float total = spanOf(tokens);
+            if (total > room) {
+                float fitted = std::floor(size * room / total);
+                if (fitted >= size * FIT_MIN) {
+                    size = fitted;
+                }
+            }
+            return flowWrapped(std::move(tokens), size, room);
+        }
+
+        std::vector<Row> flowLines(const std::string& text, float& size, float room) {
+            std::vector<std::string> paragraphs;
+            size_t start = 0;
+            while (start <= text.size()) {
+                size_t end = text.find('\n', start);
+                size_t stop = end == std::string::npos ? text.size() : end;
+                std::string segment = text.substr(start, stop - start);
+                while (!segment.empty() && segment.back() == '\r') {
+                    segment.pop_back();
+                }
+                if (!trimmedRight(segment).empty()) {
+                    paragraphs.push_back(std::move(segment));
+                }
+                if (end == std::string::npos) {
+                    break;
+                }
+                start = end + 1;
+            }
+            if (paragraphs.empty()) {
+                return {};
+            }
+            if (paragraphs.size() == 1) {
+                return flow(plainTokens(paragraphs[0]), size, room);
+            }
+            std::vector<Row> out;
+            for (const std::string& paragraph : paragraphs) {
+                std::vector<Row> part = flowWrapped(plainTokens(paragraph), size, room);
+                for (Row& row : part) {
+                    out.push_back(std::move(row));
+                }
+            }
+            return out;
         }
 
         bool translationOn() {
@@ -570,7 +611,7 @@ namespace DesktopLyrics {
             item.extraRowH = extraRowHeight();
             item.extraGap = extraGap();
             if (!trimmedRight(extra).empty()) {
-                item.extra = flow(plainTokens(extra), item.extraSize, room);
+                item.extra = flowLines(extra, item.extraSize, room);
             }
             item.height = (float) item.rows.size() * item.rowH;
             if (!item.extra.empty()) {

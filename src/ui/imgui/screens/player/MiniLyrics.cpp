@@ -24,6 +24,35 @@ namespace MiniLyrics {
         double clockMs = 0.0;
         int clockFrame = -1;
         std::int64_t clockSong = 0;
+
+        std::string flattenLines(const std::string& text) {
+            std::string out;
+            out.reserve(text.size());
+            size_t start = 0;
+            while (start <= text.size()) {
+                size_t end = text.find_first_of("\r\n", start);
+                size_t stop = end == std::string::npos ? text.size() : end;
+                size_t first = start;
+                while (first < stop && (text[first] == ' ' || text[first] == '\t')) {
+                    first++;
+                }
+                size_t last = stop;
+                while (last > first && (text[last - 1] == ' ' || text[last - 1] == '\t')) {
+                    last--;
+                }
+                if (last > first) {
+                    if (!out.empty()) {
+                        out += " / ";
+                    }
+                    out.append(text, first, last - first);
+                }
+                if (end == std::string::npos) {
+                    break;
+                }
+                start = end + 1;
+            }
+            return out;
+        }
     }
 
     bool enabled() {
@@ -101,7 +130,8 @@ namespace MiniLyrics {
         out.start = line.start;
         out.span = span;
         out.text = line.text;
-        out.translation = Json::boolean(Config::data(), "lyricTranslation", true) ? line.translation : std::string();
+        out.translation =
+                Json::boolean(Config::data(), "lyricTranslation", true) ? flattenLines(line.translation) : std::string();
         return true;
     }
 

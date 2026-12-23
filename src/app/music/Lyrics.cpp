@@ -492,10 +492,34 @@ namespace Lyrics {
         }
 
         std::string rescript(const std::string& text, Script target) {
-            if (text.empty() || kana(text)) {
+            if (text.empty()) {
                 return text;
             }
-            return target == Script::Traditional ? ChineseText::traditional(text) : ChineseText::simplified(text);
+            if (text.find('\n') == std::string::npos) {
+                if (kana(text)) {
+                    return text;
+                }
+                return target == Script::Traditional ? ChineseText::traditional(text) : ChineseText::simplified(text);
+            }
+            std::string out;
+            out.reserve(text.size());
+            size_t start = 0;
+            while (start <= text.size()) {
+                size_t end = text.find('\n', start);
+                size_t stop = end == std::string::npos ? text.size() : end;
+                std::string segment = text.substr(start, stop - start);
+                if (!segment.empty() && !kana(segment)) {
+                    segment = target == Script::Traditional ? ChineseText::traditional(segment)
+                                                            : ChineseText::simplified(segment);
+                }
+                out += segment;
+                if (end == std::string::npos) {
+                    break;
+                }
+                out += '\n';
+                start = end + 1;
+            }
+            return out;
         }
 
         void rescript(std::vector<Word>& words, Script target) {
