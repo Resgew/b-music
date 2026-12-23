@@ -522,6 +522,25 @@ namespace Lyrics {
             return out;
         }
 
+        std::string unrepeated(const std::string& text) {
+            if (text.find('\n') == std::string::npos) {
+                return text;
+            }
+            std::vector<std::string> kept;
+            std::string out;
+            size_t start = 0;
+            while (start <= text.size()) {
+                size_t end = std::min(text.find('\n', start), text.size());
+                std::string row = text.substr(start, end - start);
+                if (std::find(kept.begin(), kept.end(), row) == kept.end()) {
+                    out += (kept.empty() ? "" : "\n") + row;
+                    kept.push_back(std::move(row));
+                }
+                start = end + 1;
+            }
+            return out;
+        }
+
         void rescript(std::vector<Word>& words, Script target) {
             std::string joined;
             for (const Word& word : words) {
@@ -562,8 +581,8 @@ namespace Lyrics {
             }
             bool japanese = mix.kana > 0 && mix.kana * 10 >= mix.kana + mix.han;
             for (Line& line : entry.lines) {
-                line.translation = rescript(line.translation, target);
-                line.backgroundTranslation = rescript(line.backgroundTranslation, target);
+                line.translation = unrepeated(rescript(line.translation, target));
+                line.backgroundTranslation = unrepeated(rescript(line.backgroundTranslation, target));
                 if (japanese) {
                     continue;
                 }
@@ -610,12 +629,12 @@ namespace Lyrics {
                 }
                 std::string removed = line.text.substr(0, line.text.size() - kept.size());
                 line.text = kept;
-                line.translation = meaning.empty() ? carried : meaning;
+                line.translation = unrepeated(meaning.empty() ? carried : meaning);
                 carried.clear();
                 line.roman = untag(trim(from.roman_lyric));
                 line.duet = from.duet;
                 line.background = trim(from.background_lyric);
-                line.backgroundTranslation = trim(from.background_translated_lyric);
+                line.backgroundTranslation = unrepeated(trim(from.background_translated_lyric));
                 for (const b_music_base_ncm::DynamicLyricWord& word : from.background_dynamic_lyric) {
                     if (word.word.empty()) {
                         continue;

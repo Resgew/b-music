@@ -196,6 +196,7 @@ namespace DesktopLyrics {
             bool interlude = false;
             bool dynamic = false;
             bool duet = false;
+            bool stacked = false;
             float size = 0.0f;
             float rowH = 0.0f;
             std::vector<Row> rows;
@@ -268,6 +269,7 @@ namespace DesktopLyrics {
         float regionBottom = 0.0f;
         float regionMargin = 1.0f;
         bool extraLines = false;
+        float stackedHeight = 0.0f;
         float clock = 0.0f;
 
         uint32_t tint(float tone, float alpha) {
@@ -593,7 +595,8 @@ namespace DesktopLyrics {
         }
 
         float contentHeight() {
-            return slotHeight() * (float) lines() - itemGap() + marginFor(slotHeight()) * 2.0f;
+            float margins = marginFor(slotHeight()) * 2.0f;
+            return std::max(slotHeight() * (float) lines() - itemGap(), stackedHeight) + margins;
         }
 
         float layoutHeight() {
@@ -633,6 +636,7 @@ namespace DesktopLyrics {
                 return item;
             }
             Item item = textItem(std::string(), translation ? line.translation : std::string(), 1.0f);
+            item.stacked = translation && line.translation.find('\n') != std::string::npos;
             item.start = line.start;
             item.duration = line.duration;
             item.duet = line.duet;
@@ -707,10 +711,12 @@ namespace DesktopLyrics {
             items = std::move(next);
             built = key;
             extraLines = false;
+            settled = false;
+            stackedHeight = 0.0f;
             for (const Item& item : items) {
-                if (!item.extra.empty()) {
-                    extraLines = true;
-                    break;
+                extraLines = extraLines || !item.extra.empty();
+                if (item.stacked) {
+                    stackedHeight = std::max(stackedHeight, item.height);
                 }
             }
         }
@@ -769,6 +775,8 @@ namespace DesktopLyrics {
             presence = approach(presence, vacant ? 0.0f : 1.0f, vacant ? 12.0f : 8.0f, dt);
             if (vacant && presence <= 0.0f) {
                 items.clear();
+                settled = settled && stackedHeight <= 0.0f;
+                stackedHeight = 0.0f;
                 listed = false;
                 placed = false;
             }
@@ -805,6 +813,12 @@ namespace DesktopLyrics {
             regionBottom = regionTop + region;
             regionMargin = std::max(1.0f, marginFor(slot));
             float anchor = regionTop + (float) before * slot + (slot - gap - itemHeight(anchorItem)) * 0.5f;
+            if (anchorItem.stacked) {
+                float edge = marginFor(slotHeight());
+                float highest = contentTop() + edge;
+                float lowest = contentTop() + contentHeight() - edge - itemHeight(anchorItem);
+                anchor = std::max(highest, std::min(anchor, lowest));
+            }
             std::vector<bool> sung(items.size(), false);
             for (size_t i = 0; i < items.size(); i++) {
                 const Item& item = items[i];
