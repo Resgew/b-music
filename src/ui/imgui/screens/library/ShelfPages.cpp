@@ -393,6 +393,8 @@ namespace ShelfPages {
         };
 
         std::vector<LocalMusic::Folder> pendingFolders;
+        float folderTargetScroll = 0.0f;
+        float folderShownScroll = 0.0f;
         std::vector<MusicRows::Row> localRows;
         std::vector<MusicSearch::Song> localFilteredSongs;
         int localRevision = -1;
@@ -406,8 +408,14 @@ namespace ShelfPages {
         int localCountUnbound = 0;
         bool indexErrorNotified = false;
 
+        float folderListHeight() {
+            float overhead = Dialog::HEADER + Dialog::GAP + Dialog::FOOTER;
+            float maxList = std::max(Dialog::ROW_H * 3.0f, MainWindow::height() - 48.0f - overhead);
+            return std::min((float) pendingFolders.size() * Dialog::ROW_H, maxList);
+        }
+
         float folderHeight() {
-            return Dialog::HEADER + (float) pendingFolders.size() * Dialog::ROW_H + Dialog::GAP + Dialog::FOOTER;
+            return Dialog::HEADER + folderListHeight() + Dialog::GAP + Dialog::FOOTER;
         }
 
         void checkBox(float x, float cy, bool checked, float lit) {
@@ -421,13 +429,13 @@ namespace ShelfPages {
             }
         }
 
-        void folderRow(size_t index, float x, float y, float w) {
+        void folderRow(size_t index, float x, float y, float w, bool blocked) {
             LocalMusic::Folder& folder = pendingFolders[index];
             std::string id = "local#folder#" + std::to_string(index);
             float cy = y + Dialog::ROW_H * 0.5f;
             float removeX = x + w - 10.0f;
-            bool overRemove = folder.custom && NewUi::hit(removeX - 14.0f, cy - 14.0f, 28.0f, 28.0f);
-            bool hovered = !overRemove && NewUi::hit(x, y, w, Dialog::ROW_H);
+            bool overRemove = !blocked && folder.custom && NewUi::hit(removeX - 14.0f, cy - 14.0f, 28.0f, 28.0f);
+            bool hovered = !blocked && !overRemove && NewUi::hit(x, y, w, Dialog::ROW_H);
             float lit = UiState::motion(id + "#hover", hovered ? 1.0f : 0.0f, 20.0f);
             checkBox(x, cy, folder.checked, lit);
             float textX = x + CHECK_SIZE + 12.0f;
@@ -437,7 +445,7 @@ namespace ShelfPages {
                                UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
             if (folder.custom &&
                 MusicRows::glyphButton(id + "#remove", Icon::CLOSE, "移除", removeX, cy, 11.0f, UiTheme::textFaint(),
-                                       UiTheme::textPrimary(), true, false)) {
+                                       UiTheme::textPrimary(), true, blocked)) {
                 pendingFolders.erase(pendingFolders.begin() + (std::ptrdiff_t) index);
                 return;
             }
@@ -468,12 +476,56 @@ namespace ShelfPages {
             }
             float left = x + Dialog::PAD;
             float width = w - Dialog::PAD * 2.0f;
-            float cy = y + Dialog::HEADER;
-            for (size_t i = 0; i < pendingFolders.size(); i++) {
-                folderRow(i, left, cy, width);
-                cy += Dialog::ROW_H;
+            float listTop = y + Dialog::HEADER;
+            float contentH = (float) pendingFolders.size() * Dialog::ROW_H;
+            float listH = folderListHeight();
+            float limit = std::max(0.0f, contentH - listH);
+            if (limit > 0.5f) {
+                if (NewUi::hit(left, listTop, width, listH) && NewUi::wheel() != 0.0f) {
+                    folderTargetScroll -= NewUi::wheel() * Dialog::ROW_H * 2.0f;
+                }
+                folderTargetScroll = std::clamp(folderTargetScroll, 0.0f, limit);
+                folderShownScroll =
+                        std::clamp(UiRender::approach(folderShownScroll, folderTargetScroll, 18.0f), 0.0f, limit);
+                if (std::fabs(folderShownScroll - folderTargetScroll) > 0.1f) {
+                    UiState::keepAnimating();
+                }
+                float dragged = NewUi::listScrollbar("local#folders#scroll", left + width - 6.0f, listTop + 2.0f,
+                                                     listH - 4.0f, listH, limit, folderShownScroll, folderTargetScroll);
+                if (dragged != folderTargetScroll) {
+                    folderTargetScroll = dragged;
+                    folderShownScroll = dragged;
+                }
+                float offset = UiRender::snapLayout(folderShownScroll);
+                float rowW = std::max(0.0f, width - 12.0f);
+                bool live = NewUi::hit(left, listTop, rowW, listH);
+                UiRender::scissor(left, listTop, rowW, listH);
+                float cy = listTop - offset;
+                for (size_t i = 0; i < pendingFolders.size(); i++) {
+                    if (cy + Dialog::ROW_H >= listTop && cy <= listTop + listH) {
+                        size_t before = pendingFolders.size();
+                        folderRow(i, left, cy, rowW, !live);
+                        if (pendingFolders.size() != before) {
+                            break;
+                        }
+                    }
+                    cy += Dialog::ROW_H;
+                }
+                UiRender::unscissor();
+            } else {
+                folderTargetScroll = 0.0f;
+                folderShownScroll = 0.0f;
+                float cy = listTop;
+                for (size_t i = 0; i < pendingFolders.size(); i++) {
+                    size_t before = pendingFolders.size();
+                    folderRow(i, left, cy, width, false);
+                    if (pendingFolders.size() != before) {
+                        break;
+                    }
+                    cy += Dialog::ROW_H;
+                }
             }
-            Dialog::fit(cy);
+            Dialog::fit(listTop + listH);
             const std::string add = "添加文件夹";
             if (Dialog::button("local#folders#add", add, left, Dialog::footerTop(y, h),
                                Dialog::buttonWidth(add, Icon::FOLDER_PLUS), false, false, false, Icon::FOLDER_PLUS)) {
@@ -488,6 +540,8 @@ namespace ShelfPages {
 
         void openFolders() {
             pendingFolders = LocalMusic::folders();
+            folderTargetScroll = 0.0f;
+            folderShownScroll = 0.0f;
             Dialog::open(FOLDER_DIALOG, FOLDER_W, folderHeight(), folderBody);
         }
 
@@ -581,6 +635,79 @@ namespace ShelfPages {
                 localRows.push_back(std::move(row));
             }
         }
+        struct LocalHeaderLayout {
+            float height = TITLE_H;
+            float titleW = 0.0f;
+            float playW = 0.0f;
+            float chooseW = 0.0f;
+            float syncW = 0.0f;
+            float playX = 0.0f;
+            float playY = 0.0f;
+            float multiX = 0.0f;
+            float multiY = 0.0f;
+            float chooseX = 0.0f;
+            float chooseY = 0.0f;
+            float syncX = 0.0f;
+            float syncY = 0.0f;
+            float refreshX = 0.0f;
+            float refreshY = 0.0f;
+        };
+
+        LocalHeaderLayout layoutLocalHeader(float left, float right, const std::string& statusText) {
+            constexpr float ACTION_GAP = 10.0f;
+            constexpr float WRAP_GAP = 8.0f;
+            constexpr float MULTI_W = 68.0f;
+            constexpr float REFRESH_SIZE = 28.0f;
+
+            LocalHeaderLayout layout;
+            float width = std::max(0.0f, right - left);
+            layout.titleW = UiFont::width("本地音乐", UiFont::BOLD, TITLE_SIZE);
+            float statusW = statusText.empty()
+                    ? 0.0f
+                    : 10.0f + UiFont::width(statusText, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
+            layout.playW = Page::buttonWidth("播放全部", Icon::PLAY);
+            layout.chooseW = Page::buttonWidth("选择目录", Icon::FOLDER_OPEN);
+            layout.syncW = Page::buttonWidth("同步网易云下载", Icon::IMPORT);
+            float actionsW = layout.playW + ACTION_GAP + MULTI_W + ACTION_GAP + layout.chooseW + ACTION_GAP +
+                    layout.syncW + ACTION_GAP + REFRESH_SIZE;
+
+            if (layout.titleW + statusW + 16.0f + actionsW <= width) {
+                float buttonY = (TITLE_H - BUTTON_H) * 0.5f;
+                layout.height = TITLE_H;
+                layout.playX = right - layout.playW;
+                layout.playY = buttonY;
+                layout.multiX = layout.playX - ACTION_GAP - MULTI_W;
+                layout.multiY = buttonY;
+                layout.chooseX = layout.multiX - ACTION_GAP - layout.chooseW;
+                layout.chooseY = buttonY;
+                layout.syncX = layout.chooseX - ACTION_GAP - layout.syncW;
+                layout.syncY = buttonY;
+                layout.refreshX = layout.syncX - ACTION_GAP - REFRESH_SIZE;
+                layout.refreshY = (TITLE_H - REFRESH_SIZE) * 0.5f;
+                return layout;
+            }
+
+            layout.refreshX = right - REFRESH_SIZE;
+            layout.refreshY = (TITLE_H - REFRESH_SIZE) * 0.5f;
+            float actionRight = std::max(left, layout.refreshX - ACTION_GAP);
+            float cx = left;
+            float cy = TITLE_H + WRAP_GAP;
+            auto place = [&](float itemW, float itemH, float& outX, float& outY) {
+                if (cx > left && cx + itemW > actionRight) {
+                    cx = left;
+                    cy += BUTTON_H + WRAP_GAP;
+                }
+                outX = cx;
+                outY = cy + (BUTTON_H - itemH) * 0.5f;
+                cx += itemW + WRAP_GAP;
+            };
+            place(layout.playW, BUTTON_H, layout.playX, layout.playY);
+            place(MULTI_W, BUTTON_H, layout.multiX, layout.multiY);
+            place(layout.chooseW, BUTTON_H, layout.chooseX, layout.chooseY);
+            place(layout.syncW, BUTTON_H, layout.syncX, layout.syncY);
+            layout.height = cy + BUTTON_H;
+            return layout;
+        }
     }
 
     void openLocal() {
@@ -609,7 +736,17 @@ namespace ShelfPages {
         bool busy = LocalMusic::scanning();
         bool syncingOfficial = LocalMusic::syncingOfficial();
         LocalIndex::CloudSyncStats cloudStats = LocalIndex::cloudSyncStats();
-        float tabsOffset = TITLE_H + TITLE_GAP;
+        std::string statusText;
+        if (busy) {
+            statusText = "正在同步 (" + std::to_string(LocalMusic::found()) + ")";
+        } else if (cloudStats.syncing && cloudStats.totalSongs > 0) {
+            statusText = "正在补全歌曲信息 " + std::to_string(cloudStats.syncedSongs) + "/" +
+                    std::to_string(cloudStats.totalSongs);
+        } else if (!localFilteredSongs.empty()) {
+            statusText = std::to_string(localFilteredSongs.size()) + " 首";
+        }
+        LocalHeaderLayout header = layoutLocalHeader(left, right, statusText);
+        float tabsOffset = header.height + TITLE_GAP;
         float listOffset = tabsOffset + Segments::HEIGHT + TITLE_GAP;
         bool footer = (busy && localRows.empty()) || localRows.empty();
         float contentH = listOffset + (float) localRows.size() * MusicRows::ROW_H + MusicGrid::footerHeight(footer) +
@@ -625,34 +762,33 @@ namespace ShelfPages {
         MusicRows::Locate locate =
                 MusicRows::prepareLocate("local#locate", right, safeBottom, canLocate, false, Page::occluded());
         float y = top - scroll.offset;
-        if (y + TITLE_H > top) {
-            std::string statusText;
-            if (busy) {
-                statusText = "正在同步 (" + std::to_string(LocalMusic::found()) + ")";
-            } else if (cloudStats.syncing && cloudStats.totalSongs > 0) {
-                statusText = "正在补全歌曲信息 " + std::to_string(cloudStats.syncedSongs) + "/" +
-                        std::to_string(cloudStats.totalSongs);
-            } else if (!localFilteredSongs.empty()) {
-                statusText = std::to_string(localFilteredSongs.size()) + " 首";
+        if (y + header.height > top && y < bottom) {
+            UiSelection::textLine("本地音乐", left, y, TITLE_H, UiTheme::textPrimary(), UiFont::BOLD, TITLE_SIZE);
+            if (!statusText.empty()) {
+                float countX = left + header.titleW + 10.0f;
+                float countRoom = std::max(0.0f, header.refreshX - 12.0f - countX);
+                std::string shown = UiFont::fitEnd(statusText, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, countRoom);
+                UiSelection::textLine(shown, countX, y + 4.0f, TITLE_H, UiTheme::textMuted(), UiFont::MEDIUM,
+                                      UiWidgets::TEXT_CONTROL);
+                if (shown != statusText && !blocked && NewUi::hit(countX, y, countRoom, TITLE_H)) {
+                    Page::tooltip(statusText, countX, y, countRoom, TITLE_H);
+                }
             }
-            float playX = heading("本地音乐", statusText, left, right, y, localFilteredSongs, "local", blocked);
-            float buttonY = y + (TITLE_H - BUTTON_H) * 0.5f;
-            const std::string choose = "选择目录";
-            float chooseW = Page::buttonWidth(choose, Icon::FOLDER_OPEN);
-            float chooseX = playX - 10.0f - chooseW;
-            if (Page::button("local#choose", choose, chooseX, buttonY, chooseW, false, blocked, Icon::FOLDER_OPEN,
-                             BUTTON_H)) {
+            if (Page::button("local#play", "播放全部", header.playX, y + header.playY, header.playW, true,
+                             blocked || localFilteredSongs.empty(), Icon::PLAY, BUTTON_H)) {
+                Player::playAll(localFilteredSongs);
+            }
+            SongSelection::entry("local", header.multiX, y + header.multiY, blocked, BUTTON_H);
+            if (Page::button("local#choose", "选择目录", header.chooseX, y + header.chooseY, header.chooseW, false,
+                             blocked, Icon::FOLDER_OPEN, BUTTON_H)) {
                 openFolders();
             }
-            const std::string syncLabel = "同步网易云下载";
-            float syncW = Page::buttonWidth(syncLabel, Icon::IMPORT);
-            float syncX = chooseX - 10.0f - syncW;
-            if (Page::button("local#syncOfficial", syncLabel, syncX, buttonY, syncW, false, blocked || syncingOfficial,
-                             Icon::IMPORT, BUTTON_H, syncingOfficial)) {
+            if (Page::button("local#syncOfficial", "同步网易云下载", header.syncX, y + header.syncY, header.syncW,
+                             false, blocked || syncingOfficial, Icon::IMPORT, BUTTON_H, syncingOfficial)) {
                 LocalMusic::syncOfficial();
             }
-            if (Page::iconButton("local#refresh", Icon::REFRESH, "重新扫描", syncX - 10.0f - 28.0f,
-                                 y + (TITLE_H - 28.0f) * 0.5f, blocked || busy)) {
+            if (Page::iconButton("local#refresh", Icon::REFRESH, "重新扫描", header.refreshX, y + header.refreshY,
+                                 blocked || busy)) {
                 LocalMusic::refresh();
             }
         }

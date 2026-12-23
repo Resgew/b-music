@@ -18,6 +18,7 @@
 #include "ui/imgui/panel/UiWidgets.h"
 #include "ui/imgui/screens/music/MusicRows.h"
 #include "ui/imgui/screens/shell/Dialog.h"
+#include "ui/imgui/screens/shell/MainWindow.h"
 #include "ui/imgui/screens/shell/Page.h"
 #include "ui/imgui/widget/InputWidget.h"
 
@@ -144,9 +145,16 @@ namespace LocalBindDialog {
             return "未绑定";
         }
 
-        float bindHeight() {
-            return Dialog::HEADER + COVER + Dialog::SPACE + Dialog::FIELD_H + Dialog::SPACE + LIST_H + Dialog::GAP +
+        float bindListHeight() {
+            float overhead = Dialog::HEADER + COVER + Dialog::SPACE + Dialog::FIELD_H + Dialog::SPACE + Dialog::GAP +
                     Dialog::FOOTER;
+            float maxList = std::max(120.0f, MainWindow::height() - 48.0f - overhead);
+            return std::min(LIST_H, maxList);
+        }
+
+        float bindHeight() {
+            return Dialog::HEADER + COVER + Dialog::SPACE + Dialog::FIELD_H + Dialog::SPACE + bindListHeight() +
+                    Dialog::GAP + Dialog::FOOTER;
         }
 
         void search() {
@@ -221,17 +229,17 @@ namespace LocalBindDialog {
                     .hint("搜索要绑定的歌曲")
                     .bounds(x, y, w - 6.0f, Dialog::FIELD_H);
             input.paint();
-            if (focused && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
-                            ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))) {
+            if (focused &&
+                (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))) {
                 search();
             }
         }
 
-        void drawResults(float x, float y, float w) {
+        void drawResults(float x, float y, float w, float listH) {
             bool status = searching || !problem.empty() || results.empty();
             float content = (float) results.size() * ROW + (status ? ROW : 0.0f);
-            float limit = std::max(0.0f, content - LIST_H);
-            if (NewUi::hit(x, y, w, LIST_H) && NewUi::wheel() != 0.0f) {
+            float limit = std::max(0.0f, content - listH);
+            if (NewUi::hit(x, y, w, listH) && NewUi::wheel() != 0.0f) {
                 targetScroll -= NewUi::wheel() * ROW * 2.0f;
             }
             targetScroll = std::clamp(targetScroll, 0.0f, limit);
@@ -240,12 +248,12 @@ namespace LocalBindDialog {
                 UiState::keepAnimating();
             }
             float offset = UiRender::snapLayout(shownScroll);
-            UiRender::scissor(x, y, w, LIST_H);
-            bool live = NewUi::hit(x, y, w, LIST_H);
+            UiRender::scissor(x, y, w, listH);
+            bool live = NewUi::hit(x, y, w, listH);
             float cursor = y - offset;
             for (int i = 0; i < (int) results.size(); i++) {
                 const MusicSearch::Song& song = results[(size_t) i];
-                if (cursor + ROW >= y && cursor <= y + LIST_H) {
+                if (cursor + ROW >= y && cursor <= y + listH) {
                     std::string id = "local#bind#row#" + std::to_string(song.id);
                     bool on = chosenIndex == i;
                     bool hovered = live && NewUi::hit(x, cursor, w, ROW);
@@ -289,7 +297,7 @@ namespace LocalBindDialog {
                 }
                 cursor += ROW;
             }
-            if (status && cursor <= y + LIST_H) {
+            if (status && cursor <= y + listH) {
                 std::string text = !problem.empty() ? problem
                         : searching                 ? std::string("正在搜索")
                         : searched                  ? std::string("没有找到相关歌曲")
@@ -317,8 +325,9 @@ namespace LocalBindDialog {
                 search();
             }
             cy += Dialog::FIELD_H + Dialog::SPACE;
-            drawResults(left - 8.0f, cy, width + 16.0f);
-            cy += LIST_H;
+            float listH = bindListHeight();
+            drawResults(left - 8.0f, cy, width + 16.0f, listH);
+            cy += listH;
             Dialog::fit(cy);
             bool canConfirm = !searching && chosenIndex >= 0 && chosenIndex < (int) results.size();
             int pressed = Dialog::footer(
