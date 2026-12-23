@@ -352,7 +352,7 @@ namespace LyricsView {
         if (Lyrics::state() == Lyrics::State::Loading) {
             page.release();
             LyricsScroll::waiting(staged() ? x + w * 0.5f - m.size * 0.5f : x + LyricsScroll::PAD_X,
-                                  y + h * (staged() ? 0.48f : LyricsScroll::ANCHOR), alpha, clock, m);
+                                  y + h * (staged() ? 0.48f : LyricsScroll::anchorShare()), alpha, clock, m);
             return;
         }
         if (Lyrics::state() != Lyrics::State::Ready) {

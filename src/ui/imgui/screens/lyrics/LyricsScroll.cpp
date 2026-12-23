@@ -37,6 +37,8 @@ namespace LyricsScroll {
         constexpr float INACTIVE = 0.34f;
         constexpr float BROWSE = 0.6f;
         constexpr double LEAD_MS = 280.0;
+        constexpr float STIFFNESS = 150.0f;
+        constexpr float DAMPING = 21.5f;
         constexpr float IDLE_RETURN = 3.0f;
         constexpr float REBOUND_WAIT = 0.09f;
         constexpr float RUBBER_C = 0.55f;
@@ -1208,7 +1210,31 @@ namespace LyricsScroll {
             return parentActive || backActive || inSpan;
         }
 
-        int indexAt(double ms) {
+        int lineAt(double ms, bool spring) const {
+            return spring ? indexAt(ms) : latestAt(ms);
+        }
+
+        int latestAt(double ms) const {
+            int found = -1;
+            int foundStart = -1;
+            for (int i = 0; i < (int) items.size(); i++) {
+                const Item& item = items[(size_t) i];
+                if (item.credit) {
+                    break;
+                }
+                if (item.start > ms) {
+                    continue;
+                }
+                if (found < 0 || item.start > foundStart || (item.start == foundStart && !item.backing) ||
+                    (!item.backing && items[(size_t) found].backing)) {
+                    found = i;
+                    foundStart = item.start;
+                }
+            }
+            return found;
+        }
+
+        int indexAt(double ms) const {
             int activeIndex = -1;
             int activeStart = 0;
             int fallbackIndex = -1;
@@ -1382,9 +1408,10 @@ namespace LyricsScroll {
             clock += dt;
             bool offline = LyricsFeed::offline();
             auto options = LyricsAppearance::options();
-            bool animOn = offline || ThemeStyle::animations();
+            bool animOn = offline || !options.spring || ThemeStyle::animations();
             bool appleSpring = animOn && options.spring;
             bool compact = frame.compact;
+            const UiSpring::Params plainParams = UiSpring::Params::fromStiffness(STIFFNESS, DAMPING);
             const UiSpring::Params normalPosParams =
                     UiSpring::Params::fromResponse(compact ? 0.46f : 0.54f, compact ? 0.94f : 0.92f);
             const UiSpring::Params seekPosParams = UiSpring::Params::fromResponse(compact ? 0.36f : 0.42f, 0.96f);
@@ -1415,8 +1442,8 @@ namespace LyricsScroll {
             }
             bool synced = LyricsFeed::synced();
             double ms = LyricsFeed::position() * 1000.0;
-            int highlight = synced ? indexAt(ms) : -1;
-            int target = synced ? indexAt(ms + LEAD_MS) : -1;
+            int highlight = synced ? lineAt(ms, options.spring) : -1;
+            int target = synced ? lineAt(ms + LEAD_MS, options.spring) : -1;
             drawn = true;
             reveal = animOn ? ease(reveal, 1.0f, 5.0f, dt) : 1.0f;
 
@@ -1505,7 +1532,7 @@ namespace LyricsScroll {
                 scrollIndex = target;
             }
 
-            float anchor = synced ? (frame.anchor > 0.0f ? frame.anchor : h * ANCHOR) : m.padY * 2.0f;
+            float anchor = synced ? (frame.anchor > 0.0f ? frame.anchor : h * anchorShare()) : m.padY * 2.0f;
             float origin = synced && scrollIndex >= 0 ? offsets[(size_t) scrollIndex] : 0.0f;
             if (released && browsing && synced && heldIndex >= 0 && heldIndex < (int) items.size()) {
                 float moved = origin - offsets[(size_t) heldIndex];
@@ -1642,7 +1669,7 @@ namespace LyricsScroll {
                 browseSpring.snap(browseShown);
             }
 
-            if (!placed || !appleSpring) {
+            if (!placed || !animOn) {
                 for (size_t i = 0; i < items.size(); i++) {
                     float goal = anchor + offsets[i] - origin;
                     items[i].goal = goal;
@@ -1651,6 +1678,18 @@ namespace LyricsScroll {
                     items[i].delay = 0.0f;
                     items[i].fastSpring = false;
                     items[i].ySpring.snap(goal);
+                }
+            } else if (!appleSpring) {
+                for (size_t i = 0; i < items.size(); i++) {
+                    float goal = anchor + offsets[i] - origin;
+                    items[i].goal = goal;
+                    items[i].targetGoal = goal;
+                    items[i].pendingGoal = goal;
+                    items[i].delay = 0.0f;
+                    items[i].fastSpring = false;
+                    if (items[i].ySpring.step(goal, plainParams, dt)) {
+                        moving = true;
+                    }
                 }
             } else {
                 bool indexChanged = synced && scrollIndex != prevScrollIndex && scrollIndex >= 0;
@@ -2287,6 +2326,10 @@ namespace LyricsScroll {
         m.noteRowH = m.noteSize * 1.5f;
         m.noteGap = m.size * 0.06f;
         return m;
+    }
+
+    float anchorShare() {
+        return LyricsAppearance::options().spring ? SPRING_ANCHOR : ANCHOR;
     }
 
     bool translationOn() {

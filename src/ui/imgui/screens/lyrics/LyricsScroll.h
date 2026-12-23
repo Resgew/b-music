@@ -5,7 +5,8 @@
 namespace LyricsScroll {
 
     constexpr float PAD_X = 16.0f;
-    constexpr float ANCHOR = 0.26f;
+    constexpr float ANCHOR = 0.34f;
+    constexpr float SPRING_ANCHOR = 0.26f;
 
     struct Metrics {
         float size = 32.0f;
@@ -48,6 +49,7 @@ namespace LyricsScroll {
     };
 
     Metrics metricsFor(float width);
+    float anchorShare();
     bool translationOn();
     void setTranslation(bool on);
     void waiting(float left, float cy, float alpha, float clock, const Metrics& m);
