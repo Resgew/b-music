@@ -5,7 +5,7 @@
 namespace LyricsScroll {
 
     constexpr float PAD_X = 16.0f;
-    constexpr float ANCHOR = 0.34f;
+    constexpr float ANCHOR = 0.26f;
 
     struct Metrics {
         float size = 32.0f;
@@ -38,6 +38,7 @@ namespace LyricsScroll {
         float delta = 0.0f;
         bool blocked = false;
         bool covered = false;
+        bool compact = false;
     };
 
     struct Result {

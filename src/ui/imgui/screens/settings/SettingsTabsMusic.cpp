@@ -117,6 +117,9 @@ namespace SettingsScreen::detail {
             if (sv == "lyricFocusBlur") {
                 return "聚焦 模糊 高亮 focus blur";
             }
+            if (sv == "lyricFoldBacking") {
+                return "副歌词 和声 背景人声 折叠 展开 实验性 backing vocal fold experimental ttml amll";
+            }
             if (sv == "lyricCoverSpring") {
                 return "封面 缩放 动画 cover spring";
             }
