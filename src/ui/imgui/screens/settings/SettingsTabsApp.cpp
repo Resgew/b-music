@@ -444,6 +444,7 @@ namespace SettingsScreen::detail {
                 y += Page::ROW_H;
             }
         }
+
         void uiFontRow(float rowY, bool blocked) {
             Page::label("界面字体", rowY);
             const std::string choose = "选择";

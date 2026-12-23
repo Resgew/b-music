@@ -378,6 +378,14 @@ namespace Covers {
         return found->second.state == State::Ready ? found->second.id : fallbackTexture(url, true, bucketW);
     }
 
+    bool ready(const std::string& source, int pixels) {
+        if (texture(source, pixels) == 0) {
+            return false;
+        }
+        auto found = entries.find(keyOf(CoverCache::canonical(source), bucketSize(pixels)));
+        return found != entries.end() && found->second.state == State::Ready;
+    }
+
     Ambient ambient(const std::string& source) {
         Ambient out;
         if (source.empty()) {

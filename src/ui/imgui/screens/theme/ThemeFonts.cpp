@@ -17,6 +17,7 @@ namespace ThemeFonts {
         Choice lastUser;
         Choice chosenUser;
         bool userRestored = false;
+        bool userSuspended = false;
         float lastScale = -1.0f;
         bool synced = false;
 
@@ -95,6 +96,10 @@ namespace ThemeFonts {
         Config::save();
     }
 
+    void suspendUserFont(bool on) {
+        userSuspended = on;
+    }
+
     std::string userFontLabel() {
         Choice choice = userFont();
         if (choice.file.empty()) {
@@ -107,11 +112,12 @@ namespace ThemeFonts {
         restoreUser();
         const ThemePaintSpec::Spec& spec = ThemePaintSpec::current();
         float scale = userScale();
-        if (!synced || scale != lastScale || chosenUser != lastUser ||
+        const Choice user = userSuspended ? Choice() : chosenUser;
+        if (!synced || scale != lastScale || user != lastUser ||
             !std::equal(std::begin(last), std::end(last), std::begin(spec.fonts))) {
             synced = true;
             lastScale = scale;
-            lastUser = chosenUser;
+            lastUser = user;
             std::copy(std::begin(spec.fonts), std::end(spec.fonts), std::begin(last));
             UiFont::FontSet set;
             set.scale = scale;
@@ -152,11 +158,11 @@ namespace ThemeFonts {
                     }
                 }
             }
-            if (!chosenUser.file.empty()) {
-                set.roles[0] = makeUserChoice(chosenUser.file, chosenUser.face, chosenUser.weight);
-                const std::string& boldFile = chosenUser.boldFile.empty() ? chosenUser.file : chosenUser.boldFile;
-                int boldFace = chosenUser.boldFile.empty() ? chosenUser.face : chosenUser.boldFace;
-                int boldWeight = chosenUser.boldFile.empty() ? chosenUser.weight : chosenUser.boldWeight;
+            if (!user.file.empty()) {
+                set.roles[0] = makeUserChoice(user.file, user.face, user.weight);
+                const std::string& boldFile = user.boldFile.empty() ? user.file : user.boldFile;
+                int boldFace = user.boldFile.empty() ? user.face : user.boldFace;
+                int boldWeight = user.boldFile.empty() ? user.weight : user.boldWeight;
                 UiFont::FontChoice bold = makeUserChoice(boldFile, boldFace, boldWeight);
                 set.roles[1] = bold;
                 set.roles[2] = bold;

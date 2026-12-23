@@ -172,6 +172,10 @@ namespace TaskbarControls {
             return DefWindowProcW(hwnd, msg, wParam, lParam);
         }
 
+        void allowElevated(HWND hwnd, UINT msg) {
+            ChangeWindowMessageFilterEx(hwnd, msg, MSGFLT_ALLOW, nullptr);
+        }
+
         HWND createProxy() {
             WNDCLASSW wc{};
             wc.lpfnWndProc = proxyProc;
@@ -188,6 +192,10 @@ namespace TaskbarControls {
                                        WS_POPUP, 0, 0, rect.right, rect.bottom, nullptr, nullptr, wc.hInstance, nullptr);
             if (!tab) {
                 return nullptr;
+            }
+            for (UINT msg : {(UINT) WM_DWMSENDICONICTHUMBNAIL, (UINT) WM_ACTIVATE, (UINT) WM_CLOSE,
+                             (UINT) WM_SYSCOMMAND, (UINT) WM_COMMAND}) {
+                allowElevated(tab, msg);
             }
             for (int icon : {ICON_SMALL, ICON_BIG}) {
                 SendMessageW(tab, WM_SETICON, icon, SendMessageW(host, WM_GETICON, icon, 0));
@@ -344,6 +352,8 @@ namespace TaskbarControls {
         iconSize = std::max(16, (int) GetSystemMetrics(SM_CXSMICON));
         comReady = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
         buttonCreated = RegisterWindowMessageW(L"TaskbarButtonCreated");
+        allowElevated(host, buttonCreated);
+        allowElevated(host, WM_COMMAND);
         ITaskbarList4* made = nullptr;
         if (SUCCEEDED(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&made))) &&
             made != nullptr && SUCCEEDED(made->HrInit())) {

@@ -37,8 +37,6 @@ namespace LyricsScroll {
         constexpr float INACTIVE = 0.34f;
         constexpr float BROWSE = 0.6f;
         constexpr double LEAD_MS = 280.0;
-        constexpr float STIFFNESS = 150.0f;
-        constexpr float DAMPING = 21.5f;
         constexpr float IDLE_RETURN = 3.0f;
         constexpr float REBOUND_WAIT = 0.09f;
         constexpr float RUBBER_C = 0.55f;
@@ -353,8 +351,7 @@ namespace LyricsScroll {
             return !item.backing || backingAlphaOf(item) > 0.003f;
         }
 
-        float backingFoldScaleOf(const Item& item, bool appleSpring) {
-            (void) appleSpring;
+        float backingFoldScaleOf(const Item& item) {
             if (!item.backing || item.shown >= 0.999f) {
                 return 1.0f;
             }
@@ -862,7 +859,7 @@ namespace LyricsScroll {
             selection = {};
         }
 
-        std::vector<VisualRow> collectVisualRows(float x, float y, float w, const Metrics& m, bool appleSpring) {
+        std::vector<VisualRow> collectVisualRows(float x, float y, float w, const Metrics& m) {
             std::vector<VisualRow> out;
             float left = x + PAD_X;
             auto append = [&](int itemIndex, bool isExtra, const Item& item, const std::vector<Row>& rows, float rowH,
@@ -872,7 +869,7 @@ namespace LyricsScroll {
                 float top = baseTop + backingSlideOf(item, m);
                 bool clipped = item.backing && item.shown < 0.999f;
                 float clipBottom = baseTop + item.height * item.shown;
-                float scale = drawScaleOf(item) * backingFoldScaleOf(item, appleSpring);
+                float scale = drawScaleOf(item) * backingFoldScaleOf(item);
                 bool scaled = std::fabs(scale - 1.0f) >= 0.001f;
                 float pivotX = item.right ? (x + w - PAD_X) : left;
                 float pivotY = top + item.height * 0.5f;
@@ -1385,10 +1382,9 @@ namespace LyricsScroll {
             clock += dt;
             bool offline = LyricsFeed::offline();
             auto options = LyricsAppearance::options();
-            bool animOn = ThemeStyle::animations();
+            bool animOn = offline || ThemeStyle::animations();
             bool appleSpring = animOn && options.spring;
             bool compact = frame.compact;
-            const UiSpring::Params legacyParams = UiSpring::Params::fromStiffness(STIFFNESS, DAMPING);
             const UiSpring::Params normalPosParams =
                     UiSpring::Params::fromResponse(compact ? 0.46f : 0.54f, compact ? 0.94f : 0.92f);
             const UiSpring::Params seekPosParams = UiSpring::Params::fromResponse(compact ? 0.36f : 0.42f, 0.96f);
@@ -1550,11 +1546,10 @@ namespace LyricsScroll {
                     browse -= (EDGE_SCROLL_BASE + over * EDGE_SCROLL_GAIN) * dt;
                 }
             }
-            bool menuOpenNow = !offline && NewUi::menuOwner == LYRIC_MENU;
-            if (!menuOpenNow && !offline) {
+            menuOpen = !offline && NewUi::menuOwner == LYRIC_MENU;
+            if (!menuOpen && !offline) {
                 menuLine = -1;
             }
-            menuOpen = menuOpenNow;
             float minBrowse = std::min(h * 0.5f - (anchor + contentHeight - origin), 0.0f);
             float maxBrowse = std::max(h * 0.5f - anchor + origin, 0.0f);
             float rubberDim = compact ? std::max(120.0f, h * 0.65f) : h;
@@ -1647,7 +1642,7 @@ namespace LyricsScroll {
                 browseSpring.snap(browseShown);
             }
 
-            if (!placed || !animOn) {
+            if (!placed || !appleSpring) {
                 for (size_t i = 0; i < items.size(); i++) {
                     float goal = anchor + offsets[i] - origin;
                     items[i].goal = goal;
@@ -1656,18 +1651,6 @@ namespace LyricsScroll {
                     items[i].delay = 0.0f;
                     items[i].fastSpring = false;
                     items[i].ySpring.snap(goal);
-                }
-            } else if (!appleSpring) {
-                for (size_t i = 0; i < items.size(); i++) {
-                    float goal = anchor + offsets[i] - origin;
-                    items[i].goal = goal;
-                    items[i].targetGoal = goal;
-                    items[i].pendingGoal = goal;
-                    items[i].delay = 0.0f;
-                    items[i].fastSpring = false;
-                    if (items[i].ySpring.step(goal, legacyParams, dt)) {
-                        moving = true;
-                    }
                 }
             } else {
                 bool indexChanged = synced && scrollIndex != prevScrollIndex && scrollIndex >= 0;
@@ -1702,7 +1685,7 @@ namespace LyricsScroll {
                                     rank++;
                                 }
                                 lastGroup = g;
-                                float rawDelay = largeJump ? (float) rank * seekCascadeStep : (float) rank * cascadeStep;
+                                float rawDelay = (float) rank * (largeJump ? seekCascadeStep : cascadeStep);
                                 newDelays[(size_t) i] = std::min(largeJump ? SEEK_CASCADE_MAX : cascadeMax, rawDelay);
                             }
                         } else {
@@ -1712,7 +1695,7 @@ namespace LyricsScroll {
                                     rank++;
                                 }
                                 lastGroup = g;
-                                float rawDelay = largeJump ? (float) rank * seekCascadeStep : (float) rank * cascadeStep;
+                                float rawDelay = (float) rank * (largeJump ? seekCascadeStep : cascadeStep);
                                 newDelays[(size_t) i] = std::min(largeJump ? SEEK_CASCADE_MAX : cascadeMax, rawDelay);
                             }
                         }
@@ -1835,15 +1818,15 @@ namespace LyricsScroll {
                 float baseTop = y + item.ySpring.value + browseShown;
                 float top = baseTop + backingSlideOf(item, m);
                 float span = item.interlude ? item.height * item.shown : item.height;
-                float drawScale = item.interlude ? 1.0f : drawScaleOf(item) * backingFoldScaleOf(item, appleSpring);
+                float drawScale = item.interlude ? 1.0f : drawScaleOf(item) * backingFoldScaleOf(item);
                 ScaledBounds sb = clippedBoundsOf(item, x, w, baseTop, top, span, drawScale);
                 bool visible = sb.y1 >= viewTop - m.rowH && sb.y0 <= viewBottom + m.rowH;
                 float fade = edgeFade(sb.y0, sb.y1, viewTop, viewBottom) * fadeIn;
                 float padY = item.backing ? m.backPadY * item.shown : m.padY;
                 float hitTop = std::max(viewTop, sb.y0 - padY);
                 float hitBottom = std::min(viewBottom, sb.y1 + padY);
-                bool over = visible && fade > 0.002f && !blocked && !covered && !item.credit && (sb.y1 - sb.y0) > 1.0f &&
-                        hitBottom > hitTop && NewUi::hit(x, hitTop, w, hitBottom - hitTop);
+                bool over = visible && fade > 0.002f && !blocked && !covered && !item.credit &&
+                        sb.y1 - sb.y0 > 1.0f && hitBottom > hitTop && NewUi::hit(x, hitTop, w, hitBottom - hitTop);
                 if (over) {
                     hovered = (int) i;
                 }
@@ -1853,7 +1836,7 @@ namespace LyricsScroll {
                 if (blocked) {
                     clearSelection();
                 } else {
-                    visualRows = collectVisualRows(x, y, w, m, appleSpring);
+                    visualRows = collectVisualRows(x, y, w, m);
                     if (selection.pressing && NewUi::touchScrolling()) {
                         clearSelection();
                     }
@@ -2041,7 +2024,7 @@ namespace LyricsScroll {
                     item.pressSpring.snap(1.0f);
                     continue;
                 }
-                float prevScale = item.interlude ? 1.0f : drawScaleOf(item) * backingFoldScaleOf(item, appleSpring);
+                float prevScale = item.interlude ? 1.0f : drawScaleOf(item) * backingFoldScaleOf(item);
                 ScaledBounds hitBounds = clippedBoundsOf(item, x, w, baseTop, top, span, prevScale);
                 bool visible = hitBounds.y1 >= viewTop - m.rowH && hitBounds.y0 <= viewBottom + m.rowH;
                 float fade = edgeFade(hitBounds.y0, hitBounds.y1, viewTop, viewBottom) * fadeIn;
@@ -2064,7 +2047,8 @@ namespace LyricsScroll {
                     const Item& parent = items[(size_t) item.owner];
                     bool parentSung = synced && parent.duration > 0 && ms >= (double) parent.start &&
                             ms < (double) parent.start + (double) parent.duration;
-                    bool parentSameStart = synced && highlight >= 0 && items[(size_t) highlight].start == parent.start &&
+                    bool parentSameStart = synced && highlight >= 0 &&
+                            items[(size_t) highlight].start == parent.start &&
                             (parent.duration <= 0 || ms < (double) parent.start + (double) parent.duration);
                     parentFocused = item.owner == highlight || parentSung || parentSameStart;
                 }
@@ -2110,7 +2094,7 @@ namespace LyricsScroll {
                 if (!visible || fadeIn <= 0.002f) {
                     continue;
                 }
-                float drawScale = item.interlude ? 1.0f : drawScaleOf(item) * backingFoldScaleOf(item, appleSpring);
+                float drawScale = item.interlude ? 1.0f : drawScaleOf(item) * backingFoldScaleOf(item);
                 float pivotX = item.right ? (x + w - PAD_X) : left;
                 float pivotY = top + span * 0.5f;
                 lineShift = (item.ySpring.value - item.targetGoal) + (browseShown - browseTarget);

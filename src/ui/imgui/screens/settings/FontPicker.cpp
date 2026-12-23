@@ -90,6 +90,7 @@ namespace FontPicker {
             font.face = picked.face;
             font.weight = picked.weight;
             UiFont::requestLyricFont(UiFont::LYRIC_PREVIEW, font);
+            ThemeFonts::suspendUserFont(uiMode && picked.file.empty());
         }
 
         void rebuild(const std::string& query) {
@@ -354,6 +355,7 @@ namespace FontPicker {
 
         void closed() {
             UiFont::requestLyricFont(UiFont::LYRIC_PREVIEW, UiFont::LyricFont());
+            ThemeFonts::suspendUserFont(false);
             if (UiInput::isFocused(FIND)) {
                 UiInput::focused.clear();
             }

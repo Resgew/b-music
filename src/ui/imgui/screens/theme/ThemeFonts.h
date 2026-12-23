@@ -22,5 +22,6 @@ namespace ThemeFonts {
     void setUserScale(float scale);
     Choice userFont();
     void setUserFont(const Choice& choice);
+    void suspendUserFont(bool on);
     std::string userFontLabel();
 }

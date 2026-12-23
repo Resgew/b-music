@@ -715,7 +715,7 @@ namespace LyricsExport {
                 return true;
             }
             bool art = Covers::ambient(work.song.cover).base != 0;
-            bool image = work.options.motion || Covers::texture(work.song.cover, coverPixels(work)) != 0;
+            bool image = work.options.motion || Covers::ready(work.song.cover, coverPixels(work));
             return art && image;
         }
 

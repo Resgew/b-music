@@ -198,7 +198,7 @@ namespace MusicGrid {
         int cols = columns(w, wide);
         float cellW = cellWidth(w, cols);
         float rowH = rowHeight(cellW, wide);
-        GridMotion& motion = gridMotions[id];
+        GridMotion& motion = gridMotions[wide ? id + "#wide" : id];
         long long nowFrame = NewUi::frameCounter;
         bool fresh = motion.frame == 0 || nowFrame - motion.frame > 2;
         if (fresh) {

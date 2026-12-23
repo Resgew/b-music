@@ -19,6 +19,7 @@ namespace Covers {
 
     uint32_t texture(const std::string& url, int pixels);
     uint32_t texture(const std::string& url, int width, int height);
+    bool ready(const std::string& url, int pixels);
     uint32_t tint(const std::string& url, int pixels);
     Ambient ambient(const std::string& url);
     void poll();
