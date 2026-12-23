@@ -209,12 +209,24 @@ namespace Page {
         return false;
     }
 
-    void label(const std::string& text, float y) {
+    float labelX() {
+        return columnLeft() + 16.0f;
+    }
+
+    void label(const std::string& text, float y, float maxWidth, bool blocked) {
         if (revealRow(text, y)) {
             return;
         }
-        UiRender::textY(text, columnLeft() + 16.0f, y, ROW_H, UiTheme::textPrimary(), UiFont::MEDIUM,
-                        UiWidgets::TEXT_CONTROL);
+        float x = labelX();
+        if (maxWidth >= 0.0f && UiFont::width(text, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) > maxWidth) {
+            std::string shown = UiFont::fitEnd(text, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, maxWidth);
+            UiRender::textY(shown, x, y, ROW_H, UiTheme::textPrimary(), UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
+            if (!blocked && NewUi::hit(x, y, maxWidth, ROW_H)) {
+                tooltip(text, x, y, maxWidth, ROW_H);
+            }
+            return;
+        }
+        UiRender::textY(text, x, y, ROW_H, UiTheme::textPrimary(), UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
     }
 
     float MemberBadge::width(bool compact) const {

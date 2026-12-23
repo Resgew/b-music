@@ -221,10 +221,6 @@ namespace SettingsScreen::detail {
                 Page::tooltip(detected, textX, y, textW, Page::ROW_H);
             }
         }
-
-        float fileSelectWidth() {
-            return std::clamp(Page::controlRight() - afterLabel("音乐命名格式"), 0.0f, SELECT_W);
-        }
     }
 
     std::vector<Group> playbackGroups() {
@@ -232,13 +228,10 @@ namespace SettingsScreen::detail {
                 {"playback.audio", "音频",
                  [] {
                      return std::vector<Row>{
-                             Row::custom(
+                             Row::customSelect(
                                      "settings#quality", "播放音质", "音质 码率 无损 音质和设备 quality bitrate",
-                                     [](float y, bool blocked) {
-                                         Page::label("播放音质", y);
-                                         qualitySelect(false, y, blocked, DEVICE_W);
-                                     },
-                                     RowKind::Select),
+                                     [](float y, bool blocked, float w) { qualitySelect(false, y, blocked, w); },
+                                     DEVICE_W),
                              Row::select(
                                      "settings#output", "输出设备",
                                      [] {
@@ -297,23 +290,12 @@ namespace SettingsScreen::detail {
                 {"playback.source", "音源",
                  [] {
                      return std::vector<Row>{
-                             Row::custom(
+                             Row::customSelect(
                                      SOURCES_ID, "自定义其他音源", "音源 优先级 排序 酷我 Kuwo GDStudio Toubiec source",
-                                     [](float y, bool blocked) {
-                                         const std::string label = "自定义其他音源";
-                                         bool enabled = Player::unblock();
-                                         float alpha = UiRender::alphaMul;
-                                         if (!enabled) {
-                                             UiRender::alphaMul *= 0.45f;
-                                         }
-                                         Page::label(label, y);
-                                         float width =
-                                                 std::clamp(Page::controlRight() - afterLabel(label), 0.0f, 210.0f);
-                                         select(SOURCES_ID, std::make_shared<SourceChoice>(), y, blocked || !enabled,
-                                                width);
-                                         UiRender::alphaMul = alpha;
+                                     [](float y, bool blocked, float w) {
+                                         select(SOURCES_ID, std::make_shared<SourceChoice>(), y, blocked, w);
                                      },
-                                     RowKind::Select),
+                                     210.0f, Player::unblock),
                              Row::toggle(
                                      "settings#unblock", "无版权和试听歌曲使用其他音源",
                                      [] { return Player::unblock(); }, [](bool on) { Player::setUnblock(on); },
@@ -491,44 +473,31 @@ namespace SettingsScreen::detail {
                 {"downloads.files", "文件",
                  [] {
                      return std::vector<Row>{
-                             Row::custom(
+                             Row::customSelect(
                                      "settings#downloadQuality", "下载音质", "下载 音质 码率 download quality",
-                                     [](float y, bool blocked) {
-                                         Page::label("下载音质", y);
-                                         qualitySelect(true, y, blocked, fileSelectWidth());
+                                     [](float y, bool blocked, float w) { qualitySelect(true, y, blocked, w); }),
+                             Row::select(
+                                     "settings#downloadNaming", "音乐命名格式",
+                                     [] {
+                                         return ModeBinding::mapped<Downloads::Naming>(
+                                                 "settings#downloadNaming", [] { return Downloads::naming(); },
+                                                 [](Downloads::Naming value) { Downloads::setNaming(value); },
+                                                 {{Downloads::Naming::Title, "歌曲名"},
+                                                  {Downloads::Naming::ArtistTitle, "歌手 - 歌曲名"},
+                                                  {Downloads::Naming::TitleArtist, "歌曲名 - 歌手"}});
                                      },
-                                     RowKind::Select),
-                             Row::custom(
-                                     "settings#downloadNaming", "音乐命名格式", "命名 文件名 歌手 歌曲名 naming",
-                                     [](float y, bool blocked) {
-                                         Page::label("音乐命名格式", y);
-                                         select("settings#downloadNaming",
-                                                ModeBinding::mapped<Downloads::Naming>(
-                                                        "settings#downloadNaming", [] { return Downloads::naming(); },
-                                                        [](Downloads::Naming value) { Downloads::setNaming(value); },
-                                                        {{Downloads::Naming::Title, "歌曲名"},
-                                                         {Downloads::Naming::ArtistTitle, "歌手 - 歌曲名"},
-                                                         {Downloads::Naming::TitleArtist, "歌曲名 - 歌手"}}),
-                                                y, blocked, fileSelectWidth());
+                                     "命名 文件名 歌手 歌曲名 naming"),
+                             Row::select(
+                                     "settings#downloadGrouping", "文件分类",
+                                     [] {
+                                         return ModeBinding::mapped<Downloads::Grouping>(
+                                                 "settings#downloadGrouping", [] { return Downloads::grouping(); },
+                                                 [](Downloads::Grouping value) { Downloads::setGrouping(value); },
+                                                 {{Downloads::Grouping::None, "关闭"},
+                                                  {Downloads::Grouping::Artist, "按歌手分"},
+                                                  {Downloads::Grouping::ArtistAlbum, "按歌手和专辑分"}});
                                      },
-                                     RowKind::Select),
-                             Row::custom(
-                                     "settings#downloadGrouping", "文件分类", "分类 文件夹 歌手 专辑 grouping",
-                                     [](float y, bool blocked) {
-                                         Page::label("文件分类", y);
-                                         select("settings#downloadGrouping",
-                                                ModeBinding::mapped<Downloads::Grouping>(
-                                                        "settings#downloadGrouping",
-                                                        [] { return Downloads::grouping(); },
-                                                        [](Downloads::Grouping value) {
-                                                            Downloads::setGrouping(value);
-                                                        },
-                                                        {{Downloads::Grouping::None, "关闭"},
-                                                         {Downloads::Grouping::Artist, "按歌手分"},
-                                                         {Downloads::Grouping::ArtistAlbum, "按歌手和专辑分"}}),
-                                                y, blocked, fileSelectWidth());
-                                     },
-                                     RowKind::Select),
+                                     "分类 文件夹 歌手 专辑 grouping"),
                      };
                  }},
                 {"downloads.location", "位置",

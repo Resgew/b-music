@@ -1,6 +1,7 @@
 #include "ui/imgui/screens/settings/SettingsSpec.h"
 #include "ui/imgui/screens/settings/SettingsScreenInternal.h"
 
+#include "ui/imgui/panel/UiRender.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
 #include "ui/imgui/screens/shell/Page.h"
 
@@ -40,17 +41,37 @@ namespace SettingsScreen::spec {
 
     Row Row::select(std::string id, std::string label, std::function<std::shared_ptr<Choice>()> choice,
                     std::string keywords, float width, std::function<bool()> visible) {
+        Row row = customSelect(
+                id, std::move(label), std::move(keywords),
+                [id, choice = std::move(choice)](float y, bool blocked, float w) {
+                    detail::select(id, choice(), y, blocked, w);
+                },
+                width);
+        row.visible = std::move(visible);
+        return row;
+    }
+
+    Row Row::customSelect(std::string id, std::string label, std::string keywords, SelectDraw draw, float width,
+                          std::function<bool()> enabled) {
         Row row;
         row.id = std::move(id);
-        row.label = std::move(label);
+        row.label = label;
         row.keywords = std::move(keywords);
         row.kind = RowKind::Select;
-        row.visible = std::move(visible);
-        std::string controlId = row.id;
-        std::string text = row.label;
-        row.draw = [controlId, text, choice = std::move(choice), width](float y, bool blocked) {
-            ::Page::label(text, y);
-            detail::select(controlId, choice(), y, blocked, width);
+        row.drawSelect = [label = std::move(label), draw = std::move(draw), width,
+                          enabled = std::move(enabled)](float y, bool blocked, float room) {
+            float fieldW = std::min(width, room);
+            float labelW = std::max(0.0f, ::Page::controlRight() - fieldW - detail::LABEL_GAP - ::Page::labelX());
+            bool off = enabled && !enabled();
+            float alpha = UiRender::alphaMul;
+            if (off) {
+                UiRender::alphaMul *= 0.45f;
+            }
+            ::Page::label(label, y, labelW, blocked);
+            if (fieldW >= 26.0f) {
+                draw(y, blocked || off, fieldW);
+            }
+            UiRender::alphaMul = alpha;
         };
         return row;
     }
@@ -122,6 +143,26 @@ namespace SettingsScreen::spec {
         std::stable_sort(out.begin(), out.end(),
                          [](const Row& a, const Row& b) { return order(a.kind) < order(b.kind); });
         return out;
+    }
+
+    void renderRows(const std::vector<Row>& rows, float y, bool blocked) {
+        constexpr float MIN_SELECT_W = 80.0f;
+        float available = std::max(0.0f, ::Page::controlRight() - ::Page::labelX());
+        float room = available;
+        for (const Row& row : rows) {
+            if (row.drawSelect) {
+                room = std::min(room, ::Page::controlRight() - detail::afterLabel(row.label));
+            }
+        }
+        room = std::max(room, std::min(MIN_SELECT_W, available));
+        for (const Row& row : rows) {
+            if (row.drawSelect) {
+                row.drawSelect(y, blocked, room);
+            } else if (row.draw) {
+                row.draw(y, blocked);
+            }
+            y += ::Page::ROW_H;
+        }
     }
 
     std::vector<SearchRow> searchRows(const std::vector<Page>& pages) {
@@ -222,13 +263,7 @@ namespace SettingsScreen::spec {
             if (item.group.custom) {
                 item.group.custom(y, blocked);
             } else {
-                float rowY = y;
-                for (const Row& row : item.rows) {
-                    if (row.draw) {
-                        row.draw(rowY, blocked);
-                    }
-                    rowY += ::Page::ROW_H;
-                }
+                renderRows(item.rows, y, blocked);
             }
             y += (float) item.count * ::Page::ROW_H + ::Page::GAP;
         }

@@ -31,7 +31,6 @@
 #include "ui/imgui/theme/ColorMath.h"
 #include "ui/imgui/value/Bind.h"
 #include "ui/imgui/widget/InputWidget.h"
-#include "ui/imgui/widget/SelectWidget.h"
 #include "ui/imgui/widget/SliderWidget.h"
 #include "ui/imgui/widget/SwatchWidget.h"
 #include "ui/imgui/widget/ToggleWidget.h"
@@ -50,7 +49,6 @@ namespace ThemeManager {
         constexpr float CARD_GAP = 14.0f;
         constexpr float CARD_PAD = 8.0f;
         constexpr float NAME_H = 22.0f;
-        constexpr float SELECT_W = 180.0f;
         constexpr float TRACK_W = 200.0f;
         constexpr float BAR_H = 4.0f;
         constexpr float HEADER_GAP = 12.0f;
@@ -102,13 +100,6 @@ namespace ThemeManager {
 
         std::vector<std::string> problemsOf(const std::string& id) {
             return id == ThemeRuntime::current() ? currentProblems() : ThemePreview::of(id).problems;
-        }
-
-        void select(const std::string& id, const std::shared_ptr<Choice>& choice, float rowY, bool blocked) {
-            SelectWidget widget(id, choice);
-            widget.bounds(Page::controlRight() - SELECT_W, rowY + Page::FIELD_Y, SELECT_W, Page::FIELD_H)
-                    .block(blocked);
-            widget.paint();
         }
 
         void toggle(const std::string& id, std::function<bool()> read, std::function<void(bool)> write, float rowY,
@@ -706,19 +697,6 @@ namespace ThemeManager {
                 widget.compactTrack(Page::controlRight() - TRACK_W, y + (Page::ROW_H - BAR_H) * 0.5f, TRACK_W);
                 widget.block(blocked);
                 widget.paint();
-            } else if (setting.type == "select") {
-                std::vector<std::string> options = setting.options;
-                select(id,
-                       std::make_shared<ModeBinding>(
-                               id,
-                               [name] {
-                                   nlohmann::json now = ThemeRuntime::settingValues();
-                                   auto it = now.find(name);
-                                   return it != now.end() && it->is_string() ? it->get<std::string>() : std::string();
-                               },
-                               [name](const std::string& picked) { ThemeRuntime::setSetting(name, picked); },
-                               [options] { return options; }),
-                       y, blocked);
             } else if (setting.type == "color") {
                 auto color = std::make_shared<ColorBinding>(
                         id,
