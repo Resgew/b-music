@@ -14,8 +14,53 @@ namespace ThemeFonts {
 
     namespace {
         ThemePaintSpec::FontSpec last[ThemePaintSpec::FONT_ROLES];
+        Choice lastUser;
+        Choice chosenUser;
+        bool userRestored = false;
         float lastScale = -1.0f;
         bool synced = false;
+
+        std::string text(const nlohmann::json& node, const char* key) {
+            auto found = node.find(key);
+            return found != node.end() && found->is_string() ? found->get<std::string>() : std::string();
+        }
+
+        int number(const nlohmann::json& node, const char* key) {
+            auto found = node.find(key);
+            return found != node.end() && found->is_number_integer() ? found->get<int>() : 0;
+        }
+
+        void restoreUser() {
+            if (userRestored) {
+                return;
+            }
+            userRestored = true;
+            const nlohmann::json& data = Config::data();
+            auto found = data.find("uiFont");
+            if (found == data.end() || !found->is_object()) {
+                return;
+            }
+            chosenUser.name = text(*found, "name");
+            chosenUser.style = text(*found, "style");
+            chosenUser.file = text(*found, "file");
+            chosenUser.face = number(*found, "face");
+            chosenUser.weight = number(*found, "weight");
+            chosenUser.boldFile = text(*found, "boldFile");
+            chosenUser.boldFace = number(*found, "boldFace");
+            chosenUser.boldWeight = number(*found, "boldWeight");
+            if (chosenUser.file.empty()) {
+                chosenUser = Choice();
+            }
+        }
+
+        UiFont::FontChoice makeUserChoice(const std::string& file, int face, int weight) {
+            UiFont::FontChoice choice;
+            choice.spec = file;
+            choice.face = face;
+            choice.weight = weight;
+            choice.key = "user:" + file + "#" + std::to_string(face) + "@" + std::to_string(weight);
+            return choice;
+        }
     }
 
     float userScale() {
@@ -30,12 +75,43 @@ namespace ThemeFonts {
         Config::save();
     }
 
+    Choice userFont() {
+        restoreUser();
+        return chosenUser;
+    }
+
+    void setUserFont(const Choice& choice) {
+        restoreUser();
+        chosenUser = choice.file.empty() ? Choice() : choice;
+        nlohmann::json& data = Config::data();
+        if (chosenUser.file.empty()) {
+            data.erase("uiFont");
+        } else {
+            data["uiFont"] = {{"name", chosenUser.name},         {"style", chosenUser.style},
+                              {"file", chosenUser.file},         {"face", chosenUser.face},
+                              {"weight", chosenUser.weight},     {"boldFile", chosenUser.boldFile},
+                              {"boldFace", chosenUser.boldFace}, {"boldWeight", chosenUser.boldWeight}};
+        }
+        Config::save();
+    }
+
+    std::string userFontLabel() {
+        Choice choice = userFont();
+        if (choice.file.empty()) {
+            return "默认";
+        }
+        return choice.style.empty() ? choice.name : choice.name + " " + choice.style;
+    }
+
     void sync() {
+        restoreUser();
         const ThemePaintSpec::Spec& spec = ThemePaintSpec::current();
         float scale = userScale();
-        if (!synced || scale != lastScale || !std::equal(std::begin(last), std::end(last), std::begin(spec.fonts))) {
+        if (!synced || scale != lastScale || chosenUser != lastUser ||
+            !std::equal(std::begin(last), std::end(last), std::begin(spec.fonts))) {
             synced = true;
             lastScale = scale;
+            lastUser = chosenUser;
             std::copy(std::begin(spec.fonts), std::end(spec.fonts), std::begin(last));
             UiFont::FontSet set;
             set.scale = scale;
@@ -75,6 +151,15 @@ namespace ThemeFonts {
                         break;
                     }
                 }
+            }
+            if (!chosenUser.file.empty()) {
+                set.roles[0] = makeUserChoice(chosenUser.file, chosenUser.face, chosenUser.weight);
+                const std::string& boldFile = chosenUser.boldFile.empty() ? chosenUser.file : chosenUser.boldFile;
+                int boldFace = chosenUser.boldFile.empty() ? chosenUser.face : chosenUser.boldFace;
+                int boldWeight = chosenUser.boldFile.empty() ? chosenUser.weight : chosenUser.boldWeight;
+                UiFont::FontChoice bold = makeUserChoice(boldFile, boldFace, boldWeight);
+                set.roles[1] = bold;
+                set.roles[2] = bold;
             }
             UiFont::request(set);
         }

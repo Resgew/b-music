@@ -211,7 +211,7 @@ namespace MusicRows {
         if (ms <= 0) {
             return std::string();
         }
-        std::time_t seconds = (std::time_t) (ms / 1000);
+        std::time_t seconds = (std::time_t)(ms / 1000);
         std::tm local{};
 #if defined(_WIN32)
         if (localtime_s(&local, &seconds) != 0) {
@@ -391,7 +391,8 @@ namespace MusicRows {
         if (count.empty()) {
             SvgIcon::draw(SvgIcon::Shape::Heart, cx, cy, iconSize, ink, liked);
         } else {
-            uint32_t label = liked ? ink : UiRender::mix(UiTheme::textSecondary(), UiTheme::textPrimary(), lit);
+            uint32_t labelRest = UiTheme::isLight() ? UiTheme::textMuted() : UiTheme::textSecondary();
+            uint32_t label = liked ? ink : UiRender::mix(labelRest, UiTheme::textPrimary(), lit);
             SvgIcon::draw(SvgIcon::Shape::Heart, cx, cy, iconSize, ink, liked, badgeOf(count, iconSize), label);
         }
         if (hovered) {
@@ -416,7 +417,8 @@ namespace MusicRows {
         if (count.empty()) {
             SvgIcon::draw(SvgIcon::Shape::Comment, cx, cy, iconSize, ink);
         } else {
-            uint32_t label = UiRender::mix(UiTheme::textSecondary(), UiTheme::textPrimary(), lit);
+            uint32_t labelRest = UiTheme::isLight() ? UiTheme::textMuted() : UiTheme::textSecondary();
+            uint32_t label = UiRender::mix(labelRest, UiTheme::textPrimary(), lit);
             SvgIcon::draw(SvgIcon::Shape::Comment, cx, cy, iconSize, ink, false, badgeOf(count, iconSize), label);
         }
         if (hovered) {

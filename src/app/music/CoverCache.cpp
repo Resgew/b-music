@@ -22,7 +22,7 @@ namespace CoverCache {
         using Clock = std::chrono::steady_clock;
         using Result = std::shared_ptr<const Image>;
         constexpr size_t MAX_BYTES = 8u << 20;
-        constexpr size_t MEMORY_LIMIT = 64u << 20;
+        constexpr size_t MEMORY_LIMIT = 16u << 20;
         constexpr size_t DISK_LIMIT = 512u << 20;
 
         struct Entry {
@@ -37,7 +37,7 @@ namespace CoverCache {
         size_t resident = 0;
 
         void trim() {
-            while (resident > MEMORY_LIMIT || entries.size() > 256) {
+            while (resident > MEMORY_LIMIT || entries.size() > 64) {
                 auto oldest = entries.end();
                 for (auto it = entries.begin(); it != entries.end(); ++it) {
                     if (!it->second.pending.valid() &&
@@ -214,8 +214,19 @@ namespace CoverCache {
             return url;
         }
 
+        int fetchBucket(int pixels) {
+            static constexpr int TIERS[] = {192, 384, 512, 800, 1200};
+            int wanted = std::max(64, pixels * 2);
+            for (int tier : TIERS) {
+                if (wanted <= tier) {
+                    return tier;
+                }
+            }
+            return 1200;
+        }
+
         std::string sized(const std::string& source, int pixels, int tall) {
-            int fetch = std::max(64, pixels * 3);
+            int fetch = fetchBucket(pixels);
             int fetchTall = tall > 0 ? std::max(1, fetch * tall / std::max(1, pixels)) : fetch;
             return address(source,
                            "imageView&thumbnail=" + std::to_string(fetch) + "y" + std::to_string(fetchTall) +

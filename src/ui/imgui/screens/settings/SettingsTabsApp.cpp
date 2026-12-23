@@ -18,6 +18,7 @@
 #include "ui/imgui/screens/player/MiniPlayer.h"
 #include "ui/imgui/screens/player/PlayerBar.h"
 #include "ui/imgui/screens/player/PlayerTools.h"
+#include "ui/imgui/screens/settings/FontPicker.h"
 #include "ui/imgui/screens/settings/ThemeManager.h"
 #include "ui/imgui/screens/shell/Appearance.h"
 #include "ui/imgui/screens/shell/Background.h"
@@ -176,7 +177,7 @@ namespace SettingsScreen::detail {
                                           UiTheme::border(UiTheme::outlineSoft()));
                     }
                     UiRender::textY(PLACE_NAMES[i], cursor + PLACE_PAD, top, PLACE_H,
-                                    active          ? UiTheme::textPrimary()
+                                    active            ? UiTheme::textPrimary()
                                             : hovered ? UiTheme::textSecondary()
                                                       : UiTheme::textMuted(),
                                     UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
@@ -433,6 +434,20 @@ namespace SettingsScreen::detail {
                 y += Page::ROW_H;
             }
         }
+        void uiFontRow(float rowY, bool blocked) {
+            Page::label("界面字体", rowY);
+            const std::string choose = "选择";
+            float w = Page::buttonWidth(choose);
+            float x = Page::controlRight() - w;
+            std::string text =
+                    UiFont::fitEnd(ThemeFonts::userFontLabel(), UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, WIDE_FIELD);
+            float textW = UiFont::width(text, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
+            UiRender::textLine(text, x - 10.0f - textW, rowY, Page::ROW_H, UiTheme::textMuted(), UiFont::MEDIUM,
+                               UiWidgets::TEXT_CONTROL);
+            if (Page::button("settings#uiFont", choose, x, rowY + Page::FIELD_Y, w, false, blocked, 0, Page::FIELD_H)) {
+                FontPicker::openUi();
+            }
+        }
     }
 
     void requestRevealTools() {
@@ -442,8 +457,7 @@ namespace SettingsScreen::detail {
 
     std::vector<Group> lookGroups() {
         return {
-                {"look.interface",
-                 "界面",
+                {"look.interface", "界面",
                  [] {
                      return std::vector<Row>{
                              Row::select(
@@ -471,6 +485,9 @@ namespace SettingsScreen::detail {
                                                  std::move(zooms));
                                      },
                                      "迷你 缩放 比例 大小 mini player zoom scale"),
+                             Row::custom(
+                                     "settings#uiFont", "界面字体", "界面字体 字体 自定义字体 font ui",
+                                     [](float y, bool blocked) { uiFontRow(y, blocked); }, RowKind::Select),
                              Row::select(
                                      "settings#themeFontScale", "界面字体大小",
                                      [] {
@@ -504,8 +521,7 @@ namespace SettingsScreen::detail {
                                      [](bool on) { Appearance::setUiSounds(on); }, "音效 声音 提示音 sound ui"),
                      };
                  }},
-                {"look.playerBar",
-                 "播放栏",
+                {"look.playerBar", "播放栏",
                  [] {
                      return std::vector<Row>{
                              Row::select(
@@ -523,30 +539,26 @@ namespace SettingsScreen::detail {
                              Row::toggle(
                                      "settings#barTint", "播放栏颜色跟随封面", [] { return PlayerBar::coverTint(); },
                                      [](bool on) { PlayerBar::setCoverTint(on); }, "颜色 封面 取色 tint cover"),
-                             Row::action("settings#resetTools", "恢复默认播放栏按钮", "恢复", Icon::REFRESH,
-                                         [] { PlayerTools::restore(); }, "顺序 tool reset"),
+                             Row::action(
+                                     "settings#resetTools", "恢复默认播放栏按钮", "恢复", Icon::REFRESH,
+                                     [] { PlayerTools::restore(); }, "顺序 tool reset"),
                      };
                  }},
-                {"look.themeMode",
-                 "主题模式",
+                {"look.themeMode", "主题模式",
                  [] {
                      return std::vector<Row>{
                              Row::custom(
                                      "settings#themeLight", "亮色主题", "亮色 浅色 主题 light theme",
-                                     [](float y, bool blocked) { systemThemeRow(false, y, blocked); },
-                                     RowKind::Select),
+                                     [](float y, bool blocked) { systemThemeRow(false, y, blocked); }, RowKind::Select),
                              Row::custom(
                                      "settings#themeDark", "暗色主题", "暗色 深色 主题 dark theme",
-                                     [](float y, bool blocked) { systemThemeRow(true, y, blocked); },
-                                     RowKind::Select),
-                             Row::toggle(
-                                     "settings#themeFollowSystem", "主题跟随系统", ThemeRuntime::followsSystem,
-                                     ThemeRuntime::setFollowSystem,
-                                     "主题 跟随系统 深色 浅色 亮色 暗色 system theme"),
+                                     [](float y, bool blocked) { systemThemeRow(true, y, blocked); }, RowKind::Select),
+                             Row::toggle("settings#themeFollowSystem", "主题跟随系统", ThemeRuntime::followsSystem,
+                                         ThemeRuntime::setFollowSystem,
+                                         "主题 跟随系统 深色 浅色 亮色 暗色 system theme"),
                      };
                  }},
-                {"look.themeColor",
-                 "主题配色",
+                {"look.themeColor", "主题配色",
                  [] {
                      return std::vector<Row>{
                              Row::custom(
@@ -554,8 +566,7 @@ namespace SettingsScreen::detail {
                                      [](float y, bool blocked) { accentRow(y, blocked); }, RowKind::Color),
                      };
                  }},
-                {"look.themeSettings",
-                 "主题设置",
+                {"look.themeSettings", "主题设置",
                  [] {
                      std::vector<Row> rows;
                      for (const ThemeSetting& setting : ThemeRuntime::settings()) {
@@ -578,8 +589,7 @@ namespace SettingsScreen::detail {
                      }
                      return rows;
                  }},
-                {"look.themeEffects",
-                 "主题效果",
+                {"look.themeEffects", "主题效果",
                  [] {
                      return std::vector<Row>{
                              Row::toggle(
@@ -587,31 +597,30 @@ namespace SettingsScreen::detail {
                                      [] { return ThemeRuntime::animationEnabled(); },
                                      [](bool on) { ThemeRuntime::setAnimationEnabled(on); },
                                      "主题 动画 特效 animation"),
-                             Row::custom("settings#themeShaders", "自定义着色器", "着色器 滤镜 效果 shader",
-                                         [](float y, bool blocked) { shaderRow(y, blocked); }, RowKind::Toggle),
+                             Row::custom(
+                                     "settings#themeShaders", "自定义着色器", "着色器 滤镜 效果 shader",
+                                     [](float y, bool blocked) { shaderRow(y, blocked); }, RowKind::Toggle),
                      };
                  }},
-                {"look.background",
-                 "背景",
+                {"look.background", "背景",
                  [] {
                      return std::vector<Row>{
-                             Row::custom("settings#backgroundFile", "背景图片", "背景 图片 壁纸 background wallpaper image",
-                                         backgroundRow),
+                             Row::custom("settings#backgroundFile", "背景图片",
+                                         "背景 图片 壁纸 background wallpaper image", backgroundRow),
                              Row::toggle(
-                                     "settings#background", "显示背景图片", [] { return Appearance::backgroundImage(); },
+                                     "settings#background", "显示背景图片",
+                                     [] { return Appearance::backgroundImage(); },
                                      [](bool on) { Appearance::setBackgroundImage(on); },
                                      "背景 图片 壁纸 background wallpaper image", Background::available),
                      };
                  }},
-                {"look.window",
-                 "窗口",
+                {"look.window", "窗口",
                  [] {
                      return std::vector<Row>{
                              Row::toggle(
                                      "settings#systemFrame", "使用系统窗口边框",
                                      [] { return Appearance::systemFrame(); },
-                                     [](bool on) { Appearance::setSystemFrame(on); },
-                                     "窗口 边框 标题栏 frame border"),
+                                     [](bool on) { Appearance::setSystemFrame(on); }, "窗口 边框 标题栏 frame border"),
                              Row::toggle(
                                      "settings#rememberWindow", "记住窗口大小",
                                      [] { return Appearance::rememberWindow(); },
@@ -619,8 +628,7 @@ namespace SettingsScreen::detail {
                                      "窗口 大小 记忆 remember window"),
                      };
                  }},
-                {"look.mini",
-                 "迷你模式",
+                {"look.mini", "迷你模式",
                  [] {
                      return std::vector<Row>{
                              Row::toggle(
@@ -646,12 +654,12 @@ namespace SettingsScreen::detail {
                                      RowKind::Toggle, MiniPlayer::canHideFromTaskbar),
                      };
                  }},
-                {"look.sidebar",
-                 "侧栏",
+                {"look.sidebar", "侧栏",
                  [] {
                      return std::vector<Row>{
-                             Row::select("settings#sidebar", "侧栏项目", [] { return std::make_shared<SidebarChoice>(); },
-                                         optionWords(*std::make_shared<SidebarChoice>(), "导航 显示 隐藏 sidebar")),
+                             Row::select(
+                                     "settings#sidebar", "侧栏项目", [] { return std::make_shared<SidebarChoice>(); },
+                                     optionWords(*std::make_shared<SidebarChoice>(), "导航 显示 隐藏 sidebar")),
                              Row::toggle(
                                      "settings#hideCommunity", "隐藏社区功能",
                                      [] { return Appearance::hideCommunity(); },
@@ -677,17 +685,16 @@ namespace SettingsScreen::detail {
 
     std::vector<Group> hotkeysGroups() {
         return {
-                {"hotkeys.global",
-                 "快捷键",
+                {"hotkeys.global", "快捷键",
                  [] {
                      return std::vector<Row>{
                              Row::toggle(
-                                     "settings#globalHotkeys", "启用全局快捷键", [] { return Hotkeys::globalEnabled(); },
-                                     [](bool on) { Hotkeys::setGlobalEnabled(on); },
-                                     "全局 快捷键 热键 global hotkey", Hotkeys::globalSupported),
+                                     "settings#globalHotkeys", "启用全局快捷键",
+                                     [] { return Hotkeys::globalEnabled(); },
+                                     [](bool on) { Hotkeys::setGlobalEnabled(on); }, "全局 快捷键 热键 global hotkey",
+                                     Hotkeys::globalSupported),
                              Row::custom(
-                                     "settings#mediaHotkeys", "使用系统媒体快捷键",
-                                     "媒体键 快捷键 系统 media keys",
+                                     "settings#mediaHotkeys", "使用系统媒体快捷键", "媒体键 快捷键 系统 media keys",
                                      [](float y, bool blocked) {
                                          const std::string mediaLabel = "使用系统媒体快捷键";
                                          Page::label(mediaLabel, y);
@@ -721,14 +728,12 @@ namespace SettingsScreen::detail {
                      }
                      return meta;
                  }},
-                {"hotkeys.reset",
-                 "恢复默认",
+                {"hotkeys.reset", "恢复默认",
                  [] {
                      return std::vector<Row>{
                              Row::action(
                                      "settings#resetHotkeys", "恢复默认快捷键", "恢复", Icon::REFRESH,
-                                     [] { Hotkeys::restoreDefaults(); },
-                                     "恢复 默认 快捷键 热键 reset hotkeys"),
+                                     [] { Hotkeys::restoreDefaults(); }, "恢复 默认 快捷键 热键 reset hotkeys"),
                      };
                  }},
         };
@@ -736,8 +741,7 @@ namespace SettingsScreen::detail {
 
     std::vector<Group> generalGroups() {
         return {
-                {"general.system",
-                 "系统集成",
+                {"general.system", "系统集成",
                  [] {
                      return std::vector<Row>{
                              Row::select(
@@ -756,19 +760,16 @@ namespace SettingsScreen::detail {
                                      "任务栏 程序坞 进度 桌面 dock taskbar progress"),
                      };
                  }},
-                {"general.network",
-                 "网络",
+                {"general.network", "网络",
                  [] {
                      return std::vector<Row>{
                              Row::toggle(
                                      "settings#systemProxy", "境外服务使用系统代理",
-                                     [] { return ProxyHttp::enabled(); },
-                                     [](bool on) { ProxyHttp::setEnabled(on); },
+                                     [] { return ProxyHttp::enabled(); }, [](bool on) { ProxyHttp::setEnabled(on); },
                                      "代理 网络 系统代理 境外 proxy network"),
                      };
                  }},
-                {"general.data",
-                 "数据",
+                {"general.data", "数据",
                  [] {
                      return std::vector<Row>{
                              Row::action(

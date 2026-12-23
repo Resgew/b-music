@@ -438,13 +438,29 @@ namespace UiFont {
     namespace {
         const int ROLE_FAMILIES[ROLE_COUNT] = {MEDIUM, BOLD, DISPLAY, MONO, CODE};
 
+        struct MappedFile {
+            const unsigned char* view = nullptr;
+            unsigned int size = 0;
+
+            ~MappedFile() {
+                if (view != nullptr) {
+#if defined(_WIN32)
+                    UnmapViewOfFile(view);
+#else
+                    munmap((void*) view, size);
+#endif
+                }
+            }
+        };
+
         struct Loaded {
             std::string key;
             ImFont* font = nullptr;
             std::shared_ptr<const std::string> data;
-            const unsigned char* mapped = nullptr;
-            unsigned int mappedSize = 0;
+            std::shared_ptr<MappedFile> mapped;
         };
+
+        std::unordered_map<std::string, std::weak_ptr<MappedFile>> mappedCache;
 
         ImFont* defaultFonts[FAMILY_COUNT] = {};
         std::vector<Loaded> themeFonts;
@@ -561,7 +577,7 @@ namespace UiFont {
         if (file < 0) {
             return nullptr;
         }
-        struct stat info{};
+        struct stat info {};
         if (fstat(file, &info) != 0 || info.st_size < 100 || info.st_size > 0x7FFFFFFF) {
             close(file);
             return nullptr;
@@ -777,8 +793,8 @@ namespace UiFont {
         config.FontLoaderData = nullptr;
         config.FontDataOwnedByAtlas = false;
 #ifdef IMGUI_ENABLE_FREETYPE
-        config.FontLoaderFlags &= ~(unsigned int) (ImGuiFreeTypeLoaderFlags_SubpixelRGB |
-                                                   ImGuiFreeTypeLoaderFlags_SubpixelBGR);
+        config.FontLoaderFlags &=
+                ~(unsigned int) (ImGuiFreeTypeLoaderFlags_SubpixelRGB | ImGuiFreeTypeLoaderFlags_SubpixelBGR);
 #endif
         config.Flags |= ImFontFlags_NoLoadError;
         ImFont* twin = ImGui::GetIO().Fonts->AddFont(&config);
@@ -1277,13 +1293,17 @@ namespace UiFont {
         if (placed.empty() || tex == nullptr || tex->Pixels == nullptr || tex->Format != ImTextureFormat_RGBA32) {
             return out;
         }
+        bool lcd = activeSubpixel != SUBPIXEL_OFF && subpixelFont(run.font);
+        auto coverage = [lcd](const unsigned char* pixel) -> unsigned char {
+            return lcd ? (unsigned char) (((int) pixel[0] + (int) pixel[1] + (int) pixel[2] + 1) / 3) : pixel[3];
+        };
         int left = placed[0].x, top = placed[0].y, right = left - 1, bottom = top - 1;
         bool any = false;
         for (const Placed& one : placed) {
             for (int row = 0; row < one.rect.h; row++) {
                 const unsigned char* pixels = (const unsigned char*) tex->GetPixelsAt(one.rect.x, one.rect.y + row);
                 for (int col = 0; col < one.rect.w; col++) {
-                    if (pixels[col * 4 + 3] == 0) {
+                    if (coverage(pixels + col * 4) == 0) {
                         continue;
                     }
                     int x = one.x + col;
@@ -1313,7 +1333,7 @@ namespace UiFont {
                 for (int col = 0; col < one.rect.w; col++) {
                     int x = one.x + col - left;
                     unsigned char& cell = out.alpha[(size_t) y * (size_t) out.width + (size_t) x];
-                    cell = std::max(cell, pixels[col * 4 + 3]);
+                    cell = std::max(cell, coverage(pixels + col * 4));
                 }
             }
         }
@@ -1581,15 +1601,24 @@ namespace UiFont {
         hasPending = true;
     }
 
-    static void unmap(const unsigned char* view, unsigned int size) {
-        if (view == nullptr) {
-            return;
+    static std::shared_ptr<MappedFile> mapShared(const std::string& path) {
+        auto found = mappedCache.find(path);
+        if (found != mappedCache.end()) {
+            if (auto existing = found->second.lock()) {
+                return existing;
+            }
+            mappedCache.erase(found);
         }
-#if defined(_WIN32)
-        UnmapViewOfFile(view);
-#else
-        munmap((void*) view, size);
-#endif
+        unsigned int size = 0;
+        const unsigned char* view = mapFile(path, size);
+        if (view == nullptr) {
+            return {};
+        }
+        auto handle = std::make_shared<MappedFile>();
+        handle->view = view;
+        handle->size = size;
+        mappedCache[path] = handle;
+        return handle;
     }
 
     static int namedInstance(const unsigned char* data, size_t size, int face, int weight) {
@@ -1672,20 +1701,20 @@ namespace UiFont {
         }
         bool absolute = file.size() > 1 && (file[1] == ':' || file[0] == '\\' || file[0] == '/');
         std::string path = absolute ? file : windowsFontsDir() + file;
-        entry.mapped = mapFile(path, entry.mappedSize);
-        if (entry.mapped == nullptr) {
+        entry.mapped = mapShared(path);
+        if (!entry.mapped) {
             return entry;
         }
-        config.FontNo = (ImU32) namedInstance(entry.mapped, entry.mappedSize, (int) config.FontNo, choice.weight);
+        config.FontNo =
+                (ImU32) namedInstance(entry.mapped->view, entry.mapped->size, (int) config.FontNo, choice.weight);
 #ifdef IMGUI_ENABLE_FREETYPE
         if (choice.weight > 0 && (config.FontNo >> 16) == 0) {
             config.FontLoaderFlags |= ImGuiFreeType::WeightFlag(choice.weight);
         }
 #endif
-        entry.font = atlas->AddFontFromMemoryTTF((void*) entry.mapped, (int) entry.mappedSize, 16.0f, &config);
+        entry.font = atlas->AddFontFromMemoryTTF((void*) entry.mapped->view, (int) entry.mapped->size, 16.0f, &config);
         if (entry.font == nullptr) {
-            unmap(entry.mapped, entry.mappedSize);
-            entry.mapped = nullptr;
+            entry.mapped.reset();
         }
         return entry;
     }
@@ -1695,8 +1724,7 @@ namespace UiFont {
             ImGui::GetIO().Fonts->RemoveFont(entry.font);
             entry.font = nullptr;
         }
-        unmap(entry.mapped, entry.mappedSize);
-        entry.mapped = nullptr;
+        entry.mapped.reset();
         entry.data.reset();
     }
 
@@ -1763,7 +1791,7 @@ namespace UiFont {
                 if (kept != themeFonts.end()) {
                     next.push_back(std::move(*kept));
                     kept->font = nullptr;
-                    kept->mapped = nullptr;
+                    kept->mapped.reset();
                 } else {
                     Loaded entry = loadChoice(choice);
                     if (entry.font == nullptr) {
@@ -1830,21 +1858,21 @@ namespace UiFont {
         config.Flags |= ImFontFlags_NoLoadError;
         config.FontDataOwnedByAtlas = false;
         snprintf(config.Name, sizeof(config.Name), "%s", entry.key.c_str());
-        entry.mapped = mapFile(font.file, entry.mappedSize);
-        if (entry.mapped == nullptr) {
+        entry.mapped = mapShared(font.file);
+        if (!entry.mapped) {
             return entry;
         }
-        config.FontNo = (ImU32) namedInstance(entry.mapped, entry.mappedSize, std::max(0, font.face), font.weight);
+        config.FontNo =
+                (ImU32) namedInstance(entry.mapped->view, entry.mapped->size, std::max(0, font.face), font.weight);
 #ifdef IMGUI_ENABLE_FREETYPE
         if (font.weight > 0 && (config.FontNo >> 16) == 0) {
             config.FontLoaderFlags |= ImGuiFreeType::WeightFlag(font.weight);
         }
 #endif
-        entry.font = ImGui::GetIO().Fonts->AddFontFromMemoryTTF((void*) entry.mapped, (int) entry.mappedSize, 16.0f,
-                                                                &config);
+        entry.font = ImGui::GetIO().Fonts->AddFontFromMemoryTTF((void*) entry.mapped->view, (int) entry.mapped->size,
+                                                                16.0f, &config);
         if (entry.font == nullptr) {
-            unmap(entry.mapped, entry.mappedSize);
-            entry.mapped = nullptr;
+            entry.mapped.reset();
         }
         return entry;
     }

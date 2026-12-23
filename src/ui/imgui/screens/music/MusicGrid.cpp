@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
 
 namespace MusicGrid {
 
@@ -33,6 +34,19 @@ namespace MusicGrid {
         constexpr float PERSON_H = 64.0f;
         constexpr float PERSON_AVATAR = 40.0f;
         constexpr float PERSON_PAD = 10.0f;
+        constexpr float REFLOW_DURATION = 0.22f;
+        constexpr float REFLOW_SHIFT = 14.0f;
+
+        struct GridMotion {
+            int cols = 0;
+            int fromCols = 0;
+            float lastW = 0.0f;
+            float fromW = 0.0f;
+            float progress = 1.0f;
+            long long frame = 0;
+        };
+
+        std::unordered_map<std::string, GridMotion> gridMotions;
 
         int personColumns(float width) {
             return std::max(1, (int) ((width + PERSON_GAP) / (PERSON_MIN + PERSON_GAP)));
@@ -184,18 +198,69 @@ namespace MusicGrid {
         int cols = columns(w, wide);
         float cellW = cellWidth(w, cols);
         float rowH = rowHeight(cellW, wide);
+        GridMotion& motion = gridMotions[id];
+        long long nowFrame = NewUi::frameCounter;
+        bool fresh = motion.frame == 0 || nowFrame - motion.frame > 2;
+        if (fresh) {
+            motion.cols = cols;
+            motion.fromCols = cols;
+            motion.lastW = cellW;
+            motion.fromW = cellW;
+            motion.progress = 1.0f;
+        } else if (cols != motion.cols) {
+            float curEase = 1.0f - std::pow(1.0f - motion.progress, 3.0f);
+            motion.fromW = motion.progress < 1.0f ? UiRender::lerp(motion.fromW, motion.lastW, curEase) : motion.lastW;
+            motion.fromCols = motion.cols;
+            motion.cols = cols;
+            motion.progress = 0.0f;
+        }
+        motion.lastW = cellW;
+        motion.frame = nowFrame;
+
+        bool animating = motion.progress < 1.0f && motion.fromCols > 0;
+        float ease = 1.0f;
+        if (animating) {
+            motion.progress = std::min(1.0f, motion.progress + UiRender::deltaTime() / REFLOW_DURATION);
+            float inv = 1.0f - motion.progress;
+            ease = 1.0f - inv * inv * inv;
+            if (motion.progress < 1.0f) {
+                UiState::keepAnimating();
+            } else {
+                animating = false;
+            }
+        }
+
+        float drawW = animating ? UiRender::lerp(motion.fromW, cellW, ease) : cellW;
         int clicked = -1;
         for (size_t i = 0; i < cards.size(); i++) {
             int row = (int) i / cols;
             int col = (int) i % cols;
-            float cellY = y + (float) row * rowH;
-            if (cellY + rowH < top || cellY > bottom) {
+            float targetY = y + (float) row * rowH;
+            if (targetY + rowH < top - REFLOW_SHIFT || targetY > bottom + REFLOW_SHIFT) {
                 continue;
             }
-            float cellX = x + (float) col * (cellW + GAP);
-            if (cell(id, cards[i], cellX, cellY, cellW, wide, blocked)) {
+            float targetX = x + (float) col * (cellW + GAP);
+            float drawX = targetX;
+            float drawY = targetY;
+            float cardAlpha = 1.0f;
+            if (animating) {
+                int oldRow = (int) i / motion.fromCols;
+                int oldCol = (int) i % motion.fromCols;
+                if (oldRow == row) {
+                    float oldX = x + (float) oldCol * (motion.fromW + GAP);
+                    drawX = UiRender::lerp(oldX, targetX, ease);
+                } else {
+                    float dir = oldRow > row ? 1.0f : -1.0f;
+                    drawY = targetY + dir * REFLOW_SHIFT * (1.0f - ease);
+                    cardAlpha = 0.25f + 0.75f * ease;
+                }
+            }
+            float savedAlpha = UiRender::alphaMul;
+            UiRender::alphaMul = savedAlpha * cardAlpha;
+            if (cell(id, cards[i], drawX, drawY, drawW, wide, blocked)) {
                 clicked = (int) i;
             }
+            UiRender::alphaMul = savedAlpha;
         }
         return clicked;
     }
