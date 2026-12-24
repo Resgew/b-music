@@ -1824,32 +1824,6 @@ namespace LyricsScroll {
                         item.fastSpring = false;
                     }
                 }
-                for (size_t i = 1; i < items.size(); i++) {
-                    const Item& prev = items[i - 1];
-                    Item& cur = items[i];
-                    if (prev.credit || cur.credit) {
-                        continue;
-                    }
-                    float prevSpan = (prev.interlude || prev.backing) ? prev.height * prev.shown : prev.height;
-                    float curSpan = (cur.interlude || cur.backing) ? cur.height * cur.shown : cur.height;
-                    if (prevSpan <= 2.0f || curSpan <= 2.0f) {
-                        continue;
-                    }
-                    float prevLocalTop = prev.ySpring.value + browseShown;
-                    float curLocalTop = cur.ySpring.value + browseShown;
-                    if (curLocalTop + curSpan < -m.rowH * 2.0f || prevLocalTop > h + m.rowH * 2.0f) {
-                        continue;
-                    }
-                    if (cur.targetGoal > prev.targetGoal) {
-                        float floorY = prev.ySpring.value + prevSpan - m.gap * 0.15f;
-                        if (cur.ySpring.value < floorY) {
-                            cur.ySpring.value = floorY;
-                            if (cur.ySpring.velocity < prev.ySpring.velocity) {
-                                cur.ySpring.velocity = prev.ySpring.velocity;
-                            }
-                        }
-                    }
-                }
             }
             if (placed && animOn && foldBacking) {
                 for (size_t i = 0; i < items.size(); i++) {
@@ -1864,6 +1838,47 @@ namespace LyricsScroll {
                     item.targetGoal = item.goal;
                     item.pendingGoal = item.goal;
                     item.delay = parent.delay;
+                }
+            }
+            if (placed && animOn) {
+                int prevVisible = -1;
+                for (size_t i = 0; i < items.size(); i++) {
+                    Item& cur = items[i];
+                    bool curFolded = (cur.interlude || cur.backing) && cur.shown <= 0.001f;
+                    if (curFolded) {
+                        continue;
+                    }
+                    float curSpan = (cur.interlude || cur.backing) ? cur.height * cur.shown : cur.height;
+                    if (prevVisible >= 0) {
+                        const Item& prev = items[(size_t) prevVisible];
+                        float prevSpan = (prev.interlude || prev.backing) ? prev.height * prev.shown : prev.height;
+                        float prevLocalTop = prev.ySpring.value + browseShown;
+                        float curLocalTop = cur.ySpring.value + browseShown;
+                        bool inWindow = curLocalTop + curSpan >= -m.rowH * 2.0f && prevLocalTop <= h + m.rowH * 2.0f;
+                        if (inWindow && cur.goal > prev.goal && prevSpan > 0.0f && curSpan > 0.0f &&
+                            (cur.credit || prev.backing || (prevSpan > 2.0f && curSpan > 2.0f))) {
+                            float minGap = -m.gap * 0.15f;
+                            if (prev.credit && cur.credit) {
+                                minGap = m.creditGap;
+                            } else if (!prev.credit && cur.credit) {
+                                minGap = m.gap * 0.8f;
+                            } else if (prev.backing) {
+                                minGap = 0.0f;
+                            }
+                            float floorY = prev.ySpring.value + prevSpan + minGap;
+                            if (cur.ySpring.value < floorY) {
+                                cur.ySpring.value = floorY;
+                                if (cur.ySpring.velocity < prev.ySpring.velocity) {
+                                    cur.ySpring.velocity = prev.ySpring.velocity;
+                                }
+                                if (cur.targetGoal < floorY && cur.goal > cur.targetGoal) {
+                                    cur.targetGoal = std::min(cur.goal, floorY);
+                                }
+                                moving = true;
+                            }
+                        }
+                    }
+                    prevVisible = (int) i;
                 }
             }
             prevScrollIndex = scrollIndex;
