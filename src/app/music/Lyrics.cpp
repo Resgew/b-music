@@ -123,6 +123,9 @@ namespace Lyrics {
             for (size_t i = 0; i + 1 < lines.size(); i++) {
                 const Line& line = lines[i];
                 int end = line.start + line.duration;
+                if (line.backgroundDuration > 0) {
+                    end = std::max(end, line.backgroundStart + line.backgroundDuration);
+                }
                 for (const Word& word : line.backgroundWords) {
                     end = std::max(end, word.start + word.duration);
                 }
@@ -634,6 +637,8 @@ namespace Lyrics {
                 line.roman = untag(trim(from.roman_lyric));
                 line.duet = from.duet;
                 line.background = trim(from.background_lyric);
+                line.backgroundStart = std::max(0, from.background_time);
+                line.backgroundDuration = std::max(0, from.background_duration);
                 line.backgroundTranslation = unrepeated(trim(from.background_translated_lyric));
                 for (const b_music_base_ncm::DynamicLyricWord& word : from.background_dynamic_lyric) {
                     if (word.word.empty()) {

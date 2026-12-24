@@ -1,388 +1,132 @@
 #include "app/music/TtmlLyrics.h"
 
+#define AMLL_PARSER_IMPLEMENTATION
+#include "amll_parser.hpp"
+
 #include <algorithm>
 #include <cctype>
-#include <cstdlib>
-#include <cstdint>
-#include <map>
+#include <iterator>
 #include <string>
-#include <utility>
+#include <vector>
 
 namespace TtmlLyrics {
 
     namespace {
-        constexpr int DEPTH_LIMIT = 64;
-
-        struct Node {
-            std::string name;
-            std::vector<std::pair<std::string, std::string>> attrs;
-            std::vector<Node> children;
-            std::string text;
-
-            bool element() const {
-                return !name.empty();
-            }
-
-            std::string attr(std::string_view key) const {
-                for (const auto& [qualified, value] : attrs) {
-                    std::string_view local = qualified;
-                    size_t colon = local.find(':');
-                    if (colon != std::string_view::npos) {
-                        local = local.substr(colon + 1);
-                    }
-                    if (local == key) {
-                        return value;
-                    }
-                }
-                return std::string();
-            }
-        };
-
-        void append(std::string& out, std::uint32_t code) {
-            if (code < 0x80) {
-                out += (char) code;
-            } else if (code < 0x800) {
-                out += (char) (0xC0 | (code >> 6));
-                out += (char) (0x80 | (code & 0x3F));
-            } else if (code < 0x10000) {
-                out += (char) (0xE0 | (code >> 12));
-                out += (char) (0x80 | ((code >> 6) & 0x3F));
-                out += (char) (0x80 | (code & 0x3F));
-            } else {
-                out += (char) (0xF0 | (code >> 18));
-                out += (char) (0x80 | ((code >> 12) & 0x3F));
-                out += (char) (0x80 | ((code >> 6) & 0x3F));
-                out += (char) (0x80 | (code & 0x3F));
-            }
-        }
-
-        std::string decode(std::string_view raw) {
+        std::string normalizeLang(const std::string& raw) {
             std::string out;
             out.reserve(raw.size());
-            size_t i = 0;
-            while (i < raw.size()) {
-                if (raw[i] != '&') {
-                    out += raw[i++];
-                    continue;
-                }
-                size_t end = raw.find(';', i);
-                if (end == std::string_view::npos || end - i > 12) {
-                    out += raw[i++];
-                    continue;
-                }
-                std::string_view entity = raw.substr(i + 1, end - i - 1);
-                if (entity == "amp") {
-                    out += '&';
-                } else if (entity == "lt") {
-                    out += '<';
-                } else if (entity == "gt") {
-                    out += '>';
-                } else if (entity == "quot") {
-                    out += '"';
-                } else if (entity == "apos") {
-                    out += '\'';
-                } else if (!entity.empty() && entity[0] == '#') {
-                    bool hex = entity.size() > 1 && (entity[1] == 'x' || entity[1] == 'X');
-                    std::string digits(entity.substr(hex ? 2 : 1));
-                    char* stop = nullptr;
-                    unsigned long code = std::strtoul(digits.c_str(), &stop, hex ? 16 : 10);
-                    if (stop != nullptr && *stop == '\0' && !digits.empty() && code > 0 && code < 0x110000) {
-                        append(out, (std::uint32_t) code);
-                    }
+            for (unsigned char c : raw) {
+                if (c == '_') {
+                    out.push_back('-');
                 } else {
-                    out.append(raw.substr(i, end - i + 1));
+                    out.push_back((char) std::tolower(c));
                 }
-                i = end + 1;
             }
             return out;
         }
 
-        class Reader {
-        public:
-            explicit Reader(std::string_view source) : text(source) {}
-
-            Node document() {
-                Node root;
-                root.name = "#document";
-                children(root, 0);
-                return root;
-            }
-
-        private:
-            std::string_view text;
-            size_t at = 0;
-
-            bool starts(std::string_view prefix) const {
-                return text.substr(at, prefix.size()) == prefix;
-            }
-
-            void skipPast(std::string_view marker) {
-                size_t found = text.find(marker, at);
-                at = found == std::string_view::npos ? text.size() : found + marker.size();
-            }
-
-            void spaces() {
-                while (at < text.size() && std::isspace((unsigned char) text[at]) != 0) {
-                    at++;
-                }
-            }
-
-            std::string name() {
-                size_t start = at;
-                while (at < text.size() && std::isspace((unsigned char) text[at]) == 0 && text[at] != '>' &&
-                       text[at] != '/' && text[at] != '=') {
-                    at++;
-                }
-                return std::string(text.substr(start, at - start));
-            }
-
-            void children(Node& parent, int depth) {
-                while (at < text.size()) {
-                    if (text[at] != '<') {
-                        size_t end = text.find('<', at);
-                        if (end == std::string_view::npos) {
-                            end = text.size();
-                        }
-                        Node node;
-                        node.text = decode(text.substr(at, end - at));
-                        parent.children.push_back(std::move(node));
-                        at = end;
-                        continue;
-                    }
-                    if (starts("<!--")) {
-                        skipPast("-->");
-                    } else if (starts("<![CDATA[")) {
-                        at += 9;
-                        size_t end = text.find("]]>", at);
-                        if (end == std::string_view::npos) {
-                            end = text.size();
-                        }
-                        Node node;
-                        node.text = std::string(text.substr(at, end - at));
-                        parent.children.push_back(std::move(node));
-                        at = std::min(text.size(), end + 3);
-                    } else if (starts("<?") || starts("<!")) {
-                        skipPast(">");
-                    } else if (starts("</")) {
-                        skipPast(">");
-                        return;
-                    } else {
-                        element(parent, depth);
-                    }
-                }
-            }
-
-            void element(Node& parent, int depth) {
-                at++;
-                Node node;
-                node.name = name();
-                while (at < text.size()) {
-                    spaces();
-                    if (at >= text.size()) {
-                        break;
-                    }
-                    if (text[at] == '/') {
-                        skipPast(">");
-                        parent.children.push_back(std::move(node));
-                        return;
-                    }
-                    if (text[at] == '>') {
-                        at++;
-                        if (depth < DEPTH_LIMIT) {
-                            children(node, depth + 1);
-                        }
-                        parent.children.push_back(std::move(node));
-                        return;
-                    }
-                    std::string key = name();
-                    spaces();
-                    std::string value;
-                    if (at < text.size() && text[at] == '=') {
-                        at++;
-                        spaces();
-                        if (at < text.size() && (text[at] == '"' || text[at] == '\'')) {
-                            char quote = text[at++];
-                            size_t end = text.find(quote, at);
-                            if (end == std::string_view::npos) {
-                                end = text.size();
-                            }
-                            value = decode(text.substr(at, end - at));
-                            at = std::min(text.size(), end + 1);
-                        }
-                    }
-                    if (key.empty()) {
-                        at++;
-                        continue;
-                    }
-                    node.attrs.emplace_back(std::move(key), std::move(value));
-                }
-                parent.children.push_back(std::move(node));
-            }
-        };
-
-        std::string localName(const std::string& name) {
-            size_t colon = name.find(':');
-            return colon == std::string::npos ? name : name.substr(colon + 1);
+        bool isReplacement(const amll_parser::SubLyricContent& item) {
+            return item.type.has_value() && normalizeLang(*item.type) == "replacement";
         }
 
-        void textOf(const Node& node, std::string& out) {
-            if (!node.element()) {
-                out += node.text;
-                return;
+        int translationRank(const amll_parser::SubLyricContent& item) {
+            if (!item.language.has_value() || item.language->empty()) {
+                return 0;
             }
-            if (localName(node.name) == "br") {
-                out += '\n';
-                return;
+            std::string lang = normalizeLang(*item.language);
+            if (lang == "zh-hans" || lang == "zh-hans-cn" || lang == "zh-cn" || lang == "zh-sg") {
+                return 4;
             }
-            for (const Node& child : node.children) {
-                textOf(child, out);
+            if (lang.rfind("zh-hans", 0) == 0) {
+                return 3;
             }
+            if (lang == "zh-hant" || lang == "zh-hant-tw" || lang == "zh-tw" || lang == "zh-hk" || lang == "zh-mo") {
+                return 2;
+            }
+            if (lang == "zh" || lang.rfind("zh-", 0) == 0) {
+                return 1;
+            }
+            return 0;
         }
 
-        std::string textOf(const Node& node) {
-            std::string out;
-            textOf(node, out);
-            return out;
-        }
-
-        std::string trim(const std::string& text) {
-            size_t start = 0;
-            size_t end = text.size();
-            while (start < end && std::isspace((unsigned char) text[start]) != 0) {
-                start++;
-            }
-            while (end > start && std::isspace((unsigned char) text[end - 1]) != 0) {
-                end--;
-            }
-            return text.substr(start, end - start);
-        }
-
-        void appendLine(std::string& out, const std::string& raw) {
-            size_t start = 0;
-            while (start <= raw.size()) {
-                size_t end = raw.find_first_of("\r\n", start);
-                size_t stop = end == std::string::npos ? raw.size() : end;
-                std::string part = trim(raw.substr(start, stop - start));
-                if (!part.empty()) {
-                    if (!out.empty()) {
-                        out += '\n';
-                    }
-                    out += part;
-                }
-                if (end == std::string::npos) {
-                    break;
-                }
-                start = end + 1;
-            }
-        }
-
-        int timeOf(const std::string& raw) {
-            std::string value = trim(raw);
-            if (value.empty()) {
-                return -1;
-            }
-            double scale = 1000.0;
-            if (value.size() > 2 && value.compare(value.size() - 2, 2, "ms") == 0) {
-                scale = 1.0;
-                value.resize(value.size() - 2);
-            } else if (value.back() == 's') {
-                value.pop_back();
-            }
-            double total = 0.0;
-            size_t start = 0;
-            while (true) {
-                size_t colon = value.find(':', start);
-                std::string part = value.substr(start, colon == std::string::npos ? std::string::npos : colon - start);
-                char* stop = nullptr;
-                double number = std::strtod(part.c_str(), &stop);
-                if (part.empty() || stop == nullptr || *stop != '\0') {
-                    return -1;
-                }
-                if (colon == std::string::npos) {
-                    total = total * 60.0 + number;
-                    break;
-                }
-                total = total * 60.0 + number;
-                start = colon + 1;
-            }
-            return (int) (total * scale + 0.5);
-        }
-
-        void findAll(const Node& node, std::string_view name, std::vector<const Node*>& out) {
-            for (const Node& child : node.children) {
-                if (!child.element()) {
+        std::string pickTranslation(const std::vector<amll_parser::SubLyricContent>& items) {
+            const amll_parser::SubLyricContent* best = nullptr;
+            int bestRank = -1;
+            for (const auto& item : items) {
+                if (item.text.empty() || isReplacement(item)) {
                     continue;
                 }
-                if (localName(child.name) == name) {
-                    out.push_back(&child);
+                int rank = translationRank(item);
+                if (best == nullptr || rank > bestRank) {
+                    best = &item;
+                    bestRank = rank;
                 }
-                findAll(child, name, out);
             }
+            return best != nullptr ? best->text : std::string();
         }
 
-        struct SplitText {
-            std::string main;
-            std::string background;
-        };
+        void mapWords(const std::vector<amll_parser::Syllable>& srcWords,
+                      bool isFallback,
+                      const std::vector<amll_parser::SubLyricContent>& romans,
+                      std::vector<b_music_base_ncm::DynamicLyricWord>& outWords,
+                      std::string& outRoman) {
+            const amll_parser::SubLyricContent* chosenRoman = romans.empty() ? nullptr : &romans.front();
+            if (chosenRoman != nullptr && chosenRoman->words.empty()) {
+                outRoman = chosenRoman->text;
+            }
 
-        void splitText(const Node& node, std::string& mainOut, std::string& bgOut) {
-            if (!node.element()) {
-                mainOut += node.text;
+            if (srcWords.empty() || isFallback) {
                 return;
             }
-            for (const Node& child : node.children) {
-                if (child.element() && localName(child.name) == "br") {
-                    mainOut += '\n';
-                } else if (child.element() && localName(child.name) == "span" && child.attr("role") == "x-bg") {
-                    textOf(child, bgOut);
-                } else {
-                    splitText(child, mainOut, bgOut);
-                }
-            }
-        }
 
-        std::map<std::string, SplitText> headTexts(const Node& root, std::string_view group) {
-            std::map<std::string, SplitText> out;
-            std::vector<const Node*> groups;
-            findAll(root, group, groups);
-            for (const Node* entry : groups) {
-                std::vector<const Node*> texts;
-                findAll(*entry, "text", texts);
-                for (const Node* text : texts) {
-                    std::string key = text->attr("for");
-                    if (key.empty()) {
-                        continue;
-                    }
-                    SplitText split;
-                    splitText(*text, split.main, split.background);
-                    split.main = trim(split.main);
-                    split.background = trim(split.background);
-                    if (split.main.empty() && split.background.empty()) {
-                        continue;
-                    }
-                    SplitText& target = out[key];
-                    appendLine(target.main, split.main);
-                    appendLine(target.background, split.background);
-                }
+            std::vector<amll_parser::AmllWord> aligned;
+            aligned.reserve(srcWords.size());
+            for (const auto& w : srcWords) {
+                amll_parser::AmllWord aw;
+                aw.start_time = w.start_time;
+                aw.end_time = w.end_time;
+                aw.word = w.ends_with_space ? (w.text + " ") : w.text;
+                aw.obscene = w.obscene;
+                aw.empty_beat = w.empty_beat;
+                aligned.push_back(std::move(aw));
             }
-            return out;
-        }
 
-        std::string metaValue(const Node& root, std::string_view wanted) {
-            std::vector<const Node*> metas;
-            findAll(root, "meta", metas);
-            std::vector<std::string> values;
-            for (const Node* node : metas) {
-                if (node->attr("key") != wanted) {
+            if (chosenRoman != nullptr && !chosenRoman->words.empty()) {
+                amll_parser::align_romanization(aligned, chosenRoman->words);
+            }
+
+            outWords.reserve(srcWords.size());
+            for (size_t i = 0; i < srcWords.size(); ++i) {
+                const auto& w = srcWords[i];
+                const auto& aw = aligned[i];
+                if (aw.word.empty()) {
                     continue;
                 }
-                std::string value = trim(node->attr("value"));
-                if (!value.empty() && std::find(values.begin(), values.end(), value) == values.end()) {
-                    values.push_back(std::move(value));
+                b_music_base_ncm::DynamicLyricWord item;
+                item.time = std::max(0, w.start_time);
+                item.duration = std::max(0, w.end_time - w.start_time);
+                item.word = aw.word;
+                item.ends_with_space = w.ends_with_space;
+                item.roman_word = aw.roman_word;
+                item.obscene = w.obscene;
+                item.empty_beat = w.empty_beat.value_or(0);
+                if (!w.ruby.empty()) {
+                    item.ruby.reserve(w.ruby.size());
+                    for (const auto& r : w.ruby) {
+                        b_music_base_ncm::LyricRubyTag tag;
+                        tag.time = std::max(0, r.start_time);
+                        tag.duration = std::max(0, r.end_time - r.start_time);
+                        tag.text = r.text;
+                        item.ruby.push_back(std::move(tag));
+                    }
                 }
+                outWords.push_back(std::move(item));
             }
+        }
+
+        std::string joinValues(const std::vector<std::string>& values) {
             std::string out;
-            for (size_t i = 0; i < values.size(); i++) {
+            for (size_t i = 0; i < values.size(); ++i) {
                 if (i > 0) {
                     out += " / ";
                 }
@@ -390,171 +134,130 @@ namespace TtmlLyrics {
             }
             return out;
         }
-
-        struct Words {
-            std::vector<b_music_base_ncm::DynamicLyricWord> list;
-            std::string loose;
-
-            void add(const Node& span) {
-                int begin = timeOf(span.attr("begin"));
-                int end = timeOf(span.attr("end"));
-                std::string word = textOf(span);
-                if (begin < 0 || end < begin) {
-                    spill(word);
-                    return;
-                }
-                b_music_base_ncm::DynamicLyricWord item;
-                item.time = begin;
-                item.duration = end - begin;
-                item.word = word;
-                list.push_back(std::move(item));
-            }
-
-            void spill(const std::string& raw) {
-                std::string text = raw;
-                bool blank =
-                        std::all_of(text.begin(), text.end(), [](unsigned char c) { return std::isspace(c) != 0; });
-                if (blank) {
-                    if (text.empty() || text.find('\n') != std::string::npos) {
-                        return;
-                    }
-                    text = " ";
-                }
-                if (!list.empty()) {
-                    list.back().word += text;
-                } else {
-                    loose += text;
-                }
-            }
-
-            std::string joined() const {
-                std::string out = loose;
-                for (const auto& word : list) {
-                    out += word.word;
-                }
-                return trim(out);
-            }
-        };
     }
 
     Document parse(std::string_view xml) {
         Document doc;
-        std::vector<b_music_base_ncm::LyricLine> lines;
-        Reader reader(xml);
-        Node root = reader.document();
-        std::map<std::string, SplitText> translations = headTexts(root, "translation");
-        std::map<std::string, SplitText> romans = headTexts(root, "transliteration");
-        std::vector<const Node*> bodies;
-        findAll(root, "body", bodies);
-        if (bodies.empty()) {
+        auto parsed = amll_parser::parse_ttml_document(xml, {.require_line_key = false, .allow_ms_suffix = true});
+        if (!parsed) {
             return doc;
         }
-        std::vector<const Node*> paragraphs;
-        findAll(*bodies.front(), "p", paragraphs);
-        for (const Node* p : paragraphs) {
-            Words main;
-            Words background;
-            std::string backgroundTranslation;
-            std::string translation;
-            std::string roman;
-            for (const Node& child : p->children) {
-                if (!child.element()) {
-                    main.spill(child.text);
-                    continue;
-                }
-                if (localName(child.name) != "span") {
-                    continue;
-                }
-                std::string role = child.attr("role");
-                if (role == "x-translation") {
-                    std::string partMain;
-                    std::string partBg;
-                    splitText(child, partMain, partBg);
-                    appendLine(translation, partMain);
-                    appendLine(backgroundTranslation, partBg);
-                } else if (role == "x-roman") {
-                    appendLine(roman, textOf(child));
-                } else if (role == "x-bg") {
-                    for (const Node& inner : child.children) {
-                        if (!inner.element()) {
-                            background.spill(inner.text);
-                            continue;
-                        }
-                        if (localName(inner.name) != "span") {
-                            continue;
-                        }
-                        std::string innerRole = inner.attr("role");
-                        if (innerRole.empty()) {
-                            background.add(inner);
-                        } else if (innerRole == "x-translation") {
-                            appendLine(backgroundTranslation, textOf(inner));
-                        }
+        const auto& result = *parsed;
+
+        amll_parser::DuetTracker duetTracker;
+        doc.lines.reserve(result.lines.size());
+
+        for (const auto& src : result.lines) {
+            bool isDuet = duetTracker.next(result.metadata, src.agent_id);
+            bool hasMainText = !src.text.empty();
+            std::vector<const amll_parser::BackgroundVocal*> bgList;
+            if (!src.background_vocals.empty()) {
+                bgList.reserve(src.background_vocals.size());
+                for (const auto& bg : src.background_vocals) {
+                    if (!bg.text.empty()) {
+                        bgList.push_back(&bg);
                     }
-                } else {
-                    main.add(child);
                 }
+            } else if (src.background_vocal.has_value() && !src.background_vocal->text.empty()) {
+                bgList.push_back(&(*src.background_vocal));
             }
-            b_music_base_ncm::LyricLine line;
-            line.original_lyric = main.joined();
-            line.background_lyric = background.joined();
-            if (line.original_lyric.empty() && line.background_lyric.empty()) {
+            bool hasBg = !bgList.empty();
+            if (!hasMainText && !hasBg) {
                 continue;
             }
-            int begin = timeOf(p->attr("begin"));
-            int end = timeOf(p->attr("end"));
-            if (begin < 0 && !main.list.empty()) {
-                begin = main.list.front().time;
-            }
-            if (end < 0 && !main.list.empty()) {
-                end = main.list.back().time + main.list.back().duration;
-            }
-            line.time = std::max(0, begin);
-            line.duration = std::max(0, end - line.time);
-            for (auto& word : main.list) {
-                if (!word.word.empty()) {
-                    line.dynamic_lyric.push_back(std::move(word));
+
+            if (!hasMainText && hasBg) {
+                for (size_t idx = 0; idx < bgList.size(); ++idx) {
+                    const auto* bg = bgList[idx];
+                    b_music_base_ncm::LyricLine line;
+                    line.duet = isDuet;
+                    line.time = std::max(0, bg->start_time);
+                    line.duration = std::max(0, bg->end_time - line.time);
+                    line.original_lyric = bg->text;
+                    line.translated_lyric = pickTranslation(bg->translations);
+                    if (idx == 0 && line.translated_lyric.empty()) {
+                        line.translated_lyric = pickTranslation(src.translations);
+                    }
+                    mapWords(bg->words, bg->is_fallback_word, bg->romanizations, line.dynamic_lyric, line.roman_lyric);
+                    doc.lines.push_back(std::move(line));
                 }
+                continue;
             }
-            bool promotedBackground = line.original_lyric.empty();
-            if (promotedBackground) {
-                line.original_lyric = line.background_lyric;
-                line.background_lyric.clear();
-                for (auto& word : background.list) {
-                    line.dynamic_lyric.push_back(std::move(word));
+
+            b_music_base_ncm::LyricLine line;
+            line.duet = isDuet;
+            line.time = std::max(0, src.start_time);
+            line.duration = std::max(0, src.end_time - line.time);
+            line.original_lyric = src.text;
+            line.translated_lyric = pickTranslation(src.translations);
+            mapWords(src.words, src.is_fallback_word, src.romanizations, line.dynamic_lyric, line.roman_lyric);
+
+            if (bgList.size() == 1) {
+                const auto& bg = *bgList.front();
+                line.background_lyric = bg.text;
+                line.background_time = std::max(0, bg.start_time);
+                line.background_duration = std::max(0, bg.end_time - line.background_time);
+                line.background_translated_lyric = pickTranslation(bg.translations);
+                mapWords(bg.words,
+                         bg.is_fallback_word,
+                         bg.romanizations,
+                         line.background_dynamic_lyric,
+                         line.background_roman_lyric);
+            } else if (bgList.size() > 1) {
+                int bgStart = std::max(0, bgList.front()->start_time);
+                int bgEnd = std::max(bgStart, bgList.front()->end_time);
+                for (const auto* bg : bgList) {
+                    const int s = std::max(0, bg->start_time);
+                    const int e = std::max(s, bg->end_time);
+                    bgStart = std::min(bgStart, s);
+                    bgEnd = std::max(bgEnd, e);
+
+                    if (!line.background_lyric.empty()) {
+                        line.background_lyric.push_back(' ');
+                    }
+                    line.background_lyric += bg->text;
+
+                    std::string tr = pickTranslation(bg->translations);
+                    if (!tr.empty()) {
+                        if (!line.background_translated_lyric.empty()) {
+                            line.background_translated_lyric.push_back(' ');
+                        }
+                        line.background_translated_lyric += tr;
+                    }
+
+                    std::vector<b_music_base_ncm::DynamicLyricWord> words;
+                    std::string roman;
+                    mapWords(bg->words, bg->is_fallback_word, bg->romanizations, words, roman);
+                    if (!roman.empty()) {
+                        if (!line.background_roman_lyric.empty()) {
+                            line.background_roman_lyric.push_back(' ');
+                        }
+                        line.background_roman_lyric += roman;
+                    }
+                    if (!words.empty()) {
+                        if (!line.background_dynamic_lyric.empty()) {
+                            auto& prev = line.background_dynamic_lyric.back();
+                            if (!prev.word.empty() && !std::isspace((unsigned char) prev.word.back())) {
+                                prev.word.push_back(' ');
+                                prev.ends_with_space = true;
+                            }
+                        }
+                        line.background_dynamic_lyric.insert(line.background_dynamic_lyric.end(),
+                                                             std::make_move_iterator(words.begin()),
+                                                             std::make_move_iterator(words.end()));
+                    }
                 }
-                if (trim(translation).empty()) {
-                    translation = backgroundTranslation;
-                }
-            } else {
-                line.background_dynamic_lyric = background.list;
-                line.background_translated_lyric = trim(backgroundTranslation);
+                line.background_time = bgStart;
+                line.background_duration = std::max(0, bgEnd - bgStart);
             }
-            std::string key = p->attr("key");
-            auto foundTranslation = translations.find(key);
-            line.translated_lyric = trim(translation);
-            if (line.translated_lyric.empty() && foundTranslation != translations.end()) {
-                line.translated_lyric = !foundTranslation->second.main.empty()
-                        ? foundTranslation->second.main
-                        : (promotedBackground ? foundTranslation->second.background : std::string());
-            }
-            if (!promotedBackground && !line.background_lyric.empty() && line.background_translated_lyric.empty() &&
-                foundTranslation != translations.end()) {
-                line.background_translated_lyric = foundTranslation->second.background;
-            }
-            auto foundRoman = romans.find(key);
-            line.roman_lyric = trim(roman);
-            if (line.roman_lyric.empty() && foundRoman != romans.end()) {
-                line.roman_lyric = foundRoman->second.main;
-            }
-            std::string agent = p->attr("agent");
-            line.duet = !agent.empty() && agent != "v1";
-            lines.push_back(std::move(line));
+
+            doc.lines.push_back(std::move(line));
         }
-        std::stable_sort(lines.begin(), lines.end(), [](const auto& a, const auto& b) { return a.time < b.time; });
-        doc.lines = std::move(lines);
-        doc.contributor = metaValue(root, "ttmlAuthorGithubLogin");
-        if (doc.contributor.empty()) {
-            doc.contributor = metaValue(root, "ttmlAuthorGithub");
+
+        if (!result.metadata.author_names.empty()) {
+            doc.contributor = joinValues(result.metadata.author_names);
+        } else {
+            doc.contributor = joinValues(result.metadata.author_ids);
         }
         return doc;
     }

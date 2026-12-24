@@ -27,6 +27,8 @@ namespace Lyrics {
         bool credit = false;
         bool duet = false;
         std::string background;
+        int backgroundStart = 0;
+        int backgroundDuration = 0;
         std::vector<Word> backgroundWords;
         std::string backgroundTranslation;
     };

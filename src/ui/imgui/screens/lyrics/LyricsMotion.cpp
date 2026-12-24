@@ -645,26 +645,26 @@ namespace LyricsMotion {
             }
         }
 
-        void unwrap(std::vector<Lyrics::Word>& words) {
-            LyricsText::unwrap(words.front().text, words.back().text);
-        }
-
         void addEchoes(Shot& shot, const Lyrics::Line& line, float room, bool translation, float extra) {
             if (shot.words.empty()) {
                 return;
             }
             std::vector<Lyrics::Word> source = line.backgroundWords;
             if (source.empty() && !line.background.empty()) {
-                int after = line.start;
-                for (const Word& word : shot.words) {
-                    after = std::max(after, word.start + word.duration);
+                int start = line.backgroundStart;
+                int duration = line.backgroundDuration;
+                if (duration <= 0) {
+                    start = line.start;
+                    for (const Word& word : shot.words) {
+                        start = std::max(start, word.start + word.duration);
+                    }
+                    duration = ECHO_MS;
                 }
-                source.push_back({after, ECHO_MS, line.background});
+                source.push_back({start, duration, line.background});
             }
             if (source.empty()) {
                 return;
             }
-            unwrap(source);
             const Word& last = shot.words.back();
             float size = std::max(EXTRA_MIN, std::round(last.size * ECHO_RATIO));
             std::vector<Echo> echoes;

@@ -691,14 +691,11 @@ namespace LyricsScroll {
             if (line.backgroundWords.empty()) {
                 std::string text = trimmedRight(line.background);
                 if (!text.empty()) {
-                    LyricsText::unwrap(text, text);
                     tokens = plainTokens(text);
                 }
                 return tokens;
             }
-            std::vector<Lyrics::Word> words = line.backgroundWords;
-            LyricsText::unwrap(words.front().text, words.back().text);
-            for (const Lyrics::Word& word : words) {
+            for (const Lyrics::Word& word : line.backgroundWords) {
                 if (word.text.empty()) {
                     continue;
                 }
@@ -787,6 +784,9 @@ namespace LyricsScroll {
                     }
                     back.start = minStart;
                     back.duration = std::max(0, maxEnd - minStart);
+                } else if (line.backgroundDuration > 0) {
+                    back.start = line.backgroundStart;
+                    back.duration = line.backgroundDuration;
                 } else {
                     back.start = line.start;
                     back.duration = line.duration;
