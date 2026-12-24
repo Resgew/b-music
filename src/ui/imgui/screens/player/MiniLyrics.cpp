@@ -130,8 +130,29 @@ namespace MiniLyrics {
         out.start = line.start;
         out.span = span;
         out.text = line.text;
-        out.translation =
-                Json::boolean(Config::data(), "lyricTranslation", true) ? flattenLines(line.translation) : std::string();
+        bool transOn = Json::boolean(Config::data(), "lyricTranslation", true);
+        bool romanOn = Json::boolean(Config::data(), "lyricRomanization", true);
+        bool swapOrder = Json::boolean(Config::data(), "lyricSwapTranslationRoman", false);
+        auto pickSub = [&](bool firstRoman) {
+            if (firstRoman) {
+                if (romanOn && !line.roman.empty()) {
+                    out.translation = flattenLines(line.roman);
+                } else if (transOn && !line.translation.empty()) {
+                    out.translation = flattenLines(line.translation);
+                } else {
+                    out.translation.clear();
+                }
+            } else {
+                if (transOn && !line.translation.empty()) {
+                    out.translation = flattenLines(line.translation);
+                } else if (romanOn && !line.roman.empty()) {
+                    out.translation = flattenLines(line.roman);
+                } else {
+                    out.translation.clear();
+                }
+            }
+        };
+        pickSub(!swapOrder);
         return true;
     }
 

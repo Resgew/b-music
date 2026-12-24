@@ -52,6 +52,7 @@ namespace LyricsPage {
         constexpr float PAUSED_SCALE = 0.84f;
         constexpr float STEP = 1.0f / 240.0f;
         constexpr float MARGIN = 48.0f;
+        constexpr float RAIL_MARGIN = 14.0f;
         constexpr float COVER_RADIUS = 12.0f;
         constexpr float COVER_FADE = 0.45f;
         constexpr float COVER_GROW = 0.97f;
@@ -671,7 +672,8 @@ namespace LyricsPage {
 
         float viewY = MainWindow::TITLE_HEIGHT + 6.0f;
         float viewX = (leftW + 28.0f) + (MARGIN - (leftW + 28.0f)) * eased;
-        float viewW = w - viewX - MARGIN;
+        float viewRightMargin = RAIL_MARGIN + (MARGIN - RAIL_MARGIN) * eased;
+        float viewW = w - viewX - viewRightMargin;
         float viewH = h - viewY - 26.0f - (DOCK_SEEK - 10.0f) * eased;
         if (split > 0.01f) {
             LyricsView::draw(viewX, viewY, viewW, viewH, split, blocked);

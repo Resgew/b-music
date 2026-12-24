@@ -106,6 +106,9 @@ namespace SvgIcon {
                 case Shape::Languages:
                     body = R"(<path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/>)";
                     break;
+                case Shape::Romanization:
+                    body = R"(<path d="M12 2.2v2.6"/><path d="M5 5.4h14"/><path d="M8.2 5.4l1.1 4.8"/><path d="M15.8 5.4l-1.1 4.8"/><path d="M3 10.4h18"/><rect x="6" y="13.6" width="12" height="8.2" rx="1.6"/><path d="M6 17.7h12"/>)";
+                    break;
                 case Shape::Ellipsis:
                     body = R"(<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>)";
                     break;

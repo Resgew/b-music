@@ -267,6 +267,12 @@ struct LyricResult {
   std::string trans_user;
 };
 
+struct LyricRubyTag {
+  int time = 0;
+  int duration = 0;
+  std::string text;
+};
+
 struct DynamicLyricWord {
   int time = 0;
   int duration = 0;
@@ -275,6 +281,10 @@ struct DynamicLyricWord {
   bool is_cjk = false;
   bool ends_with_space = false;
   bool trailing = false;
+  std::string roman_word;
+  bool obscene = false;
+  int empty_beat = 0;
+  std::vector<LyricRubyTag> ruby;
 };
 
 struct LyricPureLine {
@@ -303,6 +313,9 @@ struct LyricLine {
   std::string background_lyric;
   std::vector<DynamicLyricWord> background_dynamic_lyric;
   std::string background_translated_lyric;
+  int background_time = 0;
+  int background_duration = 0;
+  std::string background_roman_lyric;
 };
 
 struct DailySigninResult {

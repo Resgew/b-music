@@ -104,4 +104,31 @@ namespace LyricsText {
         flush();
         return out;
     }
+
+    inline std::string maskObscene(const std::string& text) {
+        std::vector<std::string> chars = characters(text);
+        size_t contentCount = 0;
+        for (const std::string& ch : chars) {
+            if (ch != " ") {
+                contentCount++;
+            }
+        }
+        if (contentCount == 0) {
+            return text;
+        }
+        std::string out;
+        out.reserve(text.size());
+        bool keptFirst = false;
+        for (const std::string& ch : chars) {
+            if (ch == " ") {
+                out += ch;
+            } else if (contentCount > 1 && !keptFirst) {
+                out += ch;
+                keptFirst = true;
+            } else {
+                out.push_back('*');
+            }
+        }
+        return out;
+    }
 }

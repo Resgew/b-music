@@ -18,6 +18,8 @@ namespace LyricsFeed {
         std::int64_t song = 0;
         bool synced = true;
         bool translation = true;
+        bool romanization = true;
+        bool swapSubLyrics = false;
         std::string title;
         const AudioPulse::Meter* pulse = nullptr;
         const AudioPitch::Tracker* pitch = nullptr;
@@ -32,6 +34,8 @@ namespace LyricsFeed {
     std::int64_t song();
     bool synced();
     bool translation(bool live);
+    bool romanization(bool live);
+    bool swapSubLyrics(bool live);
     std::string title();
     AudioPulse::Frame pulse();
     bool pitch(double from, double to, float& note);

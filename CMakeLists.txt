@@ -220,7 +220,9 @@ embed_files(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/generated/ChineseTable.cpp HEADER
 list(APPEND APP_SOURCES ${CMAKE_CURRENT_BINARY_DIR}/generated/ChineseTable.cpp)
 add_library(app STATIC ${APP_SOURCES})
 target_include_directories(app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_include_directories(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb ${BMS_ZLIB_INCLUDE_DIRS})
+target_include_directories(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb
+                                       ${CMAKE_CURRENT_SOURCE_DIR}/third_party/amll-parser
+                                       ${BMS_ZLIB_INCLUDE_DIRS})
 target_compile_definitions(app PUBLIC B_MUSIC_VERSION="${PROJECT_VERSION}")
 set(BMS_GIT_COMMIT "" CACHE STRING "Short git hash shown on the about page when the source has no .git")
 find_package(Git QUIET)

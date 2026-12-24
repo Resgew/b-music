@@ -44,6 +44,7 @@ namespace About {
             {"Duktape", "MIT", "https://duktape.org"},
             {"Lucide", "ISC", "https://lucide.dev"},
             {"Barlow", "SIL OFL 1.1", "https://github.com/jpt/barlow"},
+            {"AMLL-Parser", "MIT", "https://github.com/Resgew/AMLL-Parser"},
     };
 
     std::string versionLabel();

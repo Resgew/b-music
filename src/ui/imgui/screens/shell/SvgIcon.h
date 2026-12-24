@@ -29,6 +29,7 @@ namespace SvgIcon {
         ChevronDown,
         ChevronUp,
         Languages,
+        Romanization,
         Ellipsis,
         Comment,
         ChevronLeft,

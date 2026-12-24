@@ -10,10 +10,20 @@ namespace Lyrics {
     enum class Priority { Amll, Ncm };
     enum class Script { Original, Simplified, Traditional };
 
+    struct RubyTag {
+        int start = 0;
+        int duration = 0;
+        std::string text;
+    };
+
     struct Word {
         int start = 0;
         int duration = 0;
         std::string text;
+        std::string roman;
+        bool obscene = false;
+        int emptyBeat = 0;
+        std::vector<RubyTag> ruby;
     };
 
     struct Line {
@@ -27,14 +37,21 @@ namespace Lyrics {
         bool credit = false;
         bool duet = false;
         std::string background;
+        int backgroundStart = 0;
+        int backgroundDuration = 0;
         std::vector<Word> backgroundWords;
         std::string backgroundTranslation;
+        std::string backgroundRoman;
     };
 
     Priority priority();
     void setPriority(Priority value);
     Script script();
     void setScript(Script value);
+    std::string translationLanguage();
+    void setTranslationLanguage(const std::string& value);
+    std::vector<std::string> translationLanguages();
+    std::string translationLanguageLabel(const std::string& code);
     void poll();
     void retry();
     void reload();
@@ -44,5 +61,6 @@ namespace Lyrics {
     bool synced();
     bool dynamic();
     bool translated();
+    bool romanized();
     unsigned revision();
 }

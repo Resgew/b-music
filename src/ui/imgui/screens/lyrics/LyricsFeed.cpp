@@ -44,6 +44,14 @@ namespace LyricsFeed {
         return source != nullptr ? source->translation : live;
     }
 
+    bool romanization(bool live) {
+        return source != nullptr ? source->romanization : live;
+    }
+
+    bool swapSubLyrics(bool live) {
+        return source != nullptr ? source->swapSubLyrics : live;
+    }
+
     std::string title() {
         if (source != nullptr) {
             return source->title;

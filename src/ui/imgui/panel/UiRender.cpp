@@ -178,53 +178,12 @@ namespace UiRender {
         if (stack.empty() || ((color >> 24) & 0xFF) == 0) {
             return;
         }
-        using Point = std::pair<float, float>;
-        std::vector<Point> corners;
-        auto corner = [&corners](float x, float y) {
-            Point next{transformX(x), transformY(y)};
-            if (corners.empty() ||
-                std::hypot(corners.back().first - next.first, corners.back().second - next.second) > 0.05f) {
-                corners.push_back(next);
-            }
-        };
+        std::vector<RenderUtil::Slab> transformed;
+        transformed.reserve(stack.size());
         for (const Slab& slab : stack) {
-            corner(slab.x1, slab.y0);
-            corner(slab.x1, slab.y1);
+            transformed.push_back({transformX(slab.x0), transformY(slab.y0), transformX(slab.x1), transformY(slab.y1)});
         }
-        for (auto slab = stack.rbegin(); slab != stack.rend(); ++slab) {
-            corner(slab->x0, slab->y1);
-            corner(slab->x0, slab->y0);
-        }
-        constexpr int STEPS = 10;
-        constexpr float QUARTER = 1.57079633f;
-        float limit = transformW(radius);
-        std::vector<Point> path;
-        path.reserve(corners.size() * (STEPS + 1));
-        size_t count = corners.size();
-        for (size_t i = 0; i < count; i++) {
-            auto [px, py] = corners[i];
-            auto [ax, ay] = corners[(i + count - 1) % count];
-            auto [bx, by] = corners[(i + 1) % count];
-            float before = std::hypot(px - ax, py - ay);
-            float after = std::hypot(bx - px, by - py);
-            float inX = (px - ax) / before;
-            float inY = (py - ay) / before;
-            float outX = (bx - px) / after;
-            float outY = (by - py) / after;
-            if (std::fabs(inX * outY - inY * outX) < 0.5f) {
-                continue;
-            }
-            float r = std::min({limit, before * 0.5f, after * 0.5f});
-            float cx = px - r * inX + r * outX;
-            float cy = py - r * inY + r * outY;
-            for (int s = 0; s <= STEPS; s++) {
-                float angle = QUARTER * (float) s / (float) STEPS;
-                float c = r * std::cos(angle);
-                float d = r * std::sin(angle);
-                path.emplace_back(cx - outX * c + inX * d, cy - outY * c + inY * d);
-            }
-        }
-        RenderUtil::polygon(path, color);
+        RenderUtil::slabs(transformed, transformW(radius), color);
     }
 
     void outline(float x, float y, float w, float h, float radius, uint32_t rgba) {

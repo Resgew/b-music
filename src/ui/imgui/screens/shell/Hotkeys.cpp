@@ -54,6 +54,7 @@ namespace Hotkeys {
                 {"like", {CTRL | ImGuiKey_L, CTRL | ALT | ImGuiKey_L}},
                 {"lyrics", {CTRL | ImGuiKey_D, CTRL | ALT | ImGuiKey_D}},
                 {"translate", {CTRL | ImGuiKey_T, 0}},
+                {"romanize", {0, 0}},
         };
 
         int combos[ACTION_COUNT][SCOPES] = {};
@@ -207,6 +208,13 @@ namespace Hotkeys {
             Notices::add(Notices::Kind::Done, on ? "已显示歌词翻译" : "已隐藏歌词翻译", 1500);
         }
 
+        void toggleRomanization() {
+            bool on = !Json::boolean(Config::data(), "lyricRomanization", true);
+            Config::data()["lyricRomanization"] = on;
+            Config::save();
+            Notices::add(Notices::Kind::Done, on ? "已显示罗马音" : "已隐藏罗马音", 1500);
+        }
+
         void run(Action action, bool inWindow) {
             switch (action) {
                 case Action::Toggle: MainWindow::togglePlayback(); break;
@@ -218,6 +226,7 @@ namespace Hotkeys {
                 case Action::Like: like(inWindow); break;
                 case Action::Lyrics: toggleLyrics(); break;
                 case Action::Translate: toggleTranslation(); break;
+                case Action::Romanize: toggleRomanization(); break;
             }
         }
 
@@ -234,7 +243,7 @@ namespace Hotkeys {
     }
 
     bool hasGlobal(Action action) {
-        return action != Action::Translate;
+        return action != Action::Translate && action != Action::Romanize;
     }
 
     const char* name(Action action) {
@@ -248,6 +257,7 @@ namespace Hotkeys {
             case Action::Like: return "喜欢歌曲";
             case Action::Lyrics: return DesktopLyrics::supported() ? "打开/关闭桌面歌词" : "打开/关闭歌词";
             case Action::Translate: return "显示/隐藏歌词翻译";
+            case Action::Romanize: return "显示/隐藏罗马音";
         }
         return "";
     }
