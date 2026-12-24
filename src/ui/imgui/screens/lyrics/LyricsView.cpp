@@ -26,6 +26,7 @@ namespace LyricsView {
     namespace {
         constexpr float TOGGLE = 30.0f;
         constexpr float TOGGLE_GAP = 6.0f;
+        constexpr float RAIL_GAP = 4.0f;
         constexpr float VOLUME_W = 168.0f;
         constexpr float VOLUME_GAP = 8.0f;
         constexpr float VOLUME_PAD = 16.0f;
@@ -381,22 +382,24 @@ namespace LyricsView {
     void draw(float x, float y, float w, float h, float alpha, bool blocked) {
         float dt = std::clamp(LyricsFeed::delta(), 0.0f, 0.05f);
         clock += dt;
-        if (w < 60.0f || h < 60.0f) {
+        bool motionStage = staged();
+        float scrollW = motionStage ? w : w - TOGGLE - RAIL_GAP;
+        if (scrollW < 60.0f || h < 60.0f) {
             page.release();
             return;
         }
-        LyricsScroll::Metrics m = LyricsScroll::metricsFor(w);
+        LyricsScroll::Metrics m = LyricsScroll::metricsFor(scrollW);
         if (Lyrics::state() == Lyrics::State::Loading) {
             page.release();
-            LyricsScroll::waiting(staged() ? x + w * 0.5f - m.size * 0.5f : x + LyricsScroll::PAD_X,
-                                  y + h * (staged() ? 0.48f : LyricsScroll::anchorShare()), alpha, clock, m);
+            LyricsScroll::waiting(motionStage ? x + w * 0.5f - m.size * 0.5f : x + LyricsScroll::PAD_X,
+                                  y + h * (motionStage ? 0.48f : LyricsScroll::anchorShare()), alpha, clock, m);
             return;
         }
         if (Lyrics::state() != Lyrics::State::Ready) {
             page.release();
             return;
         }
-        if (staged()) {
+        if (motionStage) {
             page.release();
             LyricsMotion::draw(x, y, w, h, alpha);
             return;
@@ -405,7 +408,7 @@ namespace LyricsView {
         LyricsScroll::Frame frame;
         frame.x = x;
         frame.y = y;
-        frame.w = w;
+        frame.w = scrollW;
         frame.h = h;
         frame.alpha = alpha;
         frame.delta = dt;
