@@ -360,7 +360,7 @@ namespace LyricsMotion {
         }
 
         bool romanizationOn() {
-            return LyricsFeed::romanization(Config::data().value("lyricRomanization", true));
+            return LyricsFeed::romanization(Config::data().value("lyricRomanization", false));
         }
 
         bool swapOrderOn() {

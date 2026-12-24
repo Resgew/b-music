@@ -90,7 +90,7 @@ namespace LyricsExport {
             int size = 1;
             int fps = 60;
             bool translation = true;
-            bool romanization = true;
+            bool romanization = false;
         };
 
         enum class Stage { Resolving, Audio, Assets, Render, Finishing };

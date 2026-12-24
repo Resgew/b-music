@@ -131,7 +131,7 @@ namespace MiniLyrics {
         out.span = span;
         out.text = line.text;
         bool transOn = Json::boolean(Config::data(), "lyricTranslation", true);
-        bool romanOn = Json::boolean(Config::data(), "lyricRomanization", true);
+        bool romanOn = Json::boolean(Config::data(), "lyricRomanization", false);
         bool swapOrder = Json::boolean(Config::data(), "lyricSwapTranslationRoman", false);
         auto pickSub = [&](bool firstRoman) {
             if (firstRoman) {

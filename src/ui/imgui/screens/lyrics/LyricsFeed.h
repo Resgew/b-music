@@ -18,7 +18,7 @@ namespace LyricsFeed {
         std::int64_t song = 0;
         bool synced = true;
         bool translation = true;
-        bool romanization = true;
+        bool romanization = false;
         bool swapSubLyrics = false;
         std::string title;
         const AudioPulse::Meter* pulse = nullptr;

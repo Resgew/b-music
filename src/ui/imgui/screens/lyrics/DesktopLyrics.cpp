@@ -587,7 +587,7 @@ namespace DesktopLyrics {
         }
 
         bool romanizationOn() {
-            return Config::data().value("lyricRomanization", true);
+            return Config::data().value("lyricRomanization", false);
         }
 
         bool swapOrderOn() {

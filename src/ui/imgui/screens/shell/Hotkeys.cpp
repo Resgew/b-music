@@ -209,7 +209,7 @@ namespace Hotkeys {
         }
 
         void toggleRomanization() {
-            bool on = !Json::boolean(Config::data(), "lyricRomanization", true);
+            bool on = !Json::boolean(Config::data(), "lyricRomanization", false);
             Config::data()["lyricRomanization"] = on;
             Config::save();
             Notices::add(Notices::Kind::Done, on ? "已显示罗马音" : "已隐藏罗马音", 1500);

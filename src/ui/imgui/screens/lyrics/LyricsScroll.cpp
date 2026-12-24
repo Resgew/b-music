@@ -1467,6 +1467,34 @@ namespace LyricsScroll {
             return lastItem;
         }
 
+        int latestAt(double ms) const {
+            int found = -1;
+            int foundStart = -1;
+            for (int i = 0; i < (int) items.size(); i++) {
+                const Item& item = items[(size_t) i];
+                if (item.credit) {
+                    break;
+                }
+                if (item.start > ms) {
+                    continue;
+                }
+                if (found < 0 || item.start > foundStart || (item.start == foundStart && !item.backing) ||
+                    (!item.backing && items[(size_t) found].backing)) {
+                    found = i;
+                    foundStart = item.start;
+                }
+            }
+            return found;
+        }
+
+        ActiveRange rangeAt(double ms, bool spring) const {
+            if (spring) {
+                return activeRangeAt(ms);
+            }
+            int latest = latestAt(ms);
+            return {latest, latest, false, 0};
+        }
+
         ActiveRange activeRangeAt(double ms) const {
             ActiveRange live;
             int fallbackFirst = -1;
@@ -1769,8 +1797,8 @@ namespace LyricsScroll {
             }
             bool synced = LyricsFeed::synced();
             double ms = LyricsFeed::position() * 1000.0;
-            ActiveRange nowRange = synced ? activeRangeAt(ms) : ActiveRange{};
-            ActiveRange leadRange = synced ? activeRangeAt(ms + LEAD_MS) : ActiveRange{};
+            ActiveRange nowRange = synced ? rangeAt(ms, options.spring) : ActiveRange{};
+            ActiveRange leadRange = synced ? rangeAt(ms + LEAD_MS, options.spring) : ActiveRange{};
             ActiveRange scrollRange = nowRange;
             if (synced) {
                 if (!nowRange.hasLive) {
@@ -2176,7 +2204,7 @@ namespace LyricsScroll {
                     item.delay = parent.delay;
                 }
             }
-            if (placed && animOn) {
+            if (placed && animOn && (options.spring || foldBacking)) {
                 int prevVisible = -1;
                 for (size_t i = 0; i < items.size(); i++) {
                     Item& cur = items[i];
@@ -2742,7 +2770,7 @@ namespace LyricsScroll {
     }
 
     bool romanizationOn() {
-        return LyricsFeed::romanization(Config::data().value("lyricRomanization", true));
+        return LyricsFeed::romanization(Config::data().value("lyricRomanization", false));
     }
 
     void setRomanization(bool on) {
