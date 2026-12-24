@@ -12,7 +12,7 @@
 namespace TtmlLyrics {
 
     namespace {
-        std::string normalizeLang(const std::string& raw) {
+        std::string normalizeLang(std::string_view raw) {
             std::string out;
             out.reserve(raw.size());
             for (unsigned char c : raw) {
@@ -25,38 +25,204 @@ namespace TtmlLyrics {
             return out;
         }
 
+        bool isZhHans(const std::string& lang) {
+            return lang == "zh-hans" || lang == "zh-hans-cn" || lang == "zh-cn" || lang == "zh-sg" ||
+                   lang.rfind("zh-hans-", 0) == 0;
+        }
+
+        bool isZhHant(const std::string& lang) {
+            return lang == "zh-hant" || lang == "zh-hant-tw" || lang == "zh-tw" || lang == "zh-hk" || lang == "zh-mo" ||
+                   lang.rfind("zh-hant-", 0) == 0;
+        }
+
+        std::string primarySubtag(const std::string& lang) {
+            size_t dash = lang.find('-');
+            return dash == std::string::npos ? lang : lang.substr(0, dash);
+        }
+
+        std::string canonicalLanguageCode(std::string_view raw) {
+            std::string norm = normalizeLang(raw);
+            if (norm.empty()) {
+                return std::string();
+            }
+            if (isZhHans(norm)) {
+                return "zh-Hans";
+            }
+            if (isZhHant(norm)) {
+                return "zh-Hant";
+            }
+            if (norm == "zh") {
+                return "zh";
+            }
+            std::string primary = primarySubtag(norm);
+            static constexpr const char* KNOWN_PRIMARY[] = {"en", "ja", "ko", "fr", "de", "es", "ru",
+                                                            "pt", "it", "th", "vi", "id", "ar"};
+            for (const char* code : KNOWN_PRIMARY) {
+                if (primary == code) {
+                    return primary;
+                }
+            }
+            return norm;
+        }
+
         bool isReplacement(const amll_parser::SubLyricContent& item) {
             return item.type.has_value() && normalizeLang(*item.type) == "replacement";
         }
 
-        int translationRank(const amll_parser::SubLyricContent& item) {
+        int defaultFallbackRank(const amll_parser::SubLyricContent& item) {
             if (!item.language.has_value() || item.language->empty()) {
                 return 0;
             }
             std::string lang = normalizeLang(*item.language);
             if (lang == "zh-hans" || lang == "zh-hans-cn" || lang == "zh-cn" || lang == "zh-sg") {
-                return 4;
+                return 40;
             }
-            if (lang.rfind("zh-hans", 0) == 0) {
-                return 3;
+            if (lang.rfind("zh-hans-", 0) == 0) {
+                return 35;
             }
-            if (lang == "zh-hant" || lang == "zh-hant-tw" || lang == "zh-tw" || lang == "zh-hk" || lang == "zh-mo") {
-                return 2;
+            if (isZhHant(lang)) {
+                return 25;
             }
             if (lang == "zh" || lang.rfind("zh-", 0) == 0) {
-                return 1;
+                return 15;
             }
             return 0;
         }
 
-        std::string pickTranslation(const std::vector<amll_parser::SubLyricContent>& items) {
+        int languageMatchRank(const amll_parser::SubLyricContent& item, const std::string& target) {
+            if (!item.language.has_value() || item.language->empty()) {
+                return 0;
+            }
+            std::string lang = normalizeLang(*item.language);
+            if (target == "zh-hans") {
+                if (lang == "zh-hans" || lang == "zh-hans-cn" || lang == "zh-cn" || lang == "zh-sg") {
+                    return 100;
+                }
+                if (lang.rfind("zh-hans-", 0) == 0) {
+                    return 95;
+                }
+                if (lang == "zh") {
+                    return 60;
+                }
+                if (isZhHant(lang)) {
+                    return 40;
+                }
+                if (lang.rfind("zh-", 0) == 0) {
+                    return 30;
+                }
+                return 0;
+            }
+            if (target == "zh-hant") {
+                if (lang == "zh-hant" || lang == "zh-hant-tw" || lang == "zh-tw" || lang == "zh-hk" || lang == "zh-mo") {
+                    return 100;
+                }
+                if (lang.rfind("zh-hant-", 0) == 0) {
+                    return 95;
+                }
+                if (lang == "zh") {
+                    return 60;
+                }
+                if (isZhHans(lang)) {
+                    return 40;
+                }
+                if (lang.rfind("zh-", 0) == 0) {
+                    return 30;
+                }
+                return 0;
+            }
+            if (target == "zh") {
+                if (lang == "zh") {
+                    return 100;
+                }
+                if (isZhHans(lang)) {
+                    return 90;
+                }
+                if (isZhHant(lang)) {
+                    return 85;
+                }
+                if (lang.rfind("zh-", 0) == 0) {
+                    return 80;
+                }
+                return 0;
+            }
+            if (lang == target) {
+                return 100;
+            }
+            if (lang.rfind(target + "-", 0) == 0) {
+                return 95;
+            }
+            std::string targetPrimary = primarySubtag(target);
+            if (primarySubtag(lang) == targetPrimary && targetPrimary != "zh") {
+                return 85;
+            }
+            return defaultFallbackRank(item);
+        }
+
+        std::string normalizeNewlines(std::string_view raw) {
+            std::string out;
+            out.reserve(raw.size());
+            for (size_t i = 0; i < raw.size(); ++i) {
+                if (raw[i] == '\r') {
+                    if (i + 1 < raw.size() && raw[i + 1] == '\n') {
+                        ++i;
+                    }
+                    out.push_back('\n');
+                } else {
+                    out.push_back(raw[i]);
+                }
+            }
+            size_t start = 0;
+            size_t end = out.size();
+            while (start < end && std::isspace((unsigned char) out[start]) != 0) {
+                ++start;
+            }
+            while (end > start && std::isspace((unsigned char) out[end - 1]) != 0) {
+                --end;
+            }
+            return out.substr(start, end - start);
+        }
+
+        void collectLanguages(const std::vector<amll_parser::SubLyricContent>& items,
+                              std::vector<std::string>& out) {
+            for (const auto& item : items) {
+                if (item.text.empty() || isReplacement(item) || !item.language.has_value() || item.language->empty()) {
+                    continue;
+                }
+                std::string code = canonicalLanguageCode(*item.language);
+                if (!code.empty() && std::find(out.begin(), out.end(), code) == out.end()) {
+                    out.push_back(std::move(code));
+                }
+            }
+        }
+
+        std::string pickTranslation(const std::vector<amll_parser::SubLyricContent>& items,
+                                    const std::string& target) {
+            if (target == "all") {
+                std::vector<std::string> seen;
+                std::string out;
+                for (const auto& item : items) {
+                    if (item.text.empty() || isReplacement(item)) {
+                        continue;
+                    }
+                    std::string cleaned = normalizeNewlines(item.text);
+                    if (cleaned.empty() || std::find(seen.begin(), seen.end(), cleaned) != seen.end()) {
+                        continue;
+                    }
+                    if (!out.empty()) {
+                        out.push_back('\n');
+                    }
+                    out += cleaned;
+                    seen.push_back(std::move(cleaned));
+                }
+                return out;
+            }
             const amll_parser::SubLyricContent* best = nullptr;
             int bestRank = -1;
             for (const auto& item : items) {
                 if (item.text.empty() || isReplacement(item)) {
                     continue;
                 }
-                int rank = translationRank(item);
+                int rank = languageMatchRank(item, target);
                 if (best == nullptr || rank > bestRank) {
                     best = &item;
                     bestRank = rank;
@@ -136,8 +302,12 @@ namespace TtmlLyrics {
         }
     }
 
-    Document parse(std::string_view xml) {
+    Document parse(std::string_view xml, std::string_view translationLanguage) {
         Document doc;
+        std::string target = normalizeLang(translationLanguage);
+        if (target.empty()) {
+            target = "zh-hans";
+        }
         auto parsed = amll_parser::parse_ttml_document(xml, {.require_line_key = false, .allow_ms_suffix = true});
         if (!parsed) {
             return doc;
@@ -166,6 +336,11 @@ namespace TtmlLyrics {
                 continue;
             }
 
+            collectLanguages(src.translations, doc.translationLanguages);
+            for (const auto* bg : bgList) {
+                collectLanguages(bg->translations, doc.translationLanguages);
+            }
+
             if (!hasMainText && hasBg) {
                 for (size_t idx = 0; idx < bgList.size(); ++idx) {
                     const auto* bg = bgList[idx];
@@ -174,9 +349,9 @@ namespace TtmlLyrics {
                     line.time = std::max(0, bg->start_time);
                     line.duration = std::max(0, bg->end_time - line.time);
                     line.original_lyric = bg->text;
-                    line.translated_lyric = pickTranslation(bg->translations);
+                    line.translated_lyric = pickTranslation(bg->translations, target);
                     if (idx == 0 && line.translated_lyric.empty()) {
-                        line.translated_lyric = pickTranslation(src.translations);
+                        line.translated_lyric = pickTranslation(src.translations, target);
                     }
                     mapWords(bg->words, bg->is_fallback_word, bg->romanizations, line.dynamic_lyric, line.roman_lyric);
                     doc.lines.push_back(std::move(line));
@@ -189,7 +364,7 @@ namespace TtmlLyrics {
             line.time = std::max(0, src.start_time);
             line.duration = std::max(0, src.end_time - line.time);
             line.original_lyric = src.text;
-            line.translated_lyric = pickTranslation(src.translations);
+            line.translated_lyric = pickTranslation(src.translations, target);
             mapWords(src.words, src.is_fallback_word, src.romanizations, line.dynamic_lyric, line.roman_lyric);
 
             if (bgList.size() == 1) {
@@ -197,7 +372,7 @@ namespace TtmlLyrics {
                 line.background_lyric = bg.text;
                 line.background_time = std::max(0, bg.start_time);
                 line.background_duration = std::max(0, bg.end_time - line.background_time);
-                line.background_translated_lyric = pickTranslation(bg.translations);
+                line.background_translated_lyric = pickTranslation(bg.translations, target);
                 mapWords(bg.words,
                          bg.is_fallback_word,
                          bg.romanizations,
@@ -217,10 +392,10 @@ namespace TtmlLyrics {
                     }
                     line.background_lyric += bg->text;
 
-                    std::string tr = pickTranslation(bg->translations);
+                    std::string tr = pickTranslation(bg->translations, target);
                     if (!tr.empty()) {
                         if (!line.background_translated_lyric.empty()) {
-                            line.background_translated_lyric.push_back(' ');
+                            line.background_translated_lyric.push_back(target == "all" ? '\n' : ' ');
                         }
                         line.background_translated_lyric += tr;
                     }

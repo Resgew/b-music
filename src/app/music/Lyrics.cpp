@@ -51,7 +51,9 @@ namespace Lyrics {
             int ttmlTries = 0;
             std::chrono::steady_clock::time_point ttmlRetry{};
             std::vector<b_music_base_ncm::LyricLine> ttml;
+            std::string ttmlRaw;
             std::string ttmlContributor;
+            std::vector<std::string> ttmlLanguages;
         };
 
         struct NcmPayload {
@@ -76,6 +78,9 @@ namespace Lyrics {
         unsigned revisionCount = 0;
         int priorityState = -1;
         int scriptState = -1;
+        bool translationLangLoaded = false;
+        std::string translationLangState;
+        constexpr const char* DEFAULT_TRANSLATION_LANG = "zh-Hans";
         constexpr const char* SCRIPT_KEYS[] = {"original", "simplified", "traditional"};
         const std::vector<Line> none;
 
@@ -909,9 +914,11 @@ namespace Lyrics {
                         }
                         found.ttmlDone = true;
                         if (result && !result->empty()) {
-                            TtmlLyrics::Document doc = TtmlLyrics::parse(*result);
+                            found.ttmlRaw = *result;
+                            TtmlLyrics::Document doc = TtmlLyrics::parse(found.ttmlRaw, translationLanguage());
                             found.ttml = std::move(doc.lines);
                             found.ttmlContributor = std::move(doc.contributor);
+                            found.ttmlLanguages = std::move(doc.translationLanguages);
                         }
                         if (!result && id == current && wantsTtml(found)) {
                             const std::string& reason = result.error().message;
@@ -983,6 +990,103 @@ namespace Lyrics {
             source.applied = Applied::None;
             settle(id);
         }
+    }
+
+    std::string translationLanguage() {
+        if (!translationLangLoaded) {
+            std::string saved = Json::text(Config::data(), "lyricTranslationLanguage", DEFAULT_TRANSLATION_LANG);
+            translationLangState = saved.empty() ? std::string(DEFAULT_TRANSLATION_LANG) : std::move(saved);
+            translationLangLoaded = true;
+        }
+        return translationLangState;
+    }
+
+    void setTranslationLanguage(const std::string& value) {
+        std::string next = value.empty() ? std::string(DEFAULT_TRANSLATION_LANG) : value;
+        if (translationLanguage() == next) {
+            return;
+        }
+        translationLangState = std::move(next);
+        Config::data()["lyricTranslationLanguage"] = translationLangState;
+        Config::save();
+        for (auto& [id, source] : sources) {
+            if (!source.ttmlRaw.empty()) {
+                TtmlLyrics::Document doc = TtmlLyrics::parse(source.ttmlRaw, translationLangState);
+                source.ttml = std::move(doc.lines);
+                source.ttmlContributor = std::move(doc.contributor);
+                source.ttmlLanguages = std::move(doc.translationLanguages);
+            }
+            source.applied = Applied::None;
+            settle(id);
+        }
+    }
+
+    std::vector<std::string> translationLanguages() {
+        auto source = sources.find(current);
+        return source == sources.end() ? std::vector<std::string>{} : source->second.ttmlLanguages;
+    }
+
+    std::string translationLanguageLabel(const std::string& code) {
+        if (code.empty()) {
+            return "简体中文";
+        }
+        std::string norm;
+        norm.reserve(code.size());
+        for (unsigned char c : code) {
+            norm.push_back(c == '_' ? '-' : (char) std::tolower(c));
+        }
+        if (norm == "all") {
+            return "全部";
+        }
+        if (norm == "zh-hans" || norm == "zh-hans-cn" || norm == "zh-cn" || norm == "zh-sg") {
+            return "简体中文";
+        }
+        if (norm == "zh-hant" || norm == "zh-hant-tw" || norm == "zh-tw" || norm == "zh-hk" || norm == "zh-mo") {
+            return "繁体中文";
+        }
+        if (norm == "zh") {
+            return "中文";
+        }
+        if (norm == "en") {
+            return "英语";
+        }
+        if (norm == "ja") {
+            return "日语";
+        }
+        if (norm == "ko") {
+            return "韩语";
+        }
+        if (norm == "fr") {
+            return "法语";
+        }
+        if (norm == "de") {
+            return "德语";
+        }
+        if (norm == "es") {
+            return "西班牙语";
+        }
+        if (norm == "ru") {
+            return "俄语";
+        }
+        if (norm == "pt") {
+            return "葡萄牙语";
+        }
+        if (norm == "it") {
+            return "意大利语";
+        }
+        if (norm == "th") {
+            return "泰语";
+        }
+        if (norm == "vi") {
+            return "越南语";
+        }
+        if (norm == "id") {
+            return "印尼语";
+        }
+        if (norm == "ar") {
+            return "阿拉伯语";
+        }
+        return code;
     }
 
     void poll() {

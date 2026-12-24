@@ -369,6 +369,45 @@ namespace SettingsScreen::detail {
                                      "settings#translation", "显示歌词翻译",
                                      [] { return configFlag("lyricTranslation", true); },
                                      [](bool on) { setConfigFlag("lyricTranslation", on); }, "翻译 双语 translation"),
+                             Row::select(
+                                     "settings#lyricTranslationLang", "翻译语言",
+                                     [] {
+                                         std::vector<std::pair<std::string, std::string>> options = {
+                                                 {"all", "全部"},
+                                                 {"zh-Hans", "简体中文"},
+                                                 {"zh-Hant", "繁体中文"},
+                                                 {"en", "英语"},
+                                                 {"ja", "日语"},
+                                                 {"ko", "韩语"},
+                                                 {"fr", "法语"},
+                                                 {"de", "德语"},
+                                                 {"es", "西班牙语"},
+                                                 {"ru", "俄语"},
+                                         };
+                                         auto hasCode = [&](const std::string& code) {
+                                             for (const auto& [k, _] : options) {
+                                                 if (k == code) {
+                                                     return true;
+                                                 }
+                                             }
+                                             return false;
+                                         };
+                                         for (const std::string& lang : Lyrics::translationLanguages()) {
+                                             if (!lang.empty() && !hasCode(lang)) {
+                                                 options.emplace_back(lang, Lyrics::translationLanguageLabel(lang));
+                                             }
+                                         }
+                                         std::string active = Lyrics::translationLanguage();
+                                         if (!active.empty() && !hasCode(active)) {
+                                             options.emplace_back(active, Lyrics::translationLanguageLabel(active));
+                                         }
+                                         return ModeBinding::mapped<std::string>(
+                                                 "settings#lyricTranslationLang",
+                                                 [] { return Lyrics::translationLanguage(); },
+                                                 [](const std::string& value) { Lyrics::setTranslationLanguage(value); },
+                                                 std::move(options), Lyrics::translationLanguageLabel(active));
+                                     },
+                                     "翻译 语言 多语种 全部 中文 英文 日语 韩语 translation language multilingual all"),
                              Row::toggle(
                                      "settings#fixFuck", "还原被打码的脏话", [] { return configFlag("fixFuck", true); },
                                      [](bool on) {

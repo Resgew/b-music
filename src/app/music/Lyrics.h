@@ -37,6 +37,10 @@ namespace Lyrics {
     void setPriority(Priority value);
     Script script();
     void setScript(Script value);
+    std::string translationLanguage();
+    void setTranslationLanguage(const std::string& value);
+    std::vector<std::string> translationLanguages();
+    std::string translationLanguageLabel(const std::string& code);
     void poll();
     void retry();
     void reload();
