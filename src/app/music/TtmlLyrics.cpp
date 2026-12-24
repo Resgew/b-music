@@ -216,42 +216,55 @@ namespace TtmlLyrics {
                 }
                 return out;
             }
-            const amll_parser::SubLyricContent* best = nullptr;
             int bestRank = -1;
+            std::string bestLang;
             for (const auto& item : items) {
                 if (item.text.empty() || isReplacement(item)) {
                     continue;
                 }
                 int rank = languageMatchRank(item, target);
-                if (best == nullptr || rank > bestRank) {
-                    best = &item;
+                if (bestRank < 0 || rank > bestRank) {
                     bestRank = rank;
+                    bestLang = item.language.has_value() ? canonicalLanguageCode(*item.language) : std::string();
                 }
             }
-            return best != nullptr ? best->text : std::string();
-        }
-
-        std::string pickRomanization(const std::vector<amll_parser::SubLyricContent>& items) {
-            const amll_parser::SubLyricContent* chosen = nullptr;
-            for (const auto& item : items) {
-                if (isReplacement(item)) {
-                    continue;
-                }
-                if (!item.words.empty()) {
-                    chosen = &item;
-                    break;
-                }
-                if (chosen == nullptr && !normalizeNewlines(item.text).empty()) {
-                    chosen = &item;
-                }
-            }
-            if (chosen == nullptr) {
+            if (bestRank < 0) {
                 return std::string();
             }
-            std::string text = normalizeNewlines(chosen->text);
-            if (text.empty() && !chosen->words.empty()) {
+            std::vector<std::string> seen;
+            std::string out;
+            for (const auto& item : items) {
+                if (item.text.empty() || isReplacement(item)) {
+                    continue;
+                }
+                int rank = languageMatchRank(item, target);
+                std::string lang = item.language.has_value() ? canonicalLanguageCode(*item.language) : std::string();
+                if (rank != bestRank || lang != bestLang) {
+                    continue;
+                }
+                std::string cleaned = normalizeNewlines(item.text);
+                if (cleaned.empty() || std::find(seen.begin(), seen.end(), cleaned) != seen.end()) {
+                    continue;
+                }
+                if (!out.empty()) {
+                    out.push_back('\n');
+                }
+                out += cleaned;
+                seen.push_back(std::move(cleaned));
+            }
+            return out;
+        }
+
+        struct MergedRoman {
+            std::string text;
+            std::vector<amll_parser::Syllable> words;
+        };
+
+        std::string romanTextOf(const amll_parser::SubLyricContent& item) {
+            std::string text = normalizeNewlines(item.text);
+            if (text.empty() && !item.words.empty()) {
                 std::string joined;
-                for (const auto& w : chosen->words) {
+                for (const auto& w : item.words) {
                     joined += w.text;
                     if (w.ends_with_space) {
                         joined.push_back(' ');
@@ -262,21 +275,55 @@ namespace TtmlLyrics {
             return text;
         }
 
-        const amll_parser::SubLyricContent* selectRomanizationItem(
-                const std::vector<amll_parser::SubLyricContent>& items) {
-            const amll_parser::SubLyricContent* chosen = nullptr;
+        MergedRoman mergeRomanizations(const std::vector<amll_parser::SubLyricContent>& items) {
+            MergedRoman out;
+            bool foundLang = false;
+            std::string targetLang;
             for (const auto& item : items) {
                 if (isReplacement(item)) {
                     continue;
                 }
                 if (!item.words.empty()) {
-                    return &item;
-                }
-                if (chosen == nullptr && !normalizeNewlines(item.text).empty()) {
-                    chosen = &item;
+                    targetLang = item.language.has_value() ? canonicalLanguageCode(*item.language) : std::string();
+                    foundLang = true;
+                    break;
                 }
             }
-            return chosen;
+            if (!foundLang) {
+                for (const auto& item : items) {
+                    if (isReplacement(item) || normalizeNewlines(item.text).empty()) {
+                        continue;
+                    }
+                    targetLang = item.language.has_value() ? canonicalLanguageCode(*item.language) : std::string();
+                    foundLang = true;
+                    break;
+                }
+            }
+            if (!foundLang) {
+                return out;
+            }
+            std::vector<std::string> seen;
+            for (const auto& item : items) {
+                if (isReplacement(item)) {
+                    continue;
+                }
+                std::string lang = item.language.has_value() ? canonicalLanguageCode(*item.language) : std::string();
+                if (lang != targetLang) {
+                    continue;
+                }
+                std::string text = romanTextOf(item);
+                if (!text.empty() && std::find(seen.begin(), seen.end(), text) == seen.end()) {
+                    if (!out.text.empty()) {
+                        out.text.push_back('\n');
+                    }
+                    out.text += text;
+                    seen.push_back(std::move(text));
+                }
+                if (!item.words.empty()) {
+                    out.words.insert(out.words.end(), item.words.begin(), item.words.end());
+                }
+            }
+            return out;
         }
 
         void mapWords(const std::vector<amll_parser::Syllable>& srcWords,
@@ -284,10 +331,8 @@ namespace TtmlLyrics {
                       const std::vector<amll_parser::SubLyricContent>& romans,
                       std::vector<b_music_base_ncm::DynamicLyricWord>& outWords,
                       std::string& outRoman) {
-            const amll_parser::SubLyricContent* chosenRoman = selectRomanizationItem(romans);
-            if (chosenRoman != nullptr) {
-                outRoman = pickRomanization(romans);
-            }
+            MergedRoman merged = mergeRomanizations(romans);
+            outRoman = std::move(merged.text);
 
             if (srcWords.empty() || isFallback) {
                 return;
@@ -305,8 +350,8 @@ namespace TtmlLyrics {
                 aligned.push_back(std::move(aw));
             }
 
-            if (chosenRoman != nullptr && !chosenRoman->words.empty()) {
-                amll_parser::align_romanization(aligned, chosenRoman->words);
+            if (!merged.words.empty()) {
+                amll_parser::align_romanization(aligned, merged.words);
             }
 
             outWords.reserve(srcWords.size());
@@ -338,6 +383,36 @@ namespace TtmlLyrics {
             }
         }
 
+        int effectiveStartTime(const amll_parser::LyricLine& line) {
+            if (!line.text.empty() || line.start_time > 0) {
+                return std::max(0, line.start_time);
+            }
+            for (const auto& bg : line.background_vocals) {
+                if (!bg.text.empty() && bg.start_time > 0) {
+                    return bg.start_time;
+                }
+            }
+            if (line.background_vocal.has_value() && line.background_vocal->start_time > 0) {
+                return line.background_vocal->start_time;
+            }
+            return std::max(0, line.start_time);
+        }
+
+        std::pair<int, int> resolveBgTiming(const amll_parser::BackgroundVocal& bg,
+                                            const amll_parser::LyricLine& src) {
+            if (bg.start_time <= 0 && bg.end_time <= 0 && (src.start_time > 0 || src.end_time > 0)) {
+                return {std::max(0, src.start_time), std::max(0, src.end_time)};
+            }
+            return {std::max(0, bg.start_time), std::max(0, bg.end_time)};
+        }
+
+        std::string formatDiagnostic(const amll_parser::Diagnostic& diag) {
+            const char* prefix = diag.code == amll_parser::DiagnosticCode::InvalidTime
+                    ? "InvalidTime: "
+                    : "InvalidAttributeValue: ";
+            return std::string(prefix) + diag.message;
+        }
+
         std::string joinValues(const std::vector<std::string>& values) {
             std::string out;
             for (size_t i = 0; i < values.size(); ++i) {
@@ -358,14 +433,32 @@ namespace TtmlLyrics {
         }
         auto parsed = amll_parser::parse_ttml_document(xml, {.require_line_key = false, .allow_ms_suffix = true});
         if (!parsed) {
+            doc.ok = false;
+            doc.error = parsed.error().message;
             return doc;
         }
         const auto& result = *parsed;
+        doc.ok = true;
+        doc.diagnostics.reserve(result.diagnostics.size());
+        for (const auto& diag : result.diagnostics) {
+            doc.diagnostics.push_back(formatDiagnostic(diag));
+        }
+
+        std::vector<const amll_parser::LyricLine*> ordered;
+        ordered.reserve(result.lines.size());
+        for (const auto& src : result.lines) {
+            ordered.push_back(&src);
+        }
+        std::stable_sort(ordered.begin(), ordered.end(),
+                         [](const amll_parser::LyricLine* a, const amll_parser::LyricLine* b) {
+                             return effectiveStartTime(*a) < effectiveStartTime(*b);
+                         });
 
         amll_parser::DuetTracker duetTracker;
-        doc.lines.reserve(result.lines.size());
+        doc.lines.reserve(ordered.size());
 
-        for (const auto& src : result.lines) {
+        for (const amll_parser::LyricLine* srcPtr : ordered) {
+            const auto& src = *srcPtr;
             bool isDuet = duetTracker.next(result.metadata, src.agent_id);
             bool hasMainText = !src.text.empty();
             std::vector<const amll_parser::BackgroundVocal*> bgList;
@@ -392,10 +485,11 @@ namespace TtmlLyrics {
             if (!hasMainText && hasBg) {
                 for (size_t idx = 0; idx < bgList.size(); ++idx) {
                     const auto* bg = bgList[idx];
+                    auto [bgStart, bgEnd] = resolveBgTiming(*bg, src);
                     b_music_base_ncm::LyricLine line;
                     line.duet = isDuet;
-                    line.time = std::max(0, bg->start_time);
-                    line.duration = std::max(0, bg->end_time - line.time);
+                    line.time = bgStart;
+                    line.duration = std::max(0, bgEnd - bgStart);
                     line.original_lyric = bg->text;
                     line.translated_lyric = pickTranslation(bg->translations, target);
                     if (idx == 0 && line.translated_lyric.empty()) {
@@ -418,9 +512,10 @@ namespace TtmlLyrics {
 
             if (bgList.size() == 1) {
                 const auto& bg = *bgList.front();
+                auto [bgStart, bgEnd] = resolveBgTiming(bg, src);
                 line.background_lyric = bg.text;
-                line.background_time = std::max(0, bg.start_time);
-                line.background_duration = std::max(0, bg.end_time - line.background_time);
+                line.background_time = bgStart;
+                line.background_duration = std::max(0, bgEnd - bgStart);
                 line.background_translated_lyric = pickTranslation(bg.translations, target);
                 mapWords(bg.words,
                          bg.is_fallback_word,
@@ -428,13 +523,30 @@ namespace TtmlLyrics {
                          line.background_dynamic_lyric,
                          line.background_roman_lyric);
             } else if (bgList.size() > 1) {
-                int bgStart = std::max(0, bgList.front()->start_time);
-                int bgEnd = std::max(bgStart, bgList.front()->end_time);
+                struct BgSegment {
+                    int start = 0;
+                    int end = 0;
+                    std::string text;
+                    std::vector<b_music_base_ncm::DynamicLyricWord> words;
+                    std::string roman;
+                };
+                std::vector<BgSegment> segments;
+                segments.reserve(bgList.size());
+                bool anyDynamic = false;
+                int bgStart = 0;
+                int bgEnd = 0;
+                bool hasRange = false;
                 for (const auto* bg : bgList) {
-                    const int s = std::max(0, bg->start_time);
-                    const int e = std::max(s, bg->end_time);
-                    bgStart = std::min(bgStart, s);
-                    bgEnd = std::max(bgEnd, e);
+                    auto [s, eRaw] = resolveBgTiming(*bg, src);
+                    int e = std::max(s, eRaw);
+                    if (!hasRange) {
+                        bgStart = s;
+                        bgEnd = e;
+                        hasRange = true;
+                    } else {
+                        bgStart = std::min(bgStart, s);
+                        bgEnd = std::max(bgEnd, e);
+                    }
 
                     if (!line.background_lyric.empty()) {
                         line.background_lyric.push_back(' ');
@@ -449,16 +561,24 @@ namespace TtmlLyrics {
                         line.background_translated_lyric += tr;
                     }
 
-                    std::vector<b_music_base_ncm::DynamicLyricWord> words;
-                    std::string roman;
-                    mapWords(bg->words, bg->is_fallback_word, bg->romanizations, words, roman);
-                    if (!roman.empty()) {
+                    BgSegment seg;
+                    seg.start = s;
+                    seg.end = e;
+                    seg.text = bg->text;
+                    mapWords(bg->words, bg->is_fallback_word, bg->romanizations, seg.words, seg.roman);
+                    if (!seg.roman.empty()) {
                         if (!line.background_roman_lyric.empty()) {
                             line.background_roman_lyric.push_back(' ');
                         }
-                        line.background_roman_lyric += roman;
+                        line.background_roman_lyric += seg.roman;
                     }
-                    if (!words.empty()) {
+                    if (!seg.words.empty()) {
+                        anyDynamic = true;
+                    }
+                    segments.push_back(std::move(seg));
+                }
+                if (anyDynamic) {
+                    for (auto& seg : segments) {
                         if (!line.background_dynamic_lyric.empty()) {
                             auto& prev = line.background_dynamic_lyric.back();
                             if (!prev.word.empty() && !std::isspace((unsigned char) prev.word.back())) {
@@ -466,9 +586,18 @@ namespace TtmlLyrics {
                                 prev.ends_with_space = true;
                             }
                         }
-                        line.background_dynamic_lyric.insert(line.background_dynamic_lyric.end(),
-                                                             std::make_move_iterator(words.begin()),
-                                                             std::make_move_iterator(words.end()));
+                        if (!seg.words.empty()) {
+                            line.background_dynamic_lyric.insert(line.background_dynamic_lyric.end(),
+                                                                 std::make_move_iterator(seg.words.begin()),
+                                                                 std::make_move_iterator(seg.words.end()));
+                        } else if (!seg.text.empty()) {
+                            b_music_base_ncm::DynamicLyricWord fallback;
+                            fallback.time = seg.start;
+                            fallback.duration = std::max(0, seg.end - seg.start);
+                            fallback.word = std::move(seg.text);
+                            fallback.roman_word = std::move(seg.roman);
+                            line.background_dynamic_lyric.push_back(std::move(fallback));
+                        }
                     }
                 }
                 line.background_time = bgStart;

@@ -176,6 +176,7 @@ namespace LyricsMotion {
 
         struct Word {
             std::string text;
+            std::string roman;
             float x = 0.0f;
             float base = 0.0f;
             float width = 0.0f;
@@ -195,10 +196,13 @@ namespace LyricsMotion {
             bool title = false;
             bool emphasis = false;
             bool held = false;
+            bool obscene = false;
+            int emptyBeat = 0;
             float anchor = 0.5f;
             bool scatter = false;
             Enter enter = Enter::Rise;
             std::vector<Letter> letters;
+            std::vector<Lyrics::RubyTag> ruby;
         };
 
         struct Note {
@@ -281,6 +285,7 @@ namespace LyricsMotion {
             float py = 0.0f;
             float grade = 0.0f;
             bool below = false;
+            bool showWordRoman = false;
         };
 
         Shot current;
@@ -295,6 +300,7 @@ namespace LyricsMotion {
         bool builtTranslation = true;
         bool builtRomanization = true;
         bool builtSwapOrder = false;
+        bool builtFixFuck = true;
         unsigned builtFonts = 0;
         float clock = 0.0f;
         Vec rig;
@@ -452,11 +458,29 @@ namespace LyricsMotion {
         }
 
         bool longNote(const Word& word) {
-            if (word.duration < LONG_NOTE_MS) {
+            if (word.duration < LONG_NOTE_MS && word.emptyBeat <= 0) {
                 return false;
             }
             size_t count = letterCount(word.text);
             return count > 0 && count <= LONG_NOTE_CHARS;
+        }
+
+        bool hasRubyIn(const std::vector<Word>& words) {
+            for (const Word& word : words) {
+                if (!word.ruby.empty()) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        bool hasRomanIn(const std::vector<Word>& words) {
+            for (const Word& word : words) {
+                if (!word.roman.empty()) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         void spell(Word& word, uint32_t seed) {
@@ -527,7 +551,14 @@ namespace LyricsMotion {
                     flow();
                 }
             }
-            float rowH = std::round(size * ROW);
+            float rowScale = ROW;
+            if (hasRubyIn(words)) {
+                rowScale += 0.34f;
+            }
+            if (shot.showWordRoman) {
+                rowScale += 0.30f;
+            }
+            float rowH = std::round(size * rowScale);
             float baseline = UiFont::lineBaseline(0.0f, rowH, UiFont::MOTION_LYRIC, size);
             for (size_t r = 0; r < starts.size(); r++) {
                 size_t from = starts[r];
@@ -568,7 +599,14 @@ namespace LyricsMotion {
             static const float three[] = {-1.0f, 0.85f, 0.1f};
             static const float four[] = {-0.9f, 0.3f, -0.25f, 1.0f};
             const float* table = units.size() == 2 ? two : units.size() == 3 ? three : four;
-            float rowH = std::round(size * CASCADE_ROW);
+            float rowScale = CASCADE_ROW;
+            if (hasRubyIn(words)) {
+                rowScale += 0.34f;
+            }
+            if (shot.showWordRoman) {
+                rowScale += 0.30f;
+            }
+            float rowH = std::round(size * rowScale);
             float baseline = UiFont::lineBaseline(0.0f, rowH, UiFont::MOTION_LYRIC, size);
             for (size_t u = 0; u < units.size(); u++) {
                 float limit = std::max(0.0f, (room - units[u].fit) * 0.5f);
@@ -891,7 +929,7 @@ namespace LyricsMotion {
             return shared ? std::round(base * SHARED_SIZE) : base;
         }
 
-        Shot build(int index, float w, bool translation, bool romanization, bool swapOrder) {
+        Shot build(int index, float w, bool translation, bool romanization, bool swapOrder, bool fixFuck) {
             Shot shot;
             const std::vector<Lyrics::Line>& lines = LyricsFeed::lines();
             if (index < 0 || index >= (int) lines.size()) {
@@ -918,9 +956,13 @@ namespace LyricsMotion {
                         continue;
                     }
                     Word word;
-                    word.text = from.text;
+                    word.text = (!fixFuck && from.obscene) ? LyricsText::maskObscene(from.text) : from.text;
+                    word.roman = from.roman;
                     word.start = from.start;
                     word.duration = from.duration;
+                    word.obscene = from.obscene;
+                    word.emptyBeat = from.emptyBeat;
+                    word.ruby = from.ruby;
                     words.push_back(std::move(word));
                 }
             } else {
@@ -1046,6 +1088,7 @@ namespace LyricsMotion {
                     word.punchTo = word.until;
                 }
             }
+            shot.showWordRoman = romanization && hasRomanIn(words);
             if (shot.layout == Layout::Solo) {
                 for (size_t g = 0; g < groups.size(); g++) {
                     Enter style = g + 1 == groups.size()    ? enter
@@ -1092,7 +1135,7 @@ namespace LyricsMotion {
             shot.bottom = shot.height * 0.5f + shot.size * 0.3f;
             float extra = std::clamp(std::round(base * EXTRA_RATIO), EXTRA_MIN, EXTRA_MAX);
             auto addRoman = [&] {
-                if (!romanization || line.roman.empty()) {
+                if (!romanization || shot.showWordRoman || line.roman.empty()) {
                     return;
                 }
                 if (!shot.notes.empty()) {
@@ -1386,10 +1429,11 @@ namespace LyricsMotion {
                 return HOLD_GROW * at +
                         HOLD_CREST * spread * 0.8862269f * (std::erf((at - crest) / spread) + std::erf(crest / spread));
             };
+            float beatBoost = 1.0f + (float) std::min(word.emptyBeat, 4) * 0.10f;
             swell.shift = hold * span * (grown(edge) - grown(word.anchor));
-            swell.scale = 1.0f + hold * (HOLD_GROW + HOLD_CREST * peak);
-            swell.lift = hold * (HOLD_RISE + HOLD_LIFT * peak) * word.size;
-            swell.glow = hold * (0.6f + 0.9f * peak);
+            swell.scale = 1.0f + hold * (HOLD_GROW + HOLD_CREST * peak) * beatBoost;
+            swell.lift = hold * (HOLD_RISE + HOLD_LIFT * peak) * word.size * beatBoost;
+            swell.glow = hold * (0.6f + 0.9f * peak) * beatBoost;
             return swell;
         }
 
@@ -1497,6 +1541,34 @@ namespace LyricsMotion {
             }
             glyphs(LyricsText::trimmedRight(word.text), lens.x(pivot + pose.dx + (word.x - pivot) * pose.scale), y,
                    size, white(shown), UiFont::MOTION_LYRIC, pixels);
+            float wordScreenX = lens.x(pivot + pose.dx + (word.x - pivot) * pose.scale);
+            float wordScreenW = word.fit * lens.zoom * pose.scale;
+            if (!word.ruby.empty()) {
+                float rubySize = std::max(9.0f, size * 0.34f);
+                float totalW = 0.0f;
+                for (const Lyrics::RubyTag& tag : word.ruby) {
+                    totalW += UiFont::width(tag.text, UiFont::MOTION_NOTE, rubySize);
+                }
+                float rx = wordScreenX + (wordScreenW - totalW) * 0.5f;
+                float ry = y - size * 0.86f;
+                for (const Lyrics::RubyTag& tag : word.ruby) {
+                    float tagEnd = (float) (tag.start + std::max(tag.duration, 120));
+                    float tagGlow = ms >= tag.start ? 1.0f - smooth(((float) ms - tagEnd) / AFTERGLOW) : 0.45f;
+                    float tagTone = 0.72f + 0.28f * tagGlow;
+                    glyphs(tag.text, rx, ry, rubySize, white(alpha * pose.alpha * tagTone * 0.88f),
+                           UiFont::MOTION_NOTE, rubySize);
+                    rx += UiFont::width(tag.text, UiFont::MOTION_NOTE, rubySize);
+                }
+            }
+            if (shot.showWordRoman && !word.roman.empty()) {
+                float romanSize = std::max(10.0f, size * 0.28f);
+                float romanW = UiFont::width(word.roman, UiFont::MOTION_NOTE, romanSize);
+                float rx = wordScreenX + (wordScreenW - romanW) * 0.5f;
+                float ry = y + romanSize * 1.15f;
+                float romanTone = ms >= word.start ? (0.72f + 0.28f * glow) : 0.52f;
+                glyphs(word.roman, rx, ry, romanSize, white(alpha * pose.alpha * romanTone * 0.86f),
+                       UiFont::MOTION_NOTE, romanSize);
+            }
         }
 
         void drawEcho(const Echo& echo, const Lens& lens, double ms, float alpha, float extras) {
@@ -1812,11 +1884,12 @@ namespace LyricsMotion {
         bool translation = translationOn();
         bool romanization = romanizationOn();
         bool swapOrder = swapOrderOn();
+        bool fixFuck = Config::data().value("fixFuck", true);
         int target = targetAt(ms);
         unsigned fonts = UiFont::lyricGeneration();
         bool resized = std::fabs(w - builtWidth) > 0.5f || std::fabs(h - builtHeight) > 0.5f;
         bool styleChanged = translation != builtTranslation || romanization != builtRomanization ||
-                swapOrder != builtSwapOrder || fonts != builtFonts;
+                swapOrder != builtSwapOrder || fixFuck != builtFixFuck || fonts != builtFonts;
         bool sameSong = song == builtSong;
         bool revised = revision != builtRevision;
         if (sameSong && !styleChanged && !LyricsFeed::offline()) {
@@ -1828,10 +1901,10 @@ namespace LyricsMotion {
             } else if (reflowPending) {
                 // A line ending on this frame may still move into the other voice.
                 if (!revised && current.line >= 0) {
-                    refit(current, build(current.line, w, translation, romanization, swapOrder));
+                    refit(current, build(current.line, w, translation, romanization, swapOrder, fixFuck));
                 }
                 if (!revised && partner.line >= 0) {
-                    refit(partner, build(partner.line, w, translation, romanization, swapOrder));
+                    refit(partner, build(partner.line, w, translation, romanization, swapOrder, fixFuck));
                 }
                 builtWidth = w;
                 builtHeight = h;
@@ -1848,7 +1921,7 @@ namespace LyricsMotion {
             builtRevision = revision;
             builtWidth = w;
             builtHeight = h;
-            Shot rebuilt = build(target, w, translation, romanization, swapOrder);
+            Shot rebuilt = build(target, w, translation, romanization, swapOrder, fixFuck);
             if (rebuilt.line >= 0 && rebuilt.interlude == current.interlude &&
                 std::abs(rebuilt.start - current.start) <= SAME_LINE_MS) {
                 refit(current, std::move(rebuilt));
@@ -1857,7 +1930,7 @@ namespace LyricsMotion {
             if (partner.line >= 0) {
                 int index = swapped ? -1 : partnerAt(target);
                 if (index >= 0) {
-                    refit(partner, build(index, w, translation, romanization, swapOrder));
+                    refit(partner, build(index, w, translation, romanization, swapOrder, fixFuck));
                 } else {
                     outgoing = std::move(partner);
                     outgoing.gone = 0.0f;
@@ -1867,7 +1940,7 @@ namespace LyricsMotion {
         }
         if (stale) {
             reflowPending = false;
-            Shot rebuilt = build(target, w, translation, romanization, swapOrder);
+            Shot rebuilt = build(target, w, translation, romanization, swapOrder, fixFuck);
             Spot spot = spotFor(rebuilt, none, false, w, h);
             if (sameSong && !revised && current.placed && current.line == target) {
                 rebuilt.cx = current.cx;
@@ -1900,9 +1973,10 @@ namespace LyricsMotion {
             builtTranslation = translation;
             builtRomanization = romanization;
             builtSwapOrder = swapOrder;
+            builtFixFuck = fixFuck;
             builtFonts = fonts;
         } else if (target != current.line || swapped) {
-            Shot next = build(target, w, translation, romanization, swapOrder);
+            Shot next = build(target, w, translation, romanization, swapOrder, fixFuck);
             if (current.line >= 0 && !current.interlude) {
                 sungStart = current.start;
                 sungSpan = current.duration;

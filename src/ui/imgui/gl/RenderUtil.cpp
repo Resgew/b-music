@@ -118,7 +118,8 @@ namespace RenderUtil {
             double y = 0.0;
         };
 
-        std::vector<ChainPoint> buildSlabSide(const std::vector<SlabD>& run, double rad, double aa, bool isRight) {
+        std::vector<ChainPoint> buildSlabSide(const std::vector<SlabD>& run, double rad, double inset, double outset,
+                                              bool isRight) {
             constexpr int STEPS = 10;
             constexpr double HALF_PI = 1.5707963267948966;
 
@@ -186,8 +187,9 @@ namespace RenderUtil {
                 bool concave = isRight ? (cross < 0.0) : (cross > 0.0);
                 double cx = p.x - r * inX + r * outX;
                 double cy = p.y - r * inY + r * outY;
-                double ro = concave ? std::max(0.0, r - aa) : (r + aa);
-                int steps = (r > 0.05 || (!concave && aa > 0.0)) ? STEPS : 0;
+                double ri = concave ? (r + inset) : std::max(0.0, r - inset);
+                double ro = concave ? std::max(0.0, r - outset) : (r + outset);
+                int steps = (r > 0.05 || (!concave && (inset + outset) > 0.0)) ? STEPS : 0;
                 for (int st = 0; st <= steps; ++st) {
                     double ca = 1.0;
                     double sa = 0.0;
@@ -201,8 +203,8 @@ namespace RenderUtil {
                     }
                     double dirX = -outX * ca + inX * sa;
                     double dirY = -outY * ca + inY * sa;
-                    double ix = cx + r * dirX;
-                    double iy = cy + r * dirY;
+                    double ix = cx + ri * dirX;
+                    double iy = cy + ri * dirY;
                     double ox = cx + ro * dirX;
                     double oy = cy + ro * dirY;
                     if (!chain.empty() && iy < chain.back().iy) {
@@ -260,25 +262,19 @@ namespace RenderUtil {
                 return;
             }
             double aa = std::max(0.0, (double) dl->_FringeScale);
-            double halfAA = aa * 0.5;
             double minW = run.front().x1 - run.front().x0;
+            double minH = run.front().y1 - run.front().y0;
             for (const SlabD& slab : run) {
                 minW = std::min(minW, slab.x1 - slab.x0);
+                minH = std::min(minH, slab.y1 - slab.y0);
             }
             double minOverlap = minW;
             for (size_t i = 1; i < run.size(); ++i) {
                 double overlap = std::min(run[i - 1].x1, run[i].x1) - std::max(run[i - 1].x0, run[i].x0);
                 minOverlap = std::min(minOverlap, overlap);
             }
-            double dx = std::max(0.0, std::min({halfAA, minW * 0.25, minOverlap * 0.25}));
-            double dyTop = std::min(halfAA, (run.front().y1 - run.front().y0) * 0.25);
-            double dyBot = std::min(halfAA, (run.back().y1 - run.back().y0) * 0.25);
-            for (SlabD& slab : run) {
-                slab.x0 += dx;
-                slab.x1 -= dx;
-            }
-            run.front().y0 += dyTop;
-            run.back().y1 -= dyBot;
+            double inset = std::max(0.0, std::min({aa * 0.5, minW * 0.25, minH * 0.25, minOverlap * 0.25}));
+            double outset = std::max(0.0, aa - inset);
             for (size_t i = 1; i < run.size(); ++i) {
                 if (std::fabs(run[i].x0 - run[i - 1].x0) <= 0.05) {
                     run[i].x0 = run[i - 1].x0;
@@ -291,8 +287,8 @@ namespace RenderUtil {
                 run[i].y0 = midY;
             }
 
-            std::vector<ChainPoint> right = buildSlabSide(run, rad, aa, true);
-            std::vector<ChainPoint> left = buildSlabSide(run, rad, aa, false);
+            std::vector<ChainPoint> right = buildSlabSide(run, rad, inset, outset, true);
+            std::vector<ChainPoint> left = buildSlabSide(run, rad, inset, outset, false);
             if (right.size() < 2 || left.size() < 2) {
                 return;
             }

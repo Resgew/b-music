@@ -10,10 +10,20 @@ namespace Lyrics {
     enum class Priority { Amll, Ncm };
     enum class Script { Original, Simplified, Traditional };
 
+    struct RubyTag {
+        int start = 0;
+        int duration = 0;
+        std::string text;
+    };
+
     struct Word {
         int start = 0;
         int duration = 0;
         std::string text;
+        std::string roman;
+        bool obscene = false;
+        int emptyBeat = 0;
+        std::vector<RubyTag> ruby;
     };
 
     struct Line {

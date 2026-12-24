@@ -361,39 +361,58 @@ inline bool is_unicode_whitespace(std::uint32_t cp) noexcept {
            cp == 0x2029U || cp == 0x202FU || cp == 0x205FU || cp == 0x3000U || cp == 0xFEFFU;
 }
 
+inline bool is_horizontal_whitespace(std::uint32_t cp) noexcept {
+    return is_unicode_whitespace(cp) && cp != '\n' && cp != '\r';
+}
+
 inline std::string normalize_text(std::string_view input, bool trim_edges) {
     std::string out;
     out.reserve(input.size());
     bool in_ws = false;
+    bool ws_has_newline = false;
+    bool saw_non_ws = false;
     std::size_t pos = 0;
     while (pos < input.size()) {
         std::uint32_t cp = 0;
         const std::size_t len = decode_utf8_at(input, pos, cp);
         if (is_unicode_whitespace(cp)) {
-            if (!in_ws) {
-                out.push_back(' ');
-                in_ws = true;
+            in_ws = true;
+            if (cp == '\n' || cp == '\r') {
+                ws_has_newline = true;
             }
         } else {
+            if (in_ws && (!trim_edges || saw_non_ws)) {
+                out.push_back(ws_has_newline ? '\n' : ' ');
+            }
             out.append(input.substr(pos, len));
             in_ws = false;
+            ws_has_newline = false;
+            saw_non_ws = true;
         }
         pos += len;
     }
-    if (trim_edges) {
-        std::size_t start = 0;
-        while (start < out.size() && out[start] == ' ') {
-            ++start;
-        }
-        std::size_t end = out.size();
-        while (end > start && out[end - 1] == ' ') {
-            --end;
-        }
-        if (start > 0 || end < out.size()) {
-            return out.substr(start, end - start);
-        }
+    if (in_ws && !trim_edges) {
+        out.push_back(ws_has_newline ? '\n' : ' ');
     }
     return out;
+}
+
+inline std::string normalize_inline_text_chunk(std::string_view raw_text,
+                                              bool preserve_newlines = false) {
+    std::string normalized = normalize_text(raw_text, false);
+    if (normalized.empty() || normalized == "\n") {
+        return {};
+    }
+    if (normalized.front() == '\n') {
+        normalized.erase(normalized.begin());
+    }
+    if (!normalized.empty() && normalized.back() == '\n') {
+        normalized.pop_back();
+    }
+    if (!preserve_newlines) {
+        std::replace(normalized.begin(), normalized.end(), '\n', ' ');
+    }
+    return normalized;
 }
 
 inline std::string trim_start(std::string_view input) {
@@ -421,6 +440,20 @@ inline std::string trim_end(std::string_view input) {
         pos += len;
     }
     return std::string(input.substr(0, last_non_ws_end));
+}
+
+inline std::string trim_end_horizontal(std::string_view input) {
+    std::size_t last_end = 0;
+    std::size_t pos = 0;
+    while (pos < input.size()) {
+        std::uint32_t cp = 0;
+        const std::size_t len = decode_utf8_at(input, pos, cp);
+        if (!is_horizontal_whitespace(cp)) {
+            last_end = pos + len;
+        }
+        pos += len;
+    }
+    return std::string(input.substr(0, last_end));
 }
 
 inline std::string trim_both(std::string_view input) {
@@ -473,32 +506,101 @@ inline bool ends_with_whitespace(std::string_view input) noexcept {
     return is_unicode_whitespace(last_cp);
 }
 
-inline std::string strip_leading_parens(std::string_view input) {
-    std::size_t pos = 0;
-    while (pos < input.size()) {
-        if (input[pos] == '(') {
-            ++pos;
-        } else if (pos + 3 <= input.size() && input.substr(pos, 3) == "\xEF\xBC\x88") {
-            pos += 3;
-        } else {
-            break;
-        }
+inline bool starts_with_horizontal_whitespace(std::string_view input) noexcept {
+    if (input.empty()) {
+        return false;
     }
-    return std::string(input.substr(pos));
+    std::uint32_t cp = 0;
+    decode_utf8_at(input, 0, cp);
+    return is_horizontal_whitespace(cp);
 }
 
-inline std::string strip_trailing_parens(std::string_view input) {
-    std::size_t end = input.size();
-    while (end > 0) {
-        if (input[end - 1] == ')') {
-            --end;
-        } else if (end >= 3 && input.substr(end - 3, 3) == "\xEF\xBC\x89") {
-            end -= 3;
+inline bool ends_with_horizontal_whitespace(std::string_view input) noexcept {
+    if (input.empty()) {
+        return false;
+    }
+    std::size_t pos = 0;
+    std::uint32_t last_cp = 0;
+    while (pos < input.size()) {
+        pos += decode_utf8_at(input, pos, last_cp);
+    }
+    return is_horizontal_whitespace(last_cp);
+}
+
+inline std::size_t paren_open_len_at(std::string_view input, std::size_t pos) noexcept {
+    if (pos < input.size() && input[pos] == '(') {
+        return 1;
+    }
+    if (pos + 3 <= input.size() && input.substr(pos, 3) == "\xEF\xBC\x88") {
+        return 3;
+    }
+    return 0;
+}
+
+inline std::size_t paren_close_len_at(std::string_view input, std::size_t pos) noexcept {
+    if (pos < input.size() && input[pos] == ')') {
+        return 1;
+    }
+    if (pos + 3 <= input.size() && input.substr(pos, 3) == "\xEF\xBC\x89") {
+        return 3;
+    }
+    return 0;
+}
+
+inline bool has_wrapping_parens(std::string_view input,
+                                std::size_t& open_len,
+                                std::size_t& close_len) noexcept {
+    open_len = paren_open_len_at(input, 0);
+    if (open_len == 0) {
+        return false;
+    }
+    int depth = 1;
+    std::size_t pos = open_len;
+    while (pos < input.size()) {
+        if (const std::size_t o = paren_open_len_at(input, pos); o > 0) {
+            ++depth;
+            pos += o;
+        } else if (const std::size_t c = paren_close_len_at(input, pos); c > 0) {
+            --depth;
+            pos += c;
+            if (depth == 0) {
+                if (pos == input.size()) {
+                    close_len = c;
+                    return true;
+                }
+                return false;
+            }
         } else {
-            break;
+            ++pos;
         }
     }
-    return std::string(input.substr(0, end));
+    return false;
+}
+
+inline std::string unwrap_outer_parens(std::string_view input, bool& unwrapped) {
+    std::size_t open_len = 0;
+    std::size_t close_len = 0;
+    if (!has_wrapping_parens(input, open_len, close_len)) {
+        unwrapped = false;
+        return std::string(input);
+    }
+    unwrapped = true;
+    return trim_both(input.substr(open_len, input.size() - open_len - close_len));
+}
+
+inline std::string strip_one_leading_paren(std::string_view input) {
+    const std::size_t open_len = paren_open_len_at(input, 0);
+    return std::string(input.substr(open_len));
+}
+
+inline std::string strip_one_trailing_paren(std::string_view input) {
+    if (!input.empty() && input.back() == ')') {
+        return std::string(input.substr(0, input.size() - 1));
+    }
+    if (input.size() >= 3 && input.substr(input.size() - 3, 3) == "\xEF\xBC\x89") {
+        return std::string(input.substr(0, input.size() - 3));
+    }
+    return std::string(input);
 }
 
 inline void dedupe_in_place(std::vector<std::string>& items) {
@@ -828,6 +930,45 @@ inline std::string normalize_line_endings(std::string_view raw) {
     return out;
 }
 
+inline bool is_named_entity_token(std::string_view entity) noexcept {
+    if (entity.empty()) {
+        return false;
+    }
+    const unsigned char first = static_cast<unsigned char>(entity.front());
+    if (!((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || first == '_')) {
+        return false;
+    }
+    for (std::size_t k = 1; k < entity.size(); ++k) {
+        const unsigned char c = static_cast<unsigned char>(entity[k]);
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                        (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_';
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
+}
+
+inline std::uint32_t lookup_html_entity(std::string_view entity) noexcept {
+    struct Entry {
+        std::string_view name;
+        std::uint32_t cp;
+    };
+    static constexpr Entry kEntities[] = {
+        {"nbsp", 0x00A0U},   {"copy", 0x00A9U},  {"reg", 0x00AEU},   {"trade", 0x2122U},
+        {"mdash", 0x2014U},  {"ndash", 0x2013U}, {"hellip", 0x2026U}, {"lsquo", 0x2018U},
+        {"rsquo", 0x2019U},  {"ldquo", 0x201CU}, {"rdquo", 0x201DU}, {"middot", 0x00B7U},
+        {"bull", 0x2022U},   {"times", 0x00D7U}, {"ensp", 0x2002U},  {"emsp", 0x2003U},
+        {"thinsp", 0x2009U},
+    };
+    for (const auto& entry : kEntities) {
+        if (entry.name == entity) {
+            return entry.cp;
+        }
+    }
+    return 0;
+}
+
 inline bool decode_entities(std::string_view raw, std::string& out, Error& err) {
     out.clear();
     out.reserve(raw.size());
@@ -846,7 +987,7 @@ inline bool decode_entities(std::string_view raw, std::string& out, Error& err) 
             continue;
         }
         const std::size_t semi = raw.find(';', i + 1);
-        if (semi == std::string_view::npos || semi - i > 16) {
+        if (semi == std::string_view::npos || semi - i > 32) {
             err = Error{ErrorCode::XmlParseError, "Invalid or unterminated XML entity reference."};
             return false;
         }
@@ -899,6 +1040,10 @@ inline bool decode_entities(std::string_view raw, std::string& out, Error& err) 
                 return false;
             }
             append_utf8(out, cp);
+        } else if (const std::uint32_t html_cp = lookup_html_entity(entity); html_cp != 0) {
+            append_utf8(out, html_cp);
+        } else if (is_named_entity_token(entity)) {
+            out.append(raw.substr(i, semi - i + 1));
         } else {
             err = Error{ErrorCode::XmlParseError, "Unknown XML entity reference."};
             return false;
@@ -1384,6 +1529,12 @@ inline bool is_tt_element(const Node& el, std::string_view local_name) noexcept 
     return el.local_name == local_name && (el.ns_uri == NS_TT || el.ns_uri.empty());
 }
 
+inline bool is_br_element(const Node& el) noexcept {
+    return el.local_name == "br" &&
+           (el.ns_uri == NS_TT || el.ns_uri == NS_ITUNES || el.ns_uri == NS_ITUNES_LEGACY ||
+            el.ns_uri.empty());
+}
+
 inline std::optional<std::string> get_attribute(const Node& el, std::string_view qname) {
     for (const auto& attr : el.attrs) {
         if (attr.qualified_name == qname) {
@@ -1450,6 +1601,10 @@ inline void append_text_content(const Node& node, std::string& out) {
         out += node.text;
         return;
     }
+    if (node.kind == NodeKind::Element && is_br_element(node)) {
+        out.push_back('\n');
+        return;
+    }
     for (const auto& child : node.children) {
         append_text_content(child, out);
     }
@@ -1470,16 +1625,25 @@ struct SidecarEntry {
     std::vector<std::pair<std::size_t, SubLyricContent>> bg_romanizations;
 };
 
+struct TimingRange {
+    bool has_timing = false;
+    int start_time = 0;
+    int end_time = 0;
+};
+
 struct WordContext {
     bool has_timing = false;
     int start_time = 0;
     int end_time = 0;
+    TimingRange line_timing;
+    bool preserve_newlines = false;
     bool obscene = false;
     std::optional<int> empty_beat;
 };
 
 struct ParsedState {
     std::string full_text;
+    std::string pending_leading_text;
     std::vector<Syllable> words;
     std::vector<SubLyricContent> translations;
     std::vector<SubLyricContent> romanizations;
@@ -1799,6 +1963,7 @@ private:
                     const auto items = xml::get_elements_by_tag_name_itunes(*container, item_tag);
                     for (const xml::Node* item : items) {
                         const auto lang = xml::get_attr_compat(*item, NS_XML, "lang");
+                        const bool item_preserve = resolve_preserve_newlines(*item, false);
                         const auto type = is_translation
                                               ? xml::get_attribute(*item, "type")
                                               : std::optional<std::string>{};
@@ -1808,7 +1973,8 @@ private:
                             if (!for_id.has_value() || for_id->empty()) {
                                 continue;
                             }
-                            const LyricBase parsed = parse_common_content(*text_node);
+                            const LyricBase parsed =
+                                parse_common_content(*text_node, {}, item_preserve);
                             ExtractedSubPair pair = extract_sub_content(parsed, lang, type, false);
                             SidecarEntry& entry = sidecar[*for_id];
                             if (pair.main.has_value()) {
@@ -1979,24 +2145,62 @@ private:
         lines.push_back(std::move(line));
     }
 
-    LyricBase parse_common_content(const xml::Node& el) {
+    static bool resolve_preserve_newlines(const xml::Node& el, bool inherited) {
+        const auto space = xml::get_attr_compat(el, NS_XML, "space", "xml:space");
+        if (!space.has_value() || space->empty()) {
+            return inherited;
+        }
+        if (*space == "preserve") {
+            return true;
+        }
+        if (*space == "default") {
+            return false;
+        }
+        return inherited;
+    }
+
+    LyricBase parse_common_content(const xml::Node& el,
+                                   const TimingRange& inherited_timing = {},
+                                   bool inherited_preserve_newlines = false) {
+        const bool preserve_newlines =
+            resolve_preserve_newlines(el, inherited_preserve_newlines);
         const auto begin_attr = xml::get_attr_compat(el, NS_TT, "begin", "begin");
         const auto end_attr = xml::get_attr_compat(el, NS_TT, "end", "end");
+        const bool has_begin = begin_attr.has_value() && !begin_attr->empty();
+        const bool has_end = end_attr.has_value() && !end_attr->empty();
         int orig_start = 0;
         int orig_end = 0;
-        if (begin_attr.has_value() && !begin_attr->empty()) {
+        if (has_begin) {
             parse_time_attr(*begin_attr, "begin", orig_start);
         }
-        if (end_attr.has_value() && !end_attr->empty()) {
+        if (has_end) {
             parse_time_attr(*end_attr, "end", orig_end);
+        }
+
+        WordContext child_ctx;
+        child_ctx.preserve_newlines = preserve_newlines;
+        if (has_begin && has_end) {
+            child_ctx.line_timing = TimingRange{true, orig_start, orig_end};
+        } else if (has_begin) {
+            const int end_hint = inherited_timing.has_timing
+                                     ? std::max(orig_start, inherited_timing.end_time)
+                                     : orig_start;
+            child_ctx.line_timing = TimingRange{true, orig_start, end_hint};
+        } else if (has_end) {
+            const int start_hint = inherited_timing.has_timing
+                                       ? std::min(inherited_timing.start_time, orig_end)
+                                       : 0;
+            child_ctx.line_timing = TimingRange{true, start_hint, orig_end};
+        } else {
+            child_ctx.line_timing = inherited_timing;
         }
 
         ParsedState state;
         for (const auto& child : el.children) {
             if (child.kind == xml::NodeKind::Text) {
-                process_text_node(state, child.text);
+                process_text_node(state, child.text, preserve_newlines);
             } else if (child.kind == xml::NodeKind::Element) {
-                process_element_node(state, child);
+                process_element_node(state, child, child_ctx);
             }
         }
 
@@ -2015,16 +2219,22 @@ private:
 
         int start_time = orig_start;
         int end_time = orig_end;
-        calculate_time_range(start_time, end_time, state.words, state.background_vocals);
+        calculate_time_range(start_time,
+                             end_time,
+                             has_begin,
+                             has_end,
+                             state.words,
+                             state.background_vocals,
+                             inherited_timing);
 
         const std::string clean_text = normalize_text(state.full_text, true);
-        const bool has_time_attrs = begin_attr.has_value() || end_attr.has_value();
+        const bool has_time_attrs = has_begin || has_end || inherited_timing.has_timing;
         bool is_fallback = false;
         if (state.words.empty() && !clean_text.empty() && has_time_attrs) {
             Syllable fallback;
             fallback.text = clean_text;
-            fallback.start_time = orig_start > 0 ? orig_start : start_time;
-            fallback.end_time = orig_end > 0 ? orig_end : end_time;
+            fallback.start_time = has_begin ? orig_start : start_time;
+            fallback.end_time = has_end ? orig_end : end_time;
             fallback.ends_with_space = false;
             state.words.push_back(std::move(fallback));
             is_fallback = true;
@@ -2047,8 +2257,11 @@ private:
 
     static void calculate_time_range(int& start_time,
                                      int& end_time,
+                                     bool has_begin,
+                                     bool has_end,
                                      const std::vector<Syllable>& words,
-                                     const std::vector<BackgroundVocal>& bg_vocals) noexcept {
+                                     const std::vector<BackgroundVocal>& bg_vocals,
+                                     const TimingRange& inherited_timing) noexcept {
         bool has_child = false;
         int min_child_start = std::numeric_limits<int>::max();
         int max_child_end = 0;
@@ -2063,6 +2276,9 @@ private:
             }
         }
         for (const auto& bg_vocal : bg_vocals) {
+            if (bg_vocal.start_time == 0 && bg_vocal.end_time == 0 && bg_vocal.words.empty()) {
+                continue;
+            }
             has_child = true;
             if (bg_vocal.start_time < min_child_start) {
                 min_child_start = bg_vocal.start_time;
@@ -2071,79 +2287,167 @@ private:
                 max_child_end = bg_vocal.end_time;
             }
         }
-        if (!has_child) {
-            return;
+        if (!has_begin) {
+            if (has_child && min_child_start != std::numeric_limits<int>::max()) {
+                start_time = min_child_start;
+            } else if (inherited_timing.has_timing) {
+                start_time = inherited_timing.start_time;
+            }
         }
-        if (start_time == 0 || (min_child_start > 0 && min_child_start < start_time)) {
-            start_time = min_child_start == std::numeric_limits<int>::max() ? 0 : min_child_start;
-        }
-        if (end_time == 0 || max_child_end > end_time) {
-            end_time = max_child_end;
+        if (!has_end) {
+            if (has_child) {
+                end_time = max_child_end;
+            } else if (inherited_timing.has_timing) {
+                end_time = inherited_timing.end_time;
+            }
         }
     }
 
     static void finalize_words(std::vector<Syllable>& words) {
-        if (words.empty()) {
-            return;
-        }
-        words.front().text = trim_start(words.front().text);
-        words.back().text = trim_end(words.back().text);
-        words.back().ends_with_space = false;
-    }
-
-    static void process_text_node(ParsedState& state, std::string_view raw_text) {
-        const bool is_formatting = raw_text.find('\n') != std::string_view::npos;
-        if (is_formatting && trim_both(raw_text).empty()) {
-            return;
-        }
-        const std::string normalized = normalize_text(raw_text, false);
-        state.full_text += normalized;
-        if (!is_formatting && !normalized.empty() && trim_both(normalized).empty()) {
-            if (!state.words.empty()) {
-                state.words.back().ends_with_space = true;
+        while (!words.empty()) {
+            words.front().text = trim_start(words.front().text);
+            if (words.front().text.empty() && words.front().ruby.empty()) {
+                words.erase(words.begin());
+            } else {
+                break;
             }
         }
+        while (!words.empty()) {
+            words.back().text = trim_end(words.back().text);
+            if (words.back().text.empty() && words.back().ruby.empty()) {
+                words.pop_back();
+            } else {
+                break;
+            }
+        }
+        if (!words.empty()) {
+            words.back().ends_with_space = false;
+        }
+    }
+
+    static void append_untimed_text(ParsedState& state, std::string_view normalized) {
+        if (normalized == " ") {
+            if (!state.words.empty()) {
+                if (!state.words.back().text.empty() && state.words.back().text.back() != '\n') {
+                    state.words.back().ends_with_space = true;
+                }
+            } else if (!state.pending_leading_text.empty() &&
+                       state.pending_leading_text.back() != ' ' &&
+                       state.pending_leading_text.back() != '\n') {
+                state.pending_leading_text.push_back(' ');
+            }
+            return;
+        }
+
+        if (state.words.empty()) {
+            state.pending_leading_text += normalized;
+            return;
+        }
+
+        const bool lead_ws = starts_with_horizontal_whitespace(normalized);
+        const bool trail_ws = ends_with_horizontal_whitespace(normalized);
+        const std::string clean = trim_both(normalized);
+        if (clean.empty()) {
+            return;
+        }
+
+        if (state.words.back().ruby.empty()) {
+            if ((state.words.back().ends_with_space || lead_ws) &&
+                !state.words.back().text.empty() && state.words.back().text.back() != '\n' &&
+                clean.front() != '\n') {
+                state.words.back().text.push_back(' ');
+            }
+            state.words.back().text += clean;
+            state.words.back().ends_with_space = trail_ws && state.words.back().text.back() != '\n';
+        } else {
+            if (lead_ws && !state.words.back().text.empty() &&
+                state.words.back().text.back() != '\n') {
+                state.words.back().ends_with_space = true;
+            }
+            Syllable syl;
+            syl.text = clean;
+            syl.start_time = state.words.back().end_time;
+            syl.end_time = state.words.back().end_time;
+            syl.ends_with_space = trail_ws && clean.back() != '\n';
+            state.words.push_back(std::move(syl));
+        }
+    }
+
+    static void process_line_break(ParsedState& state) {
+        state.full_text.push_back('\n');
+        if (state.words.empty()) {
+            if (!state.pending_leading_text.empty() && state.pending_leading_text.back() != '\n') {
+                state.pending_leading_text.push_back('\n');
+            }
+            return;
+        }
+        state.words.back().ends_with_space = false;
+        if (state.words.back().ruby.empty()) {
+            if (state.words.back().text.empty() || state.words.back().text.back() != '\n') {
+                state.words.back().text.push_back('\n');
+            }
+        } else {
+            Syllable br_syl;
+            br_syl.text = "\n";
+            br_syl.start_time = state.words.back().end_time;
+            br_syl.end_time = state.words.back().end_time;
+            state.words.push_back(std::move(br_syl));
+        }
+    }
+
+    static void process_text_node(ParsedState& state,
+                                  std::string_view raw_text,
+                                  bool preserve_newlines = false) {
+        const std::string normalized = normalize_inline_text_chunk(raw_text, preserve_newlines);
+        if (normalized.empty()) {
+            return;
+        }
+        state.full_text += normalized;
+        append_untimed_text(state, normalized);
     }
 
     static void emit_word_text(ParsedState& state,
                                std::string_view raw_text,
                                const WordContext& ctx) {
-        const bool is_formatting = raw_text.find('\n') != std::string_view::npos;
-        if (is_formatting && trim_both(raw_text).empty()) {
+        const std::string normalized =
+            normalize_inline_text_chunk(raw_text, ctx.preserve_newlines);
+        if (normalized.empty()) {
             return;
         }
-        const std::string normalized = normalize_text(raw_text, false);
         state.full_text += normalized;
 
-        if (!ctx.has_timing) {
-            if (!is_formatting && !normalized.empty() && trim_both(normalized).empty()) {
-                if (!state.words.empty()) {
-                    state.words.back().ends_with_space = true;
-                }
-            }
+        if (!ctx.has_timing || normalized == " ") {
+            append_untimed_text(state, normalized);
             return;
         }
 
-        if (!is_formatting && !normalized.empty() && trim_both(normalized).empty()) {
-            if (!state.words.empty()) {
-                state.words.back().ends_with_space = true;
-            }
-            return;
-        }
-
-        const bool starts_ws = !is_formatting && starts_with_whitespace(normalized);
-        const bool ends_ws = !is_formatting && ends_with_whitespace(normalized);
+        const bool starts_ws = starts_with_horizontal_whitespace(normalized);
+        const bool ends_ws = ends_with_horizontal_whitespace(normalized);
         const std::string clean_text = trim_both(normalized);
 
-        if (starts_ws && !state.words.empty()) {
+        if (starts_ws && !state.words.empty() && !state.words.back().text.empty() &&
+            state.words.back().text.back() != '\n') {
             state.words.back().ends_with_space = true;
         }
         if (!clean_text.empty()) {
             Syllable syl;
-            syl.text = clean_text;
+            if (state.words.empty() && !state.pending_leading_text.empty()) {
+                std::string lead = trim_start(normalize_text(state.pending_leading_text, false));
+                state.pending_leading_text.clear();
+                if (!lead.empty()) {
+                    if (starts_ws && lead.back() != ' ' && lead.back() != '\n') {
+                        lead.push_back(' ');
+                    }
+                    syl.text = lead + clean_text;
+                } else {
+                    syl.text = clean_text;
+                }
+            } else {
+                syl.text = clean_text;
+            }
             syl.start_time = ctx.start_time;
             syl.end_time = ctx.end_time;
-            syl.ends_with_space = ends_ws;
+            syl.ends_with_space = ends_ws && !syl.text.empty() && syl.text.back() != '\n';
             syl.obscene = ctx.obscene;
             syl.empty_beat = ctx.empty_beat;
             state.words.push_back(std::move(syl));
@@ -2151,6 +2455,9 @@ private:
     }
 
     static bool is_special_element(const xml::Node& el) {
+        if (xml::is_br_element(el)) {
+            return true;
+        }
         const auto ruby_attr = xml::get_attr_compat(el, NS_TTS, "ruby", "tts:ruby");
         if (ruby_attr.has_value() && *ruby_attr == "container") {
             return true;
@@ -2181,6 +2488,11 @@ private:
     void process_element_node(ParsedState& state,
                               const xml::Node& el,
                               const WordContext& word_ctx = {}) {
+        if (xml::is_br_element(el)) {
+            process_line_break(state);
+            return;
+        }
+
         const auto ruby_attr = xml::get_attr_compat(el, NS_TTS, "ruby", "tts:ruby");
         if (ruby_attr.has_value() && *ruby_attr == "container") {
             process_ruby_element(state, el, word_ctx);
@@ -2189,9 +2501,10 @@ private:
 
         const auto role = xml::get_attr_compat(el, NS_TTM, "role");
         if (role.has_value() && *role == "x-bg") {
-            state.background_vocals.push_back(parse_background_vocal(el));
+            state.background_vocals.push_back(
+                parse_background_vocal(el, word_ctx.line_timing, word_ctx.preserve_newlines));
         } else if (role.has_value() && *role == "x-translation") {
-            auto sub = parse_inline_sub_content(el);
+            auto sub = parse_inline_sub_content(el, word_ctx.preserve_newlines);
             if (sub.main.has_value()) {
                 state.translations.push_back(std::move(*sub.main));
             }
@@ -2199,7 +2512,7 @@ private:
                 state.bg_translations.emplace_back(idx, std::move(sub.bgs[idx]));
             }
         } else if (role.has_value() && *role == "x-roman") {
-            auto sub = parse_inline_sub_content(el);
+            auto sub = parse_inline_sub_content(el, word_ctx.preserve_newlines);
             if (sub.main.has_value()) {
                 state.romanizations.push_back(std::move(*sub.main));
             }
@@ -2220,19 +2533,15 @@ private:
             empty_beat = parent_ctx.empty_beat;
         }
 
-        bool has_fallback_time = false;
-        int fallback_start = 0;
-        int fallback_end = 0;
+        bool has_container_time = false;
+        int container_start = 0;
+        int container_end = 0;
         const auto c_begin = xml::get_attr_compat(container, NS_TT, "begin", "begin");
         const auto c_end = xml::get_attr_compat(container, NS_TT, "end", "end");
         if (c_begin.has_value() && !c_begin->empty() && c_end.has_value() && !c_end->empty()) {
-            has_fallback_time = true;
-            parse_time_attr(*c_begin, "begin", fallback_start);
-            parse_time_attr(*c_end, "end", fallback_end);
-        } else if (parent_ctx.has_timing) {
-            has_fallback_time = true;
-            fallback_start = parent_ctx.start_time;
-            fallback_end = parent_ctx.end_time;
+            has_container_time = true;
+            parse_time_attr(*c_begin, "begin", container_start);
+            parse_time_attr(*c_end, "end", container_end);
         }
 
         struct PendingRubyTag {
@@ -2308,10 +2617,25 @@ private:
             }
         }
 
-        if (!has_fallback_time && has_base_time) {
+        bool has_fallback_time = false;
+        int fallback_start = 0;
+        int fallback_end = 0;
+        if (has_base_time) {
             has_fallback_time = true;
             fallback_start = base_start;
             fallback_end = base_end;
+        } else if (has_container_time) {
+            has_fallback_time = true;
+            fallback_start = container_start;
+            fallback_end = container_end;
+        } else if (parent_ctx.has_timing) {
+            has_fallback_time = true;
+            fallback_start = parent_ctx.start_time;
+            fallback_end = parent_ctx.end_time;
+        } else if (parent_ctx.line_timing.has_timing) {
+            has_fallback_time = true;
+            fallback_start = parent_ctx.line_timing.start_time;
+            fallback_end = parent_ctx.line_timing.end_time;
         }
 
         if (base_text.empty()) {
@@ -2347,7 +2671,10 @@ private:
 
         int start_time = 0;
         int end_time = 0;
-        if (has_explicit_ruby_time) {
+        if (has_base_time) {
+            start_time = base_start;
+            end_time = base_end;
+        } else if (has_explicit_ruby_time) {
             start_time = explicit_start;
             end_time = explicit_end;
         } else if (has_fallback_time) {
@@ -2357,16 +2684,31 @@ private:
 
         const std::string clean_base = trim_both(base_text);
         if (!clean_base.empty()) {
-            const bool starts_ws = starts_with_whitespace(base_text);
-            const bool ends_ws = ends_with_whitespace(base_text);
-            if (starts_ws && !state.words.empty()) {
+            const bool starts_ws = starts_with_horizontal_whitespace(base_text);
+            const bool ends_ws = ends_with_horizontal_whitespace(base_text);
+            if (state.words.empty() && !state.pending_leading_text.empty()) {
+                std::string lead_norm = trim_start(normalize_text(state.pending_leading_text, false));
+                state.pending_leading_text.clear();
+                const bool lead_ends_ws = ends_with_horizontal_whitespace(lead_norm);
+                const std::string lead_clean = trim_end_horizontal(lead_norm);
+                if (!lead_clean.empty()) {
+                    Syllable lead_syl;
+                    lead_syl.text = lead_clean;
+                    lead_syl.start_time = start_time;
+                    lead_syl.end_time = start_time;
+                    lead_syl.ends_with_space =
+                        (lead_ends_ws || starts_ws) && lead_clean.back() != '\n';
+                    state.words.push_back(std::move(lead_syl));
+                }
+            } else if (starts_ws && !state.words.empty() && !state.words.back().text.empty() &&
+                       state.words.back().text.back() != '\n') {
                 state.words.back().ends_with_space = true;
             }
             Syllable syl;
             syl.text = clean_base;
             syl.start_time = start_time;
             syl.end_time = end_time;
-            syl.ends_with_space = ends_ws;
+            syl.ends_with_space = ends_ws && clean_base.back() != '\n';
             syl.ruby = std::move(ruby_tags);
             syl.obscene = is_obscene;
             syl.empty_beat = empty_beat;
@@ -2381,6 +2723,7 @@ private:
         const auto w_end = xml::get_attr_compat(el, NS_TT, "end", "end");
 
         WordContext ctx = parent_ctx;
+        ctx.preserve_newlines = resolve_preserve_newlines(el, parent_ctx.preserve_newlines);
         ctx.obscene = parent_ctx.obscene || parse_obscene_attr(el);
         if (auto beat = parse_empty_beat_attr(el); beat.has_value()) {
             ctx.empty_beat = beat;
@@ -2406,10 +2749,14 @@ private:
         emit_word_text(state, raw_text, ctx);
     }
 
-    BackgroundVocal parse_background_vocal(const xml::Node& el) {
-        LyricBase parsed = parse_common_content(el);
+    BackgroundVocal parse_background_vocal(const xml::Node& el,
+                                           const TimingRange& inherited_timing = {},
+                                           bool inherited_preserve_newlines = false) {
+        LyricBase parsed =
+            parse_common_content(el, inherited_timing, inherited_preserve_newlines);
         BackgroundVocal bg;
-        bg.text = strip_trailing_parens(strip_leading_parens(parsed.text));
+        bool unwrapped = false;
+        bg.text = unwrap_outer_parens(parsed.text, unwrapped);
         bg.start_time = parsed.start_time;
         bg.end_time = parsed.end_time;
         bg.words = std::move(parsed.words);
@@ -2417,16 +2764,18 @@ private:
         bg.translations = std::move(parsed.translations);
         bg.romanizations = std::move(parsed.romanizations);
 
-        if (!bg.words.empty()) {
-            bg.words.front().text = trim_start(strip_leading_parens(bg.words.front().text));
-            bg.words.back().text = trim_end(strip_trailing_parens(bg.words.back().text));
+        if (unwrapped && !bg.words.empty()) {
+            bg.words.front().text = trim_start(strip_one_leading_paren(bg.words.front().text));
+            bg.words.back().text = trim_end(strip_one_trailing_paren(bg.words.back().text));
+            finalize_words(bg.words);
         }
         return bg;
     }
 
-    ExtractedSubPair parse_inline_sub_content(const xml::Node& el) {
+    ExtractedSubPair parse_inline_sub_content(const xml::Node& el,
+                                              bool inherited_preserve_newlines = false) {
         const auto lang = xml::get_attr_compat(el, NS_XML, "lang");
-        const LyricBase parsed = parse_common_content(el);
+        const LyricBase parsed = parse_common_content(el, {}, inherited_preserve_newlines);
         return extract_sub_content(parsed, lang, std::nullopt, true);
     }
 };
@@ -2536,7 +2885,8 @@ AMLL_PARSER_API bool DuetTracker::next(const Metadata& meta,
                                      : std::string(detail::VAL_AGENT_DEFAULT);
     std::optional<std::string> agent_type;
     const auto found = meta.agents.find(agent_id);
-    if (found != meta.agents.end()) {
+    const bool is_declared = found != meta.agents.end();
+    if (is_declared) {
         agent_type = found->second.type;
     }
 
@@ -2544,7 +2894,9 @@ AMLL_PARSER_API bool DuetTracker::next(const Metadata& meta,
         return false;
     }
     if (!last_person_agent_id_.has_value()) {
-        const bool is_duet = agent_type.has_value() && *agent_type == detail::VAL_OTHER;
+        const bool is_duet = is_declared
+                                 ? (agent_type.has_value() && *agent_type == detail::VAL_OTHER)
+                                 : (agent_id != detail::VAL_AGENT_DEFAULT);
         last_person_agent_id_ = agent_id;
         last_person_is_duet_ = is_duet;
         return is_duet;

@@ -82,16 +82,21 @@ namespace LyricsScroll {
 
         struct Token {
             std::string text;
+            std::string roman;
             float x = 0.0f;
             float width = 0.0f;
             float fit = 0.0f;
             int start = 0;
             int duration = 0;
             bool emphasis = false;
+            bool obscene = false;
+            int emptyBeat = 0;
+            std::vector<Lyrics::RubyTag> ruby;
         };
 
         struct Row {
             float y = 0.0f;
+            float rubyOffset = 0.0f;
             float width = 0.0f;
             std::string text;
             bool trailingSpace = false;
@@ -105,6 +110,7 @@ namespace LyricsScroll {
             bool interlude = false;
             bool credit = false;
             bool dynamic = false;
+            bool dynamicRoman = false;
             bool right = false;
             bool backing = false;
             int owner = -1;
@@ -545,7 +551,7 @@ namespace LyricsScroll {
         }
 
         bool emphasisFor(const Lyrics::Word& word) {
-            if (word.duration < LONG_NOTE_MS) {
+            if (word.duration < LONG_NOTE_MS && word.emptyBeat <= 0) {
                 return false;
             }
             std::string core = trimmedRight(word.text);
@@ -559,6 +565,59 @@ namespace LyricsScroll {
                 }
             }
             return letters && count > 0 && count <= LONG_NOTE_CHARS;
+        }
+
+        float rubySizeFor(float fontSize) {
+            return std::max(9.0f, std::round(fontSize * 0.34f));
+        }
+
+        float applyRubyOffsets(std::vector<Row>& rows, float fontSize, float rowH) {
+            float rubyBand = rubySizeFor(fontSize) + std::round(fontSize * 0.04f);
+            float cursorY = 0.0f;
+            for (Row& row : rows) {
+                bool hasRuby = false;
+                for (const Token& token : row.tokens) {
+                    if (!token.ruby.empty()) {
+                        hasRuby = true;
+                        break;
+                    }
+                }
+                row.rubyOffset = hasRuby ? rubyBand : 0.0f;
+                row.y = cursorY + row.rubyOffset;
+                cursorY += row.rubyOffset + rowH;
+            }
+            return cursorY;
+        }
+
+        bool hasWordRoman(const std::vector<Lyrics::Word>& words) {
+            for (const Lyrics::Word& word : words) {
+                if (!word.roman.empty()) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        std::vector<Token> buildRomanTokens(const std::vector<Lyrics::Word>& words, bool fixFuck) {
+            std::vector<Token> out;
+            out.reserve(words.size());
+            for (const Lyrics::Word& word : words) {
+                std::string label = word.roman;
+                if (label.empty()) {
+                    label = (!fixFuck && word.obscene) ? LyricsText::maskObscene(word.text) : word.text;
+                } else if (!word.text.empty() && word.text.back() == ' ' && label.back() != ' ') {
+                    label.push_back(' ');
+                }
+                if (label.empty()) {
+                    continue;
+                }
+                Token token;
+                token.text = std::move(label);
+                token.start = word.start;
+                token.duration = word.duration;
+                out.push_back(std::move(token));
+            }
+            return out;
         }
 
         void measure(std::vector<Token>& tokens, int family, float size) {
@@ -688,7 +747,7 @@ namespace LyricsScroll {
             }
         }
 
-        std::vector<Token> backTokens(const Lyrics::Line& line) {
+        std::vector<Token> backTokens(const Lyrics::Line& line, bool fixFuck) {
             std::vector<Token> tokens;
             if (line.backgroundWords.empty()) {
                 std::string text = trimmedRight(line.background);
@@ -702,9 +761,13 @@ namespace LyricsScroll {
                     continue;
                 }
                 Token token;
-                token.text = word.text;
+                token.text = (!fixFuck && word.obscene) ? LyricsText::maskObscene(word.text) : word.text;
+                token.roman = word.roman;
                 token.start = word.start;
                 token.duration = word.duration;
+                token.obscene = word.obscene;
+                token.emptyBeat = word.emptyBeat;
+                token.ruby = word.ruby;
                 tokens.push_back(std::move(token));
             }
             return tokens;
@@ -719,7 +782,7 @@ namespace LyricsScroll {
         }
 
         void appendItems(const Lyrics::Line& line, const Metrics& m, float maxWidth, bool translation,
-                         bool romanization, bool swapOrder, std::vector<Item>& out) {
+                         bool romanization, bool swapOrder, bool fixFuck, std::vector<Item>& out) {
             Item item;
             item.start = line.start;
             item.duration = line.duration;
@@ -751,10 +814,14 @@ namespace LyricsScroll {
                 item.dynamic = true;
                 for (const Lyrics::Word& word : line.words) {
                     Token token;
-                    token.text = word.text;
+                    token.text = (!fixFuck && word.obscene) ? LyricsText::maskObscene(word.text) : word.text;
+                    token.roman = word.roman;
                     token.start = word.start;
                     token.duration = word.duration;
                     token.emphasis = emphasisFor(word);
+                    token.obscene = word.obscene;
+                    token.emptyBeat = word.emptyBeat;
+                    token.ruby = word.ruby;
                     tokens.push_back(std::move(token));
                 }
             } else {
@@ -762,15 +829,34 @@ namespace LyricsScroll {
             }
             measure(tokens, UiFont::SCROLL_LYRIC, m.size);
             flow(tokens, maxWidth, m.rowH, item.rows);
-            float height = (float) item.rows.size() * m.rowH;
+            float height = applyRubyOffsets(item.rows, m.size, m.rowH);
             bool hasSub = false;
             auto addRoman = [&] {
-                if (!romanization || line.roman.empty()) {
+                if (!romanization) {
                     return;
                 }
                 float gap = hasSub ? m.extraGap * 0.55f : m.extraGap;
                 float romanSize = romanSizeFor(m);
                 float romanRowH = romanRowHFor(m);
+                if (!line.words.empty() && hasWordRoman(line.words)) {
+                    std::vector<Token> romanTokens = buildRomanTokens(line.words, fixFuck);
+                    if (!romanTokens.empty()) {
+                        measure(romanTokens, UiFont::SCROLL_NOTE, romanSize);
+                        flow(romanTokens, maxWidth, romanRowH, item.romanRows);
+                        for (Row& row : item.romanRows) {
+                            row.y += height + gap;
+                        }
+                        if (!item.romanRows.empty()) {
+                            item.dynamicRoman = true;
+                            height += gap + (float) item.romanRows.size() * romanRowH;
+                            hasSub = true;
+                            return;
+                        }
+                    }
+                }
+                if (line.roman.empty()) {
+                    return;
+                }
                 textRows(line.roman, UiFont::SCROLL_NOTE, romanSize, romanRowH, height + gap, maxWidth,
                          item.romanRows);
                 height += gap + (float) item.romanRows.size() * romanRowH;
@@ -807,7 +893,7 @@ namespace LyricsScroll {
             out.push_back(std::move(item));
             int ownerIndex = (int) out.size() - 1;
 
-            std::vector<Token> echo = backTokens(line);
+            std::vector<Token> echo = backTokens(line, fixFuck);
             if (!echo.empty()) {
                 Item back;
                 back.backing = true;
@@ -839,9 +925,27 @@ namespace LyricsScroll {
                 back.translation = line.backgroundTranslation;
                 measure(echo, UiFont::SCROLL_NOTE, m.backSize);
                 flow(echo, maxWidth, m.backRowH, back.rows);
-                float backHeight = (float) back.rows.size() * m.backRowH;
+                float backHeight = applyRubyOffsets(back.rows, m.backSize, m.backRowH);
                 auto addBackRoman = [&] {
-                    if (!romanization || line.backgroundRoman.empty()) {
+                    if (!romanization) {
+                        return;
+                    }
+                    if (!line.backgroundWords.empty() && hasWordRoman(line.backgroundWords)) {
+                        std::vector<Token> romanTokens = buildRomanTokens(line.backgroundWords, fixFuck);
+                        if (!romanTokens.empty()) {
+                            measure(romanTokens, UiFont::SCROLL_NOTE, m.noteSize);
+                            flow(romanTokens, maxWidth, m.noteRowH, back.romanRows);
+                            for (Row& row : back.romanRows) {
+                                row.y += backHeight + m.noteGap;
+                            }
+                            if (!back.romanRows.empty()) {
+                                back.dynamicRoman = true;
+                                backHeight += m.noteGap + (float) back.romanRows.size() * m.noteRowH;
+                                return;
+                            }
+                        }
+                    }
+                    if (line.backgroundRoman.empty()) {
                         return;
                     }
                     textRows(line.backgroundRoman, UiFont::SCROLL_NOTE, m.noteSize, m.noteRowH,
@@ -904,6 +1008,7 @@ namespace LyricsScroll {
         bool builtTranslation = true;
         bool builtRomanization = true;
         bool builtSwapOrder = false;
+        bool builtFixFuck = true;
         unsigned builtFonts = 0;
         int scrollIndex = -1;
         int prevScrollIndex = -1;
@@ -1094,18 +1199,23 @@ namespace LyricsScroll {
         }
 
         void drawSelectedRows(const std::vector<SelectedRow>& rows, float viewTop, float viewBottom) {
-            float size = rows.front().size;
-            float radius = size * SELECT_RADIUS;
+            float minSize = rows.front().size;
+            float minH = rows.front().slab.y1 - rows.front().slab.y0;
+            for (const SelectedRow& row : rows) {
+                minSize = std::min(minSize, row.size);
+                minH = std::min(minH, row.slab.y1 - row.slab.y0);
+            }
+            float radius = std::max(0.0f, std::min(minH * 0.45f, minSize * SELECT_RADIUS));
             std::vector<UiRender::Slab> slabs;
             slabs.reserve(rows.size());
             for (const SelectedRow& row : rows) {
                 UiRender::Slab slab = row.slab;
-                slab.x0 -= row.fromStart ? size * SELECT_PAD_X : 1.5f;
-                slab.x1 += row.toEnd ? size * SELECT_PAD_X : 1.5f;
+                slab.x0 -= row.fromStart ? row.size * SELECT_PAD_X : 1.5f;
+                slab.x1 += row.toEnd ? row.size * SELECT_PAD_X : 1.5f;
                 slabs.push_back(slab);
             }
-            slabs.front().y0 -= size * SELECT_PAD_Y;
-            slabs.back().y1 += size * SELECT_PAD_Y;
+            slabs.front().y0 -= rows.front().size * SELECT_PAD_Y;
+            slabs.back().y1 += rows.back().size * SELECT_PAD_Y;
             for (size_t i = 1; i < slabs.size(); i++) {
                 slabs[i - 1].y1 = slabs[i].y0 = (slabs[i - 1].y1 + slabs[i].y0) * 0.5f;
             }
@@ -1242,13 +1352,13 @@ namespace LyricsScroll {
         }
 
         void build(float width, const Metrics& m, unsigned revision, bool translation, bool romanization,
-                   bool swapOrder) {
+                   bool swapOrder, bool fixFuck) {
             const std::vector<Lyrics::Line>& lines = LyricsFeed::lines();
             float maxWidth = std::max(80.0f, width - PAD_X * 2.0f);
             std::vector<Item> next;
             next.reserve(lines.size());
             for (const Lyrics::Line& line : lines) {
-                appendItems(line, m, maxWidth, translation, romanization, swapOrder, next);
+                appendItems(line, m, maxWidth, translation, romanization, swapOrder, fixFuck, next);
             }
             int currentGroup = -1;
             for (Item& item : next) {
@@ -1300,6 +1410,7 @@ namespace LyricsScroll {
             builtTranslation = translation;
             builtRomanization = romanization;
             builtSwapOrder = swapOrder;
+            builtFixFuck = fixFuck;
             builtFonts = UiFont::lyricGeneration();
         }
 
@@ -1337,11 +1448,10 @@ namespace LyricsScroll {
                 if (item.credit) {
                     break;
                 }
-                if (item.start > ms) {
+                if (item.backing || item.start > ms) {
                     continue;
                 }
-                if (found < 0 || item.start > foundStart || (item.start == foundStart && !item.backing) ||
-                    (!item.backing && items[(size_t) found].backing)) {
+                if (found < 0 || item.start >= foundStart) {
                     found = i;
                     foundStart = item.start;
                 }
@@ -1405,15 +1515,90 @@ namespace LyricsScroll {
             idle = 0.0f;
         }
 
+        void drawTokenRuby(const Token& token, float x, float rowTop, float rubyOffset, float fontSize, int family,
+                           double ms, bool live, bool masked, float lit, float dim) {
+            if (token.ruby.empty() || rubyOffset <= 0.0f) {
+                return;
+            }
+            float rubySize = rubySizeFor(fontSize);
+            float totalW = 0.0f;
+            for (const Lyrics::RubyTag& tag : token.ruby) {
+                totalW += UiFont::width(tag.text, family, rubySize);
+            }
+            float rx = x + (token.fit - totalW) * 0.5f;
+            float rBase = UiFont::lineBaseline(rowTop - rubyOffset, rubyOffset, family, rubySize);
+            float feather = rubySize * FEATHER;
+            for (const Lyrics::RubyTag& tag : token.ruby) {
+                float tw = UiFont::width(tag.text, family, rubySize);
+                if (masked) {
+                    float p = 1.0f;
+                    if (live) {
+                        if (tag.duration > 0) {
+                            p = std::clamp((float) ((ms - tag.start) / (double) tag.duration), 0.0f, 1.0f);
+                        } else {
+                            p = ms >= tag.start ? 1.0f : 0.0f;
+                        }
+                    }
+                    UiFont::Mask mask;
+                    mask.edge = rx - feather * 0.5f + p * (tw + feather);
+                    mask.feather = feather;
+                    mask.lit = lit * 0.85f;
+                    mask.dim = dim * 0.85f;
+                    UiFont::drawOnBaselineMasked(tag.text, rx, rBase, 0xFFFFFFFFu, family, rubySize, mask);
+                } else {
+                    UiFont::drawOnBaseline(tag.text, rx, rBase, white(lit * 0.85f), family, rubySize);
+                }
+                rx += tw;
+            }
+        }
+
+        void drawRowsWithRuby(const std::vector<Row>& rows, float left, float top, float rowH, int family, float size,
+                              float alpha) {
+            if (alpha <= 0.003f) {
+                return;
+            }
+            for (const Row& row : rows) {
+                float rowLeft = left + alignOf(row);
+                float base = UiFont::lineBaseline(top + row.y, rowH, family, size);
+                UiFont::drawOnBaseline(row.text, rowLeft, base, white(alpha), family, size);
+                if (row.rubyOffset > 0.0f) {
+                    for (const Token& token : row.tokens) {
+                        drawTokenRuby(token, rowLeft + token.x, top + row.y, row.rubyOffset, size, UiFont::SCROLL_NOTE,
+                                      0.0, false, false, alpha, alpha);
+                    }
+                }
+            }
+        }
+
+        void drawDynamicRoman(const std::vector<Row>& rows, float left, float top, float rowH, float size, double ms,
+                              bool live, float lit, float dim) {
+            float feather = size * FEATHER;
+            for (const Row& row : rows) {
+                float base = UiFont::lineBaseline(top + row.y, rowH, UiFont::SCROLL_NOTE, size);
+                for (const Token& token : row.tokens) {
+                    float p = live ? progressOf(token, ms) : 1.0f;
+                    float x = left + alignOf(row) + token.x;
+                    UiFont::Mask mask;
+                    mask.edge = x - feather * 0.5f + p * (token.fit + feather);
+                    mask.feather = feather;
+                    mask.lit = lit;
+                    mask.dim = dim;
+                    UiFont::drawOnBaselineMasked(trimmedRight(token.text), x, base, 0xFFFFFFFFu, UiFont::SCROLL_NOTE,
+                                                 size, mask);
+                }
+            }
+        }
+
         void drawEmphasis(const Token& token, float x, float base, float p, float focus, float size,
                           const UiFont::Mask& mask, float baseLift) {
             std::vector<std::string> pieces = characters(trimmedRight(token.text));
             float count = (float) pieces.size();
-            float swell = std::sin(p * PI) * focus;
+            float beatBoost = 1.0f + (float) std::min(token.emptyBeat, 4) * 0.12f;
+            float swell = std::sin(p * PI) * focus * beatBoost;
             float cursor = x;
             for (size_t i = 0; i < pieces.size(); i++) {
                 float local = std::clamp(p * (count + 1.0f) - (float) i, 0.0f, 1.0f);
-                float rise = std::sin(local * PI) * size * WAVE * focus;
+                float rise = std::sin(local * PI) * size * WAVE * focus * beatBoost;
                 float y = base - rise;
                 UiFont::setShift(lineShift - baseLift - rise);
                 if (swell > 0.01f) {
@@ -1455,6 +1640,10 @@ namespace LyricsScroll {
                         UiFont::drawOnBaselineMasked(trimmedRight(token.text), x, base - lift, 0xFFFFFFFFu,
                                                      UiFont::SCROLL_LYRIC, m.size, mask);
                     }
+                    if (!token.ruby.empty() && row.rubyOffset > 0.0f) {
+                        drawTokenRuby(token, x, top + row.y - lift, row.rubyOffset, m.size, UiFont::SCROLL_NOTE, ms,
+                                      live, true, lit, dim);
+                    }
                     UiFont::setShift(lineShift);
                 }
             }
@@ -1494,6 +1683,8 @@ namespace LyricsScroll {
         void drawBack(const Item& item, float left, float top, double ms, bool live, float fade, const Metrics& m) {
             float rest = item.dim * 0.92f;
             float feather = m.backSize * FEATHER;
+            float lit = (rest + (0.86f - rest) * item.focus) * fade;
+            float dim = rest * fade;
             for (const Row& row : item.rows) {
                 float base = UiFont::lineBaseline(top + row.y, m.backRowH, UiFont::SCROLL_NOTE, m.backSize);
                 for (const Token& token : row.tokens) {
@@ -1502,10 +1693,14 @@ namespace LyricsScroll {
                     UiFont::Mask mask;
                     mask.edge = x - feather * 0.5f + p * (token.fit + feather);
                     mask.feather = feather;
-                    mask.lit = (rest + (0.86f - rest) * item.focus) * fade;
-                    mask.dim = rest * fade;
+                    mask.lit = lit;
+                    mask.dim = dim;
                     UiFont::drawOnBaselineMasked(trimmedRight(token.text), x, base, 0xFFFFFFFFu, UiFont::SCROLL_NOTE,
                                                  m.backSize, mask);
+                    if (!token.ruby.empty() && row.rubyOffset > 0.0f) {
+                        drawTokenRuby(token, x, top + row.y, row.rubyOffset, m.backSize, UiFont::SCROLL_NOTE, ms, live,
+                                      true, lit, dim);
+                    }
                 }
             }
         }
@@ -1546,10 +1741,11 @@ namespace LyricsScroll {
             bool translation = translationOn();
             bool romanization = romanizationOn();
             bool swapOrder = LyricsFeed::swapSubLyrics(Config::data().value("lyricSwapTranslationRoman", false));
+            bool fixFuck = Config::data().value("fixFuck", true);
             if (revision != builtRevision || std::fabs(w - builtWidth) > 0.5f || translation != builtTranslation ||
-                romanization != builtRomanization || swapOrder != builtSwapOrder ||
+                romanization != builtRomanization || swapOrder != builtSwapOrder || fixFuck != builtFixFuck ||
                 UiFont::lyricGeneration() != builtFonts) {
-                build(w, m, revision, translation, romanization, swapOrder);
+                build(w, m, revision, translation, romanization, swapOrder, fixFuck);
             }
             if (items.empty()) {
                 if (!offline) {
@@ -2166,11 +2362,17 @@ namespace LyricsScroll {
                     if (options.words && synced && item.dynamic && item.focus > 0.01f) {
                         drawBack(item, left, top, ms, live, fadeIn * backAlpha, m);
                     } else {
-                        drawRows(item.rows, left, top, m.backRowH, UiFont::SCROLL_NOTE, m.backSize,
-                                 extraAlpha * backAlpha);
+                        drawRowsWithRuby(item.rows, left, top, m.backRowH, UiFont::SCROLL_NOTE, m.backSize,
+                                         extraAlpha * backAlpha);
                     }
-                    drawRows(item.romanRows, left, top, m.noteRowH, UiFont::SCROLL_NOTE, m.noteSize,
-                             extraAlpha * 0.72f * backAlpha);
+                    if (options.words && synced && item.dynamicRoman && item.focus > 0.01f) {
+                        float rest = item.dim * 0.68f * fadeIn * backAlpha;
+                        float lit = extraAlpha * 0.85f * backAlpha;
+                        drawDynamicRoman(item.romanRows, left, top, m.noteRowH, m.noteSize, ms, live, lit, rest);
+                    } else {
+                        drawRows(item.romanRows, left, top, m.noteRowH, UiFont::SCROLL_NOTE, m.noteSize,
+                                 extraAlpha * 0.72f * backAlpha);
+                    }
                     drawRows(item.extra, left, top, m.noteRowH, UiFont::SCROLL_NOTE, m.noteSize,
                              extraAlpha * 0.82f * backAlpha);
                     return;
@@ -2178,11 +2380,17 @@ namespace LyricsScroll {
                 if (options.words && item.dynamic && item.focus > 0.01f) {
                     drawDynamic(item, left, top, ms, live, fadeIn, m);
                 } else {
-                    drawRows(item.rows, left, top, m.rowH, UiFont::SCROLL_LYRIC, m.size,
-                             (item.dim + (1.0f - item.dim) * item.focus) * fadeIn);
+                    drawRowsWithRuby(item.rows, left, top, m.rowH, UiFont::SCROLL_LYRIC, m.size,
+                                     (item.dim + (1.0f - item.dim) * item.focus) * fadeIn);
                 }
-                drawRows(item.romanRows, left, top, romanRowHFor(m), UiFont::SCROLL_NOTE, romanSizeFor(m),
-                         extraAlpha * 0.82f);
+                if (options.words && item.dynamicRoman && item.focus > 0.01f) {
+                    float rest = item.dim * 0.76f * fadeIn;
+                    float lit = (item.dim * 0.76f + (0.9f - item.dim * 0.76f) * item.focus) * fadeIn;
+                    drawDynamicRoman(item.romanRows, left, top, romanRowHFor(m), romanSizeFor(m), ms, live, lit, rest);
+                } else {
+                    drawRows(item.romanRows, left, top, romanRowHFor(m), UiFont::SCROLL_NOTE, romanSizeFor(m),
+                             extraAlpha * 0.82f);
+                }
                 drawRows(item.extra, left, top, m.extraRowH, UiFont::SCROLL_NOTE, m.extraSize, extraAlpha);
             };
             for (size_t i = 0; i < items.size(); i++) {

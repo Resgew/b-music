@@ -698,6 +698,8 @@ std::vector<LyricLine> process_lyric(std::vector<LyricLine> lines) {
   return result;
 }
 
+namespace {
+
 std::vector<LyricPureLine> parse_roman_lines(std::string_view roman) {
   const auto parsed = parse_pure_lyric(roman);
   if (parsed.empty()) {
@@ -720,6 +722,8 @@ std::vector<LyricPureLine> parse_roman_lines(std::string_view roman) {
     out.push_back(std::move(item));
   }
   return out;
+}
+
 }
 
 std::vector<LyricLine> parse_lyric(std::string_view original,
@@ -755,12 +759,15 @@ std::vector<LyricLine> parse_lyric(std::string_view original,
         continue;
       }
       auto it =
-          std::find_if(result.begin(), result.end(),
-                       [&](const LyricLine &l) { return l.time == r.time; });
+          std::find_if(result.begin(), result.end(), [&](const LyricLine &l) {
+            return l.time == r.time && !trim_str(l.original_lyric).empty() &&
+                   l.roman_lyric.empty();
+          });
       if (it == result.end()) {
-        int best_diff = 51;
+        int best_diff = 301;
         for (auto cand = result.begin(); cand != result.end(); ++cand) {
-          if (!cand->roman_lyric.empty()) {
+          if (!cand->roman_lyric.empty() ||
+              trim_str(cand->original_lyric).empty()) {
             continue;
           }
           const int diff = std::abs(cand->time - r.time);

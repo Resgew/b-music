@@ -176,18 +176,23 @@ namespace DesktopLyrics {
 
         struct Token {
             std::string text;
+            std::string roman;
             float x = 0.0f;
             float width = 0.0f;
             float fit = 0.0f;
             int start = 0;
             int duration = 0;
             bool emphasis = false;
+            bool obscene = false;
+            int emptyBeat = 0;
+            std::vector<Lyrics::RubyTag> ruby;
         };
 
         struct Row {
             std::vector<Token> tokens;
             std::string text;
             float width = 0.0f;
+            float rubyH = 0.0f;
         };
 
         struct Item {
@@ -195,6 +200,7 @@ namespace DesktopLyrics {
             int duration = 0;
             bool interlude = false;
             bool dynamic = false;
+            bool dynamicRoman = false;
             bool duet = false;
             bool stacked = false;
             float size = 0.0f;
@@ -225,6 +231,7 @@ namespace DesktopLyrics {
             bool translation = false;
             bool romanization = false;
             bool swapOrder = false;
+            bool fixFuck = true;
             int size = -1;
             std::string title;
 
@@ -370,7 +377,7 @@ namespace DesktopLyrics {
         }
 
         bool emphasisFor(const Lyrics::Word& word) {
-            if (word.duration < LONG_NOTE_MS) {
+            if (word.duration < LONG_NOTE_MS && word.emptyBeat <= 0) {
                 return false;
             }
             std::string core = trimmedRight(word.text);
@@ -384,6 +391,46 @@ namespace DesktopLyrics {
                 }
             }
             return letters && count > 0 && count <= LONG_NOTE_CHARS;
+        }
+
+        std::string maskObsceneLocal(const std::string& text) {
+            std::vector<std::string> chars = characters(text);
+            size_t count = 0;
+            for (const std::string& ch : chars) {
+                if (ch != " ") {
+                    count++;
+                }
+            }
+            if (count == 0) {
+                return text;
+            }
+            std::string out;
+            out.reserve(text.size());
+            bool keptFirst = false;
+            for (const std::string& ch : chars) {
+                if (ch == " ") {
+                    out += ch;
+                } else if (count > 1 && !keptFirst) {
+                    out += ch;
+                    keptFirst = true;
+                } else {
+                    out.push_back('*');
+                }
+            }
+            return out;
+        }
+
+        float rubySizeFor(float fontSize) {
+            return std::max(9.0f, std::round(fontSize * 0.34f));
+        }
+
+        bool hasWordRoman(const std::vector<Lyrics::Word>& words) {
+            for (const Lyrics::Word& word : words) {
+                if (!word.roman.empty()) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         std::vector<Token> plainTokens(const std::string& text) {
@@ -637,7 +684,7 @@ namespace DesktopLyrics {
             return item;
         }
 
-        Item lineItem(const Lyrics::Line& line, bool translation, bool romanization) {
+        Item lineItem(const Lyrics::Line& line, bool translation, bool romanization, bool fixFuck) {
             if (line.interlude) {
                 Item item;
                 item.interlude = true;
@@ -655,8 +702,33 @@ namespace DesktopLyrics {
             item.duet = line.duet;
             float room = layoutWidth() - TEXT_PAD * 2.0f;
             item.romanSize = std::max(10.0f, std::round(extraSize() * 0.92f));
-            if (romanization && !trimmedRight(line.roman).empty()) {
-                item.roman = flowLines(line.roman, item.romanSize, room);
+            if (romanization) {
+                if (!line.words.empty() && hasWordRoman(line.words)) {
+                    std::vector<Token> rTokens;
+                    rTokens.reserve(line.words.size());
+                    for (const Lyrics::Word& word : line.words) {
+                        std::string label = word.roman;
+                        if (label.empty()) {
+                            label = (!fixFuck && word.obscene) ? maskObsceneLocal(word.text) : word.text;
+                        } else if (!word.text.empty() && word.text.back() == ' ' && label.back() != ' ') {
+                            label.push_back(' ');
+                        }
+                        if (label.empty()) {
+                            continue;
+                        }
+                        Token rt;
+                        rt.text = std::move(label);
+                        rt.start = word.start;
+                        rt.duration = word.duration;
+                        rTokens.push_back(std::move(rt));
+                    }
+                    if (!rTokens.empty()) {
+                        item.roman = flow(std::move(rTokens), item.romanSize, room);
+                        item.dynamicRoman = !item.roman.empty();
+                    }
+                } else if (!trimmedRight(line.roman).empty()) {
+                    item.roman = flowLines(line.roman, item.romanSize, room);
+                }
             }
             item.stacked = (item.roman.size() + item.extra.size() > 1) ||
                     (translation && line.translation.find('\n') != std::string::npos) ||
@@ -666,10 +738,14 @@ namespace DesktopLyrics {
                 item.dynamic = true;
                 for (const Lyrics::Word& word : line.words) {
                     Token token;
-                    token.text = word.text;
+                    token.text = (!fixFuck && word.obscene) ? maskObsceneLocal(word.text) : word.text;
+                    token.roman = word.roman;
                     token.start = word.start;
                     token.duration = word.duration;
                     token.emphasis = emphasisFor(word);
+                    token.obscene = word.obscene;
+                    token.emptyBeat = word.emptyBeat;
+                    token.ruby = word.ruby;
                     tokens.push_back(std::move(token));
                 }
             } else {
@@ -677,11 +753,22 @@ namespace DesktopLyrics {
             }
             item.size = baseSize();
             item.rows = flow(std::move(tokens), item.size, room);
+            float rubyBand = rubySizeFor(item.size) + std::round(item.size * 0.04f);
+            float rubyTotal = 0.0f;
+            for (Row& row : item.rows) {
+                for (const Token& token : row.tokens) {
+                    if (!token.ruby.empty()) {
+                        row.rubyH = rubyBand;
+                        rubyTotal += rubyBand;
+                        break;
+                    }
+                }
+            }
             if (!trimmedRight(line.background).empty()) {
                 float size = extraSize();
                 item.backing = flow(plainTokens(line.background), size, room);
             }
-            item.height = (float) item.rows.size() * item.rowH;
+            item.height = (float) item.rows.size() * item.rowH + rubyTotal;
             if (!item.backing.empty()) {
                 item.height += item.extraGap + (float) item.backing.size() * item.extraRowH;
             }
@@ -699,6 +786,7 @@ namespace DesktopLyrics {
             key.translation = translationOn();
             key.romanization = romanizationOn();
             key.swapOrder = swapOrderOn();
+            key.fixFuck = Config::data().value("fixFuck", true);
             key.size = sizeIndex();
             key.revision = Lyrics::revision();
             const MusicSearch::Song* song = Player::current();
@@ -718,7 +806,7 @@ namespace DesktopLyrics {
             std::vector<Item> next;
             for (const Lyrics::Line& line : Lyrics::lines()) {
                 if (!line.credit) {
-                    next.push_back(lineItem(line, key.translation, key.romanization));
+                    next.push_back(lineItem(line, key.translation, key.romanization, key.fixFuck));
                 }
             }
             listed = !next.empty();
@@ -894,11 +982,12 @@ namespace DesktopLyrics {
                           const UiFont::Mask& mask, float alpha) {
             std::vector<std::string> pieces = characters(trimmedRight(token.text));
             float count = (float) pieces.size();
-            float swell = std::sin(p * PI) * item.focus;
+            float beatBoost = 1.0f + (float) std::min(token.emptyBeat, 4) * 0.12f;
+            float swell = std::sin(p * PI) * item.focus * beatBoost;
             float cursor = x;
             for (size_t i = 0; i < pieces.size(); i++) {
                 float local = std::clamp(p * (count + 1.0f) - (float) i, 0.0f, 1.0f);
-                float rise = std::sin(local * PI) * item.size * WAVE * item.focus;
+                float rise = std::sin(local * PI) * item.size * WAVE * item.focus * beatBoost;
                 float y = base - rise;
                 UiFont::setShift(shift - lift - rise);
                 UiFont::drawOnBaseline(pieces[i], cursor, y, tint(UNSUNG, alpha), UiFont::STRONG, item.size);
@@ -923,9 +1012,12 @@ namespace DesktopLyrics {
             UiFont::setShift(shift);
         }
 
-        void drawRow(const Item& item, const Row& row, float x, float base, double ms, float alpha, float shift) {
+        void drawRow(const Item& item, const Row& row, float x, float rowTop, float base, double ms, float alpha,
+                     float shift) {
             float liftMax = UiRender::snapLayout(item.size * LIFT) * item.focus;
             float feather = item.size * FEATHER;
+            float rubySize = rubySizeFor(item.size);
+            float rubyFeather = rubySize * FEATHER;
             for (const Token& token : row.tokens) {
                 std::string text = trimmedRight(token.text);
                 if (text.empty()) {
@@ -942,16 +1034,47 @@ namespace DesktopLyrics {
                 mask.dim = 0.0f;
                 if (item.dynamic && token.emphasis && item.tone >= 1.0f) {
                     drawEmphasis(token, tx, ty, p, item, shift, lift, mask, alpha);
-                    continue;
+                } else {
+                    UiFont::setShift(shift - lift);
+                    float baseTone = item.tone < 1.0f ? item.tone : UNSUNG;
+                    UiFont::drawOnBaseline(text, tx, ty, tint(baseTone, alpha), UiFont::STRONG, item.size);
+                    if (!silhouette && item.tone >= 1.0f && item.focus > 0.002f && p > 0.0f) {
+                        if (item.dynamic) {
+                            UiFont::drawOnBaselineMasked(text, tx, ty, tint(1.0f, alpha), UiFont::STRONG, item.size,
+                                                         mask);
+                        } else {
+                            UiFont::drawOnBaseline(text, tx, ty, tint(1.0f, alpha * item.focus), UiFont::STRONG,
+                                                   item.size);
+                        }
+                    }
                 }
-                UiFont::setShift(shift - lift);
-                float baseTone = item.tone < 1.0f ? item.tone : UNSUNG;
-                UiFont::drawOnBaseline(text, tx, ty, tint(baseTone, alpha), UiFont::STRONG, item.size);
-                if (!silhouette && item.tone >= 1.0f && item.focus > 0.002f && p > 0.0f) {
-                    if (item.dynamic) {
-                        UiFont::drawOnBaselineMasked(text, tx, ty, tint(1.0f, alpha), UiFont::STRONG, item.size, mask);
-                    } else {
-                        UiFont::drawOnBaseline(text, tx, ty, tint(1.0f, alpha * item.focus), UiFont::STRONG, item.size);
+                if (!token.ruby.empty() && row.rubyH > 0.0f) {
+                    UiFont::setShift(shift - lift);
+                    float totalW = 0.0f;
+                    for (const Lyrics::RubyTag& tag : token.ruby) {
+                        totalW += UiFont::width(tag.text, UiFont::STRONG, rubySize);
+                    }
+                    float rx = tx + (token.fit - totalW) * 0.5f;
+                    float rBase = UiFont::lineBaseline(rowTop - lift, row.rubyH, UiFont::STRONG, rubySize);
+                    for (const Lyrics::RubyTag& tag : token.ruby) {
+                        float tw = UiFont::width(tag.text, UiFont::STRONG, rubySize);
+                        UiFont::drawOnBaseline(tag.text, rx, rBase, tint(UNSUNG, alpha * 0.85f), UiFont::STRONG,
+                                               rubySize);
+                        if (!silhouette && item.focus > 0.002f) {
+                            float rp = tag.duration > 0
+                                    ? std::clamp((float) ((ms - tag.start) / (double) tag.duration), 0.0f, 1.0f)
+                                    : (ms >= tag.start ? 1.0f : 0.0f);
+                            if (rp > 0.0f) {
+                                UiFont::Mask rMask;
+                                rMask.edge = rx - rubyFeather * 0.5f + rp * (tw + rubyFeather);
+                                rMask.feather = rubyFeather;
+                                rMask.lit = item.focus;
+                                rMask.dim = 0.0f;
+                                UiFont::drawOnBaselineMasked(tag.text, rx, rBase, tint(1.0f, alpha * 0.88f),
+                                                             UiFont::STRONG, rubySize, rMask);
+                            }
+                        }
+                        rx += tw;
                     }
                 }
                 UiFont::setShift(shift);
@@ -1001,8 +1124,10 @@ namespace DesktopLyrics {
                 UiFont::setShift(shift);
                 float y = top;
                 for (const Row& row : item.rows) {
+                    float rowTop = y;
+                    y += row.rubyH;
                     float base = UiFont::lineBaseline(y, item.rowH, UiFont::STRONG, item.size);
-                    drawRow(item, row, alignedX(width, row.width, item.duet), base, ms, alpha, shift);
+                    drawRow(item, row, alignedX(width, row.width, item.duet), rowTop, base, ms, alpha, shift);
                     y += item.rowH;
                 }
                 if (!item.backing.empty()) {
@@ -1023,10 +1148,34 @@ namespace DesktopLyrics {
                     y += item.extraGap;
                     float romanBase = EXTRA_TONE * 0.88f;
                     float tone = romanBase + (1.0f - romanBase) * 0.35f * item.focus;
+                    float rFeather = item.romanSize * FEATHER;
                     for (const Row& row : item.roman) {
                         float base = UiFont::lineBaseline(y, item.extraRowH, UiFont::STRONG, item.romanSize);
-                        UiFont::drawOnBaseline(row.text, alignedX(width, row.width, item.duet), base, tint(tone, alpha),
-                                               UiFont::STRONG, item.romanSize);
+                        float rx = alignedX(width, row.width, item.duet);
+                        if (item.dynamicRoman && !silhouette && item.focus > 0.002f) {
+                            for (const Token& token : row.tokens) {
+                                std::string text = trimmedRight(token.text);
+                                if (text.empty()) {
+                                    continue;
+                                }
+                                float tx = rx + token.x;
+                                float p = progressOf(token, ms);
+                                UiFont::drawOnBaseline(text, tx, base, tint(romanBase * 0.9f, alpha), UiFont::STRONG,
+                                                       item.romanSize);
+                                if (p > 0.0f) {
+                                    UiFont::Mask mask;
+                                    mask.edge = tx - rFeather * 0.5f + p * (token.fit + rFeather);
+                                    mask.feather = rFeather;
+                                    mask.lit = item.focus;
+                                    mask.dim = 0.0f;
+                                    UiFont::drawOnBaselineMasked(text, tx, base, tint(1.0f, alpha * 0.9f),
+                                                                 UiFont::STRONG, item.romanSize, mask);
+                                }
+                            }
+                        } else {
+                            UiFont::drawOnBaseline(row.text, rx, base, tint(tone, alpha), UiFont::STRONG,
+                                                   item.romanSize);
+                        }
                         y += item.extraRowH;
                     }
                 };

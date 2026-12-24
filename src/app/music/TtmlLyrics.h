@@ -9,6 +9,9 @@
 namespace TtmlLyrics {
 
     struct Document {
+        bool ok = false;
+        std::string error;
+        std::vector<std::string> diagnostics;
         std::vector<b_music_base_ncm::LyricLine> lines;
         std::string contributor;
         std::vector<std::string> translationLanguages;
