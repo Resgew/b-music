@@ -171,7 +171,7 @@ namespace LyricsPage {
             LyricsBackdrop::draw(backdrop, source, options, w, h, radius, TOP_CORNERS);
         }
 
-        void seekBar(float x, float y, float w, bool blocked) {
+        float drawSeekBarAndGetTimeX(float x, float y, float w, bool blocked) {
             double duration = Player::duration();
             bool usable = duration > 0.0 && !blocked;
             float hitY = y - TRACK_HIT * 0.5f + TRACK * 0.5f;
@@ -220,6 +220,7 @@ namespace LyricsPage {
             if (released) {
                 Player::seek(seekDrag.value * duration);
             }
+            return x + w - totalW;
         }
 
         void heart(const MusicSearch::Song& song, float cx, float cy, bool blocked) {
@@ -419,7 +420,7 @@ namespace LyricsPage {
                 UiSelection::textLine(artist, left, textTop + TITLE_H, ARTIST_H, white(0.6f), UiFont::MEDIUM, ARTIST_SIZE);
             }
             float seekY = textTop + TITLE_H + ARTIST_H + SEEK_GAP;
-            seekBar(left, seekY, size, blocked);
+            drawSeekBarAndGetTimeX(left, seekY, size, blocked);
             float controlsY = seekY + TRACK + TIME_H + CONTROLS_GAP + CONTROLS_H * 0.5f;
             PlayerBar::controls("lyrics", cx, controlsY, blocked, white(0.72f), white(1.0f));
             if (!blocked && NewUi::rightClick &&
@@ -447,7 +448,7 @@ namespace LyricsPage {
 
         void dock(const MusicSearch::Song& song, float w, float h, bool blocked) {
             float seekY = h - DOCK_SEEK;
-            seekBar(MARGIN, seekY, w - MARGIN * 2.0f, blocked);
+            float timeX = drawSeekBarAndGetTimeX(MARGIN, seekY, w - MARGIN * 2.0f, blocked);
             float cy = h - DOCK_ROW;
             float room = std::max(120.0f, w * 0.5f - MARGIN - 150.0f);
             auto [missing, locked] = MusicRows::copyrightHint(&song);
@@ -472,7 +473,7 @@ namespace LyricsPage {
                 NewUi::hit(w * 0.5f - CONTROLS_HALF, cy - CONTROLS_H * 0.5f, CONTROLS_HALF * 2.0f, CONTROLS_H)) {
                 NewUi::rightClick = false;
             }
-            LyricsView::railRow(w - MARGIN + 6.0f, cy, blocked);
+            LyricsView::railRow(w - MARGIN + 6.0f, cy, timeX, blocked);
         }
 
         float detailsHeight(float size) {

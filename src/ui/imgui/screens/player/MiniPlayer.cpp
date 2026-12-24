@@ -30,6 +30,7 @@
 #include "ui/imgui/screens/player/PlayerBar.h"
 #include "ui/imgui/screens/player/QueuePanel.h"
 #include "ui/imgui/screens/player/QueueRows.h"
+#include "ui/imgui/screens/player/VolumeControl.h"
 #include "ui/imgui/screens/player/VolumePopup.h"
 #include "ui/imgui/screens/shell/Covers.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
@@ -60,6 +61,7 @@ namespace MiniPlayer {
         constexpr float SMALL_COVER_Y = 20.0f;
         constexpr float SMALL_COVER_RADIUS = 6.0f;
         constexpr float FOOTER_H = 84.0f;
+        constexpr float POP_X = 16.0f;
         constexpr float HEADER_BOTTOM = 86.0f;
         constexpr float QUEUE_ROW_H = 44.0f;
         constexpr float COVER_FADE_SEC = 0.35f;
@@ -94,8 +96,7 @@ namespace MiniPlayer {
         bool queueCenter = false;
         bool progressDragging = false;
         float progressValue = 0.0f;
-        bool volumeOpen = false;
-        bool volumeDragging = false;
+        VolumeControl::Panel volume{"mini#volOpen", VolumeControl::Panel::Style::Glass};
         int hideTaskbarState = -1;
         bool hideTaskbarSupported = true;
         float queueOffset = 0.0f;
@@ -197,8 +198,7 @@ namespace MiniPlayer {
             mode = next;
             changed = true;
             progressDragging = false;
-            volumeOpen = false;
-            volumeDragging = false;
+            volume.close();
             VolumePopup::close();
             NewUi::closeMenu();
             if (mode == Mode::Queue) {
@@ -563,8 +563,8 @@ namespace MiniPlayer {
             }
 
             double total = Player::duration();
-            bool overVolPop = volumeOpen && NewUi::rawHit(16.0f, btnCy - 50.0f, 168.0f, 30.0f);
-            bool buttonsBlocked = blocked || alpha < 0.45f;
+            bool overVolPop = volume.covers(POP_X, btnCy - 50.0f);
+            bool buttonsBlocked = blocked || alpha < 0.45f || volume.dragging;
             bool seekUsable = total > 0.0 && !buttonsBlocked && !overVolPop;
             bool seekHov = seekUsable && NewUi::hit(trackX - 6.0f, seekCy - 9.0f, trackW + 12.0f, 18.0f);
             if (seekUsable && NewUi::press(trackX - 6.0f, seekCy - 9.0f, trackW + 12.0f, 18.0f)) {
@@ -646,30 +646,22 @@ namespace MiniPlayer {
             };
 
             bool volHovered = !buttonsBlocked && NewUi::hit(volCx - 19.0f, btnCy - 14.0f, 38.0f, 28.0f);
-            bool volScrolled = volHovered && NewUi::wheel() != 0.0f;
-            if (volScrolled) {
-                float base = Player::muted() ? 0.0f : Player::volume();
-                Player::setVolume(std::clamp(base + NewUi::wheel() * 0.05f, 0.0f, 1.0f));
-                if (Player::muted()) {
-                    Player::setMuted(false);
-                }
-                Player::remember();
-            }
+            bool volScrolled = volHovered && !volume.open && VolumeControl::nudge(NewUi::wheel());
             bool silent = Player::muted() || Player::volume() <= 0.0f;
             SvgIcon::Shape volShape = silent
                     ? SvgIcon::Shape::VolumeMute
                     : (Player::volume() < 0.5f ? SvgIcon::Shape::VolumeLow : SvgIcon::Shape::VolumeHigh);
-            int volPercent = silent ? 0 : (int) std::lround(std::min(Player::volume(), 1.0f) * 100.0f);
-            std::string volHint = volumeOpen ? std::string() : std::to_string(volPercent) + "%";
-            bool volToggled = iconBtn("mini#btnVol", volShape, volHint, volCx, 17.5f, volumeOpen, false, TOOL_REST);
-            if (volHovered && !volumeOpen) {
+            bool showHint = !volume.open && volume.alpha < 0.01f;
+            std::string volHint = showHint ? VolumeControl::hint() : std::string();
+            bool volToggled = iconBtn("mini#btnVol", volShape, volHint, volCx, 17.5f, volume.open, false, TOOL_REST);
+            if (volHovered && showHint) {
                 NewUi::tooltipKey = "mini#volume";
                 if (volScrolled) {
                     NewUi::tooltipImmediate("mini#volume");
                 }
             }
             if (volToggled) {
-                volumeOpen = !volumeOpen;
+                volume.open = !volume.open;
             }
 
             bool idle = song == nullptr;
@@ -726,63 +718,13 @@ namespace MiniPlayer {
         }
 
         void drawVolumePopover(float h, bool blocked) {
-            constexpr float POP_W = 168.0f;
-            constexpr float POP_H = 30.0f;
-            constexpr float PAD = 16.0f;
-            constexpr float TRACK_H = 4.0f;
-            float footerTop = h - FOOTER_H;
-            float btnCy = footerTop + 53.0f;
-            float volCx = 34.0f;
-            float popX = 16.0f;
+            float btnCy = h - FOOTER_H + 53.0f;
             float popY = btnCy - 50.0f;
-            if (volumeOpen && !volumeDragging && NewUi::pendingClick && !NewUi::rawHit(popX, popY, POP_W, POP_H) &&
-                !NewUi::rawHit(volCx - 19.0f, btnCy - 14.0f, 38.0f, 28.0f)) {
-                volumeOpen = false;
+            bool overButton = NewUi::rawHit(34.0f - 19.0f, btnCy - 14.0f, 38.0f, 28.0f);
+            volume.draw(POP_X, popY, overButton, blocked);
+            if (volume.alpha >= 0.01f) {
+                claimRect(POP_X, popY, volume.WIDTH, volume.HEIGHT);
             }
-            float open = UiState::motion("mini#volOpen", volumeOpen ? 1.0f : 0.0f, 16.0f);
-            if (open < 0.01f) {
-                return;
-            }
-            claimRect(popX, popY, POP_W, POP_H);
-            float drawY = popY + (1.0f - open) * 6.0f;
-            float drawCy = drawY + POP_H * 0.5f;
-            float trackX = popX + PAD;
-            float trackW = POP_W - PAD * 2.0f;
-            bool live = !blocked && volumeOpen;
-            if (live && NewUi::hit(popX, popY, POP_W, POP_H)) {
-                UiCursor::hand();
-                if (NewUi::wheel() != 0.0f) {
-                    float base = Player::muted() ? 0.0f : Player::volume();
-                    Player::setVolume(std::clamp(base + NewUi::wheel() * 0.05f, 0.0f, 1.0f));
-                    Player::setMuted(false);
-                    Player::remember();
-                }
-            }
-            if (live && NewUi::press(popX, popY, POP_W, POP_H)) {
-                volumeDragging = true;
-            }
-            float val = Player::muted() ? 0.0f : std::clamp(Player::volume(), 0.0f, 1.0f);
-            if (volumeDragging) {
-                if (!NewUi::mouseDown) {
-                    volumeDragging = false;
-                    Player::remember();
-                } else {
-                    val = std::clamp((NewUi::mouseX - trackX) / trackW, 0.0f, 1.0f);
-                    Player::setVolume(val);
-                    Player::setMuted(false);
-                }
-            }
-            float saved = UiRender::alphaMul;
-            UiRender::alphaMul = saved * open;
-            UiRender::blur(popX, drawY, POP_W, POP_H, POP_H * 0.5f, 16.0f, true);
-            UiRender::roundRect(popX, drawY, POP_W, POP_H, POP_H * 0.5f, UiRender::color(0, 0, 0, 77));
-            UiRender::outline(popX, drawY, POP_W, POP_H, POP_H * 0.5f, white(0.08f), 0xF, 0.5f);
-            UiRender::roundRect(trackX, drawCy - TRACK_H * 0.5f, trackW, TRACK_H, TRACK_H * 0.5f, white(0.22f));
-            if (val > 0.0f) {
-                UiRender::roundRect(trackX, drawCy - TRACK_H * 0.5f, std::max(TRACK_H, trackW * val), TRACK_H,
-                                    TRACK_H * 0.5f, white(0.92f));
-            }
-            UiRender::alphaMul = saved;
         }
 
         LyricsScroll::Metrics lyricMetrics(float width) {
@@ -1050,7 +992,7 @@ namespace MiniPlayer {
         void drawCoverMode(const MusicSearch::Song* song, float w, float h, float radius, bool blocked) {
             drawBigArtwork(song, w, h, radius);
             bool hold =
-                    progressDragging || volumeOpen || volumeDragging || NewUi::popupOpen || !NewUi::menuOwner.empty();
+                    progressDragging || volume.open || volume.dragging || NewUi::popupOpen || !NewUi::menuOwner.empty();
             bool over = (!blocked && NewUi::hit(0.0f, 0.0f, w, h)) || hold || song == nullptr;
             float reveal = UiState::motion("mini#coverHover", over ? 1.0f : 0.0f, 15.0f);
             bool claimOverlay = over || reveal > 0.05f;
@@ -1113,9 +1055,9 @@ namespace MiniPlayer {
             UiRender::roundRectGradientV(0.0f, 0.0f, w, h, radius, pal.top, pal.bottom);
             bool controlsBlocked = blocked || queueRows.holding();
             bool windowHovered = !blocked && NewUi::hit(0.0f, 0.0f, w, h);
-            drawCardHeader(song, w, controlsBlocked || volumeOpen);
+            drawCardHeader(song, w, controlsBlocked || volume.open);
             if (bodyMode != Mode::Card) {
-                bool bodyBlocked = blocked || volumeOpen || bodyMode != mode;
+                bool bodyBlocked = blocked || volume.open || bodyMode != mode;
                 float saved = UiRender::alphaMul;
                 UiRender::alphaMul = saved * smooth(bodyMix);
                 if (bodyMode == Mode::Lyrics) {
@@ -1146,8 +1088,7 @@ namespace MiniPlayer {
         mode = Mode::Card;
         changed = true;
         progressDragging = false;
-        volumeOpen = false;
-        volumeDragging = false;
+        volume.close();
         resetScenes();
         marqueeKey.clear();
         subtitle = {};
@@ -1166,8 +1107,7 @@ namespace MiniPlayer {
         on = false;
         changed = true;
         progressDragging = false;
-        volumeOpen = false;
-        volumeDragging = false;
+        volume.close();
         resetScenes();
         MiniBar::reset();
         VolumePopup::close();
@@ -1251,7 +1191,7 @@ namespace MiniPlayer {
         if (compact()) {
             return MiniBar::isDragArea(x, y);
         }
-        if (queueRows.dragging() || progressDragging || volumeOpen || volumeDragging || x < 0.0f || x >= WIDTH ||
+        if (queueRows.dragging() || progressDragging || volume.open || volume.dragging || x < 0.0f || x >= WIDTH ||
             y < 0.0f || y >= height()) {
             return false;
         }
@@ -1322,8 +1262,8 @@ namespace MiniPlayer {
         if (UiOverlays::isEmpty() && NewUi::takeEscape()) {
             if (compact()) {
                 MiniBar::collapse();
-            } else if (volumeOpen) {
-                volumeOpen = false;
+            } else if (volume.open) {
+                volume.close();
             } else if (mode != Mode::Card) {
                 UiSound::request(UiSound::TICK);
                 setMode(Mode::Card);

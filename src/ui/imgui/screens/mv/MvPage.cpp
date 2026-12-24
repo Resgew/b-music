@@ -14,6 +14,7 @@
 #include "ui/imgui/screens/music/MusicGrid.h"
 #include "ui/imgui/screens/shell/Covers.h"
 #include "ui/imgui/screens/music/MusicRows.h"
+#include "ui/imgui/screens/player/VolumeControl.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
 #include "ui/imgui/screens/shell/Page.h"
 #include "ui/imgui/screens/shell/SvgIcon.h"
@@ -52,6 +53,7 @@ namespace MvPage {
         constexpr float ROW_FROM_BOTTOM = 22.0f;
         constexpr float ICON_HIT = 30.0f;
         constexpr float VOLUME_W = 64.0f;
+        constexpr float VOLUME_X = SEEK_PAD + ICON_HIT * 1.5f + 6.0f;
         constexpr double IDLE_HIDE = 2.5;
         const std::string QUALITY_MENU = "mv#quality";
 
@@ -59,6 +61,7 @@ namespace MvPage {
         float dragValue = 0.0f;
         bool volumeOpen = false;
         bool volumeDrag = false;
+        bool volumeTipAtIcon = false;
         float lastMouseX = 0.0f;
         float lastMouseY = 0.0f;
         double lastMove = 0.0;
@@ -180,13 +183,43 @@ namespace MvPage {
             return Player::volume() < 0.5f ? SvgIcon::Shape::VolumeLow : SvgIcon::Shape::VolumeHigh;
         }
 
-        float volumeControl(float x, float cy, bool blocked) {
-            float iconX = x;
-            bool overIcon = !blocked && NewUi::hit(iconX - ICON_HIT * 0.5f, cy - ICON_HIT * 0.5f, ICON_HIT, ICON_HIT);
+        bool overVolumeIcon(float iconX, float cy) {
+            return NewUi::hit(iconX - ICON_HIT * 0.5f, cy - ICON_HIT * 0.5f, ICON_HIT, ICON_HIT);
+        }
+
+        bool overVolumeSlider(float iconX, float cy, float width) {
+            return width > 0.05f * VOLUME_W && NewUi::hit(iconX + ICON_HIT * 0.5f, cy - 10.0f, width + 12.0f, 20.0f);
+        }
+
+        void volumeWheel(float videoX, float videoH, float top, float bottom) {
+            float steps = NewUi::wheel();
+            if (steps == 0.0f || dragging || ::Page::occluded() || NewUi::mouseY < top || NewUi::mouseY > bottom ||
+                MvPlayer::state() == MvPlayer::State::Failed || UiState::getOrDefault("mv#chrome", 0.0f) < 0.5f) {
+                return;
+            }
+            float iconX = videoX + VOLUME_X;
+            float cy = top - ::Page::scrollOffset("mv") + videoH - ROW_FROM_BOTTOM;
+            float width = VOLUME_W * UiState::getOrDefault("mv#volume#open", 0.0f);
+            if (!volumeDrag && !overVolumeIcon(iconX, cy) && !overVolumeSlider(iconX, cy, width)) {
+                return;
+            }
+            NewUi::wheelTaken = true;
+            if (!volumeDrag) {
+                VolumeControl::nudge(steps);
+                lastMove = ImGui::GetTime();
+            }
+        }
+
+        float volumeControl(float iconX, float cy, bool blocked) {
+            bool overIcon = !blocked && overVolumeIcon(iconX, cy);
             float sliderX = iconX + ICON_HIT * 0.5f + 6.0f;
-            float open = UiState::motion("mv#volume#open", volumeOpen ? 1.0f : 0.0f, 16.0f);
+            float open = UiState::motion("mv#volume#open", volumeOpen || overIcon ? 1.0f : 0.0f, 16.0f);
             float sliderW = VOLUME_W * open;
-            bool overSlider = !blocked && open > 0.05f && NewUi::hit(sliderX - 4.0f, cy - 10.0f, sliderW + 8.0f, 20.0f);
+            bool overSlider = !blocked && !overIcon && overVolumeSlider(iconX, cy, sliderW);
+            if (overSlider && NewUi::press(sliderX - 6.0f, cy - 10.0f, sliderW + 12.0f, 20.0f)) {
+                volumeDrag = true;
+            }
+            VolumeControl::drag(volumeDrag, (NewUi::mouseX - sliderX) / VOLUME_W, blocked);
             volumeOpen = overIcon || overSlider || volumeDrag;
             float lit = UiState::motion("mv#volume#lit", overIcon ? 1.0f : 0.0f, 18.0f);
             SvgIcon::draw(volumeShape(), iconX, cy, 20.0f, white(0.85f + 0.15f * lit));
@@ -194,29 +227,12 @@ namespace MvPage {
                 UiCursor::hand();
                 if (NewUi::click(iconX - ICON_HIT * 0.5f, cy - ICON_HIT * 0.5f, ICON_HIT, ICON_HIT)) {
                     Player::setMuted(!Player::muted());
-                    Player::remember();
                 }
-            }
-            if ((overIcon || overSlider) && NewUi::wheel() != 0.0f) {
-                float base = Player::muted() ? 0.0f : Player::volume();
-                Player::setVolume(std::clamp(base + NewUi::wheel() * 0.05f, 0.0f, 1.0f));
-                Player::setMuted(false);
-                Player::remember();
             }
             if (open > 0.01f) {
-                float level = Player::muted() ? 0.0f : std::clamp(Player::volume(), 0.0f, 1.0f);
-                if (!blocked && NewUi::press(sliderX - 4.0f, cy - 10.0f, sliderW + 8.0f, 20.0f)) {
-                    volumeDrag = true;
-                }
-                if (volumeDrag) {
-                    if (!NewUi::mouseDown) {
-                        volumeDrag = false;
-                        Player::remember();
-                    } else {
-                        level = std::clamp((NewUi::mouseX - sliderX) / VOLUME_W, 0.0f, 1.0f);
-                        Player::setVolume(level);
-                        Player::setMuted(false);
-                    }
+                float level = VolumeControl::level();
+                if (overSlider || volumeDrag) {
+                    UiCursor::hand();
                 }
                 float savedAlpha = UiRender::alphaMul;
                 UiRender::alphaMul = savedAlpha * open;
@@ -224,6 +240,17 @@ namespace MvPage {
                 UiRender::roundRect(sliderX, cy - 1.5f, sliderW * level, 3.0f, 1.5f, white(1.0f));
                 UiRender::circle(sliderX + sliderW * level, cy, 6.0f, white(1.0f));
                 UiRender::alphaMul = savedAlpha;
+            }
+            if (volumeOpen) {
+                volumeTipAtIcon = overIcon && !volumeDrag;
+            }
+            if (!blocked && open > 0.01f) {
+                if (volumeTipAtIcon) {
+                    VolumeControl::tip(iconX - ICON_HIT * 0.5f, cy - ICON_HIT * 0.5f, ICON_HIT, ICON_HIT, open,
+                                       volumeDrag);
+                } else {
+                    VolumeControl::tip(sliderX, cy - 13.0f, sliderW, 26.0f, open, volumeDrag);
+                }
             }
             return sliderX + sliderW + (open > 0.01f ? 10.0f : 0.0f);
         }
@@ -244,7 +271,7 @@ namespace MvPage {
             float fadeH = std::min(OVERLAY_H, h);
             UiRender::roundRectGradientV(x, y + h - fadeH, w, fadeH, RADIUS, 0x00000000u, 0xB4000000u);
             bool inactive = blocked || shown < 0.5f;
-            seekBar(x + SEEK_PAD, y + h - SEEK_FROM_BOTTOM, w - SEEK_PAD * 2.0f, shown, inactive);
+            seekBar(x + SEEK_PAD, y + h - SEEK_FROM_BOTTOM, w - SEEK_PAD * 2.0f, shown, inactive || volumeDrag);
             float cy = y + h - ROW_FROM_BOTTOM;
             MvPlayer::State state = MvPlayer::state();
             bool playing = state == MvPlayer::State::Playing;
@@ -257,14 +284,14 @@ namespace MvPage {
             if (toggled) {
                 MvPlayer::toggle();
             }
-            float timeX = volumeControl(toggleX + ICON_HIT + 6.0f, cy, inactive) + 6.0f;
+            float timeX = volumeControl(x + VOLUME_X, cy, inactive || dragging) + 6.0f;
             std::string time = stamp(MvPlayer::position()) + " / " + stamp(MvPlayer::duration());
             UiRender::textLine(time, timeX, cy - 11.0f, 22.0f, white(0.95f), UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
             std::string label = MvPlayer::resolution() > 0 ? std::to_string(MvPlayer::resolution()) + "P" : "画质";
             float labelW = UiFont::width(label, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) + 16.0f;
             float labelX = x + w - SEEK_PAD - labelW;
             bool menuOpen = NewUi::menuOwner == QUALITY_MENU;
-            bool overLabel = !inactive && NewUi::hit(labelX, cy - 13.0f, labelW, 26.0f);
+            bool overLabel = !inactive && !volumeDrag && NewUi::hit(labelX, cy - 13.0f, labelW, 26.0f);
             float labelLit = UiState::motion("mv#quality#lit", overLabel || menuOpen ? 1.0f : 0.0f, 18.0f);
             if (labelLit > 0.01f) {
                 UiRender::roundRect(labelX, cy - 13.0f, labelW, 26.0f, 7.0f, white(0.16f * labelLit));
@@ -305,7 +332,7 @@ namespace MvPage {
             lastMouseX = NewUi::mouseX;
             lastMouseY = NewUi::mouseY;
             bool menuOpen = NewUi::menuOwner == QUALITY_MENU;
-            bool visible = state != MvPlayer::State::Playing || dragging || volumeDrag || menuOpen ||
+            bool visible = state != MvPlayer::State::Playing || dragging || volumeOpen || menuOpen ||
                     (hovered && clock - lastMove < IDLE_HIDE);
             float shown = UiState::motion("mv#chrome", visible ? 1.0f : 0.0f, 10.0f);
             if (state == MvPlayer::State::Playing && hovered && clock - lastMove < IDLE_HIDE + 0.5) {
@@ -639,6 +666,8 @@ namespace MvPage {
     }
 
     void release() {
+        volumeOpen = false;
+        VolumeControl::finishDrag(volumeDrag);
         if (texture != 0 && UiGL::loaded()) {
             UiGL::DeleteTextures(1, &texture);
         }
@@ -686,10 +715,11 @@ namespace MvPage {
         float commentsH = id > 0 ? CommentSection::height(Comments::Kind::Mv, id, mainW) : 0.0f;
         float sideH = wide ? SECTION_H + SECTION_GAP_SMALL + (float) relatedList.size() * RELATED_STEP : 0.0f;
         float contentH = std::max(commentsBodyOffset + commentsH, sideH) + MusicGrid::END_GAP;
+        float videoX = left + (mainW - videoW) * 0.5f;
+        volumeWheel(videoX, videoH, top, bottom);
         ::Page::Scroll scroll("mv", top, bottom, contentH, left, width);
         bool blocked = scroll.begin();
         float y = top - scroll.offset;
-        float videoX = left + (mainW - videoW) * 0.5f;
         if (y + videoH > top) {
             video(videoX, y, videoW, videoH, blocked);
         }

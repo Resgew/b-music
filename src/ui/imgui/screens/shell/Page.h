@@ -64,6 +64,7 @@ namespace Page {
     void spinner(float cx, float cy, float radius, uint32_t color);
     void spinnerArc(float& from, float& to);
     // Shared controls in the main window's page coordinate space.
+    std::pair<float, float> tooltipPosition(const std::string& text, float x, float y, float w, float h);
     void tooltip(const std::string& text, float x, float y, float w, float h);
     bool iconButton(const std::string& id, int glyph, const std::string& hint, float x, float y, bool blocked = false);
     bool escape(bool blocked);

@@ -88,6 +88,7 @@ namespace NewUi {
     std::string tooltipText;
     std::string tooltipKey;
     bool tooltipGlass = false;
+    static ValueTip valueTip;
     bool overlayGlass = false;
     float tooltipX;
     float tooltipY;
@@ -424,6 +425,7 @@ namespace NewUi {
         s.tooltipText = tooltipText;
         s.tooltipKey = tooltipKey;
         s.tooltipGlass = tooltipGlass;
+        s.valueTip = valueTip;
         s.overlayGlass = overlayGlass;
         s.tooltipX = tooltipX;
         s.tooltipY = tooltipY;
@@ -454,6 +456,7 @@ namespace NewUi {
         tooltipText = s.tooltipText;
         tooltipKey = s.tooltipKey;
         tooltipGlass = s.tooltipGlass;
+        valueTip = s.valueTip;
         overlayGlass = s.overlayGlass;
         tooltipX = s.tooltipX;
         tooltipY = s.tooltipY;
@@ -472,6 +475,7 @@ namespace NewUi {
         }
         tooltipLayer();
         tooltipGlass = false;
+        valueTip = {};
         overlayGlass = false;
         UiSelection::endFrame();
         drawingOverlay = false;
@@ -945,7 +949,6 @@ namespace NewUi {
                 UiFont::width(text, UiFont::MEDIUM, m.fontSize) <= maxTextW) {
                 m.shown = text;
                 m.w = UiFont::width(m.shown, UiFont::MEDIUM, m.fontSize) + m.padX * 2.0f;
-                m.h = 28.0f;
                 return m;
             }
             float widest = 0.0f;
@@ -1005,43 +1008,28 @@ namespace NewUi {
         }
     }
 
-    void tooltipLayer() {
-        if (tooltipText.empty()) {
-            tooltipKey.clear();
-            tooltipWaiting.clear();
-            tooltipWaited = 0.0f;
-            return;
+    void showValueTip(ValueTip tip) {
+        if (tip.dragging || (!valueTip.dragging && tip.alpha >= valueTip.alpha) || valueTip.text.empty()) {
+            valueTip = std::move(tip);
         }
-        const std::string& identity = tooltipKey.empty() ? tooltipText : tooltipKey;
-        if (identity != tooltipWaiting) {
-            tooltipWaiting = identity;
-            tooltipWaited = 0.0f;
-        }
-        tooltipWaited += UiRender::deltaTime();
-        if (tooltipWaited < TOOLTIP_DELAY) {
-            tooltipText.clear();
-            tooltipKey.clear();
-            return;
-        }
-        float fadeIn = UiRender::saturate((tooltipWaited - TOOLTIP_DELAY) / 0.12f);
-        if (fadeIn < 1.0f) {
-            UiState::keepAnimating();
-        }
-        float savedTipAlpha = UiRender::alphaMul;
-        UiRender::alphaMul = savedTipAlpha * fadeIn;
-        drawTooltip();
-        UiRender::alphaMul = savedTipAlpha;
     }
 
-    void drawTooltip() {
-        TooltipMetrics m = measureTooltip(tooltipText);
+    static void drawTooltip(const std::string& text, float x, float y, const ValueTip* value = nullptr) {
+        TooltipMetrics m = measureTooltip(text);
+        if (value && value->pillHeight) {
+            m.h = *value->pillHeight;
+            m.radius = m.h * 0.5f;
+        }
         float lx = limitX();
         float ly = limitY();
-        float tx = lx > 0.0f ? UiRender::clamp(tooltipX, m.margin, std::max(m.margin, lx - m.w - m.margin)) : tooltipX;
-        float ty = ly > 0.0f ? UiRender::clamp(tooltipY, m.margin, std::max(m.margin, ly - m.h - m.margin)) : tooltipY;
+        float tx = lx > 0.0f ? UiRender::clamp(x, m.margin, std::max(m.margin, lx - m.w - m.margin)) : x;
+        float ty = ly > 0.0f ? UiRender::clamp(y, m.margin, std::max(m.margin, ly - m.h - m.margin)) : y;
         uint32_t ink = tooltipGlass ? UiRender::color(255, 255, 255, 242) : UiTheme::textPrimary();
         uint32_t subInk = tooltipGlass ? UiRender::color(255, 255, 255, 190) : UiTheme::textSecondary();
-        if (tooltipGlass) {
+        if (value && value->colors) {
+            UiRender::roundRect(tx, ty, m.w, m.h, m.radius, value->colors->fill);
+            ink = value->colors->ink;
+        } else if (tooltipGlass) {
             UiWidgets::glassPanel(tx, ty, m.w, m.h, m.radius);
         } else {
             UiRender::shadow(tx, ty, m.w, m.h, m.radius, m.compact ? 5.0f : 8.0f, m.compact ? 2.0f : 3.0f,
@@ -1060,6 +1048,33 @@ namespace NewUi {
                                 m.lines[i].second ? ink : subInk, UiFont::MEDIUM, m.fontSize);
             }
         }
+    }
+
+    void tooltipLayer() {
+        if (tooltipText.empty() || valueTip.dragging) {
+            tooltipWaiting.clear();
+            tooltipWaited = 0.0f;
+        } else {
+            const std::string& identity = tooltipKey.empty() ? tooltipText : tooltipKey;
+            if (identity != tooltipWaiting) {
+                tooltipWaiting = identity;
+                tooltipWaited = 0.0f;
+            }
+            tooltipWaited += UiRender::deltaTime();
+        }
+        float saved = UiRender::alphaMul;
+        if (tooltipWaited >= TOOLTIP_DELAY) {
+            float fadeIn = UiRender::saturate((tooltipWaited - TOOLTIP_DELAY) / 0.12f);
+            if (fadeIn < 1.0f) {
+                UiState::keepAnimating();
+            }
+            UiRender::alphaMul = saved * fadeIn;
+            drawTooltip(tooltipText, tooltipX, tooltipY);
+        } else if (!valueTip.text.empty()) {
+            UiRender::alphaMul = valueTip.alpha;
+            drawTooltip(valueTip.text, valueTip.x, valueTip.y, &valueTip);
+        }
+        UiRender::alphaMul = saved;
         tooltipText.clear();
         tooltipKey.clear();
     }

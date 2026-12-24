@@ -306,7 +306,7 @@ namespace Page {
         }
     }
 
-    void tooltip(const std::string& text, float x, float y, float w, float h) {
+    std::pair<float, float> tooltipPosition(const std::string& text, float x, float y, float w, float h) {
         float winW = MainWindow::width();
         float winH = MainWindow::height();
         bool compact = winH > 0.0f && winH < 120.0f;
@@ -364,6 +364,11 @@ namespace Page {
                 tipY = UiRender::clamp(belowY, margin, std::max(margin, winH - tipH - margin));
             }
         }
+        return {tipX, tipY};
+    }
+
+    void tooltip(const std::string& text, float x, float y, float w, float h) {
+        auto [tipX, tipY] = tooltipPosition(text, x, y, w, h);
         NewUi::tooltipKey.clear();
         NewUi::tooltipText = text;
         NewUi::tooltipX = tipX;

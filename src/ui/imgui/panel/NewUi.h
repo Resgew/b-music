@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -22,6 +23,20 @@ namespace NewUi {
     void endPopupSearch();
     void tooltipNow(const std::string& text, float x, float y);
     void tooltipImmediate(const std::string& key = std::string());
+    struct TooltipColors {
+        uint32_t fill;
+        uint32_t ink;
+    };
+    struct ValueTip {
+        std::string text;
+        float x = 0.0f;
+        float y = 0.0f;
+        float alpha = 1.0f;
+        bool dragging = false;
+        std::optional<float> pillHeight;
+        std::optional<TooltipColors> colors;
+    };
+    void showValueTip(ValueTip tip);
     extern const std::string INPUT_SLIDER;
 
     extern float mouseX;
@@ -211,6 +226,7 @@ namespace NewUi {
         std::string tooltipText;
         std::string tooltipKey;
         bool tooltipGlass = false;
+        ValueTip valueTip;
         bool overlayGlass = false;
         float tooltipX = 0, tooltipY = 0;
         std::string tooltipWaiting;
@@ -265,7 +281,6 @@ namespace NewUi {
                         float maxScroll, float shown, float scroll);
     void tooltipLayer();
     void tooltipSize(const std::string& text, float& w, float& h);
-    void drawTooltip();
     void popupLayer();
     void popupRow(const std::string& option, float rx, float ry, float rowW, float textIndent, float checkColumn,
                   float hover, bool grip);

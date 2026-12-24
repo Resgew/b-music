@@ -2,6 +2,7 @@
 #include "ui/imgui/panel/Icon.h"
 #include "app/player/Player.h"
 #include "ui/imgui/screens/music/MusicRows.h"
+#include "ui/imgui/screens/player/VolumeControl.h"
 #include "ui/imgui/screens/shell/SvgIcon.h"
 #include "ui/imgui/screens/shell/Page.h"
 
@@ -29,7 +30,6 @@ namespace VolumePopup {
         constexpr float TRACK_TOP = 34.0f;
         constexpr float TRACK_BOTTOM = 46.0f;
         constexpr float TRACK_W = 4.0f;
-        constexpr float WHEEL_STEP = 0.05f;
         constexpr double REOPEN_DELAY = 0.5;
         constexpr float ICON_PICK = 14.0f;
 
@@ -51,17 +51,8 @@ namespace VolumePopup {
 
         void releasePopup() {
             opened = false;
-            dragging = false;
+            VolumeControl::finishDrag(dragging);
             closedAt = ImGui::GetTime();
-        }
-
-        void nudge(float amount) {
-            float base = Player::muted() ? 0.0f : Player::volume();
-            Player::setVolume(std::clamp(base + amount, 0.0f, 1.0f));
-            if (Player::muted()) {
-                Player::setMuted(false);
-            }
-            Player::remember();
         }
 
         void paint();
@@ -88,7 +79,7 @@ namespace VolumePopup {
                 if (!contains(mx, my) && !overIcon) {
                     return false;
                 }
-                nudge((float) amount * WHEEL_STEP);
+                VolumeControl::nudge((float) amount);
                 return true;
             }
 
@@ -128,18 +119,8 @@ namespace VolumePopup {
             if (opened && NewUi::press(pickX, pickY, WIDTH, pickH)) {
                 dragging = true;
             }
-            float value = Player::muted() ? 0.0f : Player::volume();
-            if (dragging) {
-                value = std::clamp((trackTop + trackH - NewUi::mouseY) / trackH, 0.0f, 1.0f);
-                Player::setVolume(value);
-                if (Player::muted()) {
-                    Player::setMuted(false);
-                }
-                if (!NewUi::mouseDown) {
-                    dragging = false;
-                    Player::remember();
-                }
-            }
+            VolumeControl::drag(dragging, (trackTop + trackH - NewUi::mouseY) / trackH, !opened);
+            float value = VolumeControl::level();
             std::string percent = std::to_string((int) std::lround(value * 100.0f));
             float percentW = UiFont::width(percent, UiFont::MEDIUM, UiWidgets::TEXT_CAPTION);
             UiRender::textLine(percent, cx - percentW * 0.5f, rectY + 8.0f, 18.0f, UiTheme::textMuted(), UiFont::MEDIUM,

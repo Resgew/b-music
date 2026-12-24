@@ -16,6 +16,7 @@
 #include "ui/imgui/screens/player/TogetherPanel.h"
 #include "ui/imgui/screens/settings/SettingsScreen.h"
 #include "ui/imgui/screens/lyrics/LyricsPage.h"
+#include "ui/imgui/screens/player/VolumeControl.h"
 #include "ui/imgui/screens/player/VolumePopup.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
 #include "ui/imgui/screens/shell/Page.h"
@@ -121,28 +122,8 @@ namespace PlayerBar {
             return Player::volume() < 0.5f ? SvgIcon::Shape::VolumeLow : SvgIcon::Shape::VolumeHigh;
         }
 
-        std::string volumeHint() {
-            float level = Player::muted() ? 0.0f : std::clamp(Player::volume(), 0.0f, 1.0f);
-            return std::to_string((int) std::lround(level * 100.0f)) + "%";
-        }
-
-        float slider(const std::string& id, float x, float y, float w, float value, float marker, bool blocked,
-                     bool& released) {
-            released = false;
-            Drag& drag = drags[id];
-            bool hovered = !blocked && NewUi::hit(x - 6.0f, y - 9.0f, w + 12.0f, 18.0f);
-            if (!blocked && NewUi::press(x - 6.0f, y - 9.0f, w + 12.0f, 18.0f)) {
-                drag.active = true;
-            }
-            if (drag.active) {
-                drag.value = std::clamp((NewUi::mouseX - x) / std::max(w, 1.0f), 0.0f, 1.0f);
-                if (!NewUi::mouseDown) {
-                    drag.active = false;
-                    released = true;
-                }
-            }
-            float shown = drag.active || released ? drag.value : std::clamp(value, 0.0f, 1.0f);
-            float lit = UiState::motion(id + "#lit", hovered || drag.active ? 1.0f : 0.0f, 18.0f);
+        float drawSlider(const std::string& id, float x, float y, float w, float shown, float marker, bool active) {
+            float lit = UiState::motion(id + "#lit", active ? 1.0f : 0.0f, 18.0f);
             float thickness = 3.0f + 2.0f * lit;
             float top = y - thickness * 0.5f;
             UiRender::roundRect(x, top, w, thickness, thickness * 0.5f, UiTheme::overlay(28));
@@ -160,24 +141,30 @@ namespace PlayerBar {
                 UiRender::circle(x + w * shown, y, 6.0f, UiTheme::textPrimary());
                 UiRender::alphaMul = saved;
             }
-            if (hovered || drag.active) {
+            if (active) {
                 UiCursor::hand();
             }
-            return shown;
+            return lit;
         }
 
         void volumeControls(const std::string& id, float right, float cy, float sliderW, bool blocked) {
             float iconX = right - 12.0f;
             if (sliderW > 0.0f) {
-                bool released = false;
-                float level = Player::muted() ? 0.0f : Player::volume();
-                float value = slider(id, right - sliderW, cy, sliderW, level, 0.0f, blocked, released);
-                if (drags[id].active || released) {
-                    Player::setVolume(value);
-                    if (released) {
-                        Player::remember();
-                    }
+                float sliderX = right - sliderW;
+                bool hovered = !blocked && NewUi::hit(sliderX - 6.0f, cy - 9.0f, sliderW + 12.0f, 18.0f);
+                bool& dragging = drags[id].active;
+                if (hovered && !dragging) {
+                    VolumeControl::nudge(NewUi::wheel());
                 }
+                if (!blocked && NewUi::press(sliderX - 6.0f, cy - 9.0f, sliderW + 12.0f, 18.0f)) {
+                    dragging = true;
+                }
+                VolumeControl::drag(dragging, (NewUi::mouseX - sliderX) / sliderW, blocked);
+                float lit = drawSlider(id, sliderX, cy, sliderW, VolumeControl::level(), 0.0f, hovered || dragging);
+                if (!blocked && lit > 0.01f) {
+                    VolumeControl::tip(sliderX, cy - 9.0f, sliderW, 18.0f, lit, dragging);
+                }
+                blocked = blocked || hovered || dragging;
                 iconX = right - sliderW - 20.0f;
             }
             bool silent = Player::muted() || Player::volume() <= 0.0f;
@@ -441,21 +428,12 @@ namespace PlayerBar {
         void drawVolumeButton(float x, float cy, bool blocked) {
             VolumePopup::setAnchor(x, cy - HIT * 0.5f - 4.0f);
             bool hovered = !blocked && NewUi::hit(x - HIT * 0.5f, cy - HIT * 0.5f, HIT, HIT);
-            bool scrolled = false;
-            if (hovered && NewUi::wheel() != 0.0f) {
-                float base = Player::muted() ? 0.0f : Player::volume();
-                Player::setVolume(std::clamp(base + NewUi::wheel() * 0.05f, 0.0f, 1.0f));
-                if (Player::muted()) {
-                    Player::setMuted(false);
-                }
-                Player::remember();
-                scrolled = true;
-            }
+            bool scrolled = hovered && VolumeControl::nudge(NewUi::wheel());
             bool silent = Player::muted() || Player::volume() <= 0.0f;
             int shape = (int) volumeShape(silent);
             bool volumeOpen = VolumePopup::isOpen();
-            if (MusicRows::shapeButton("player#volume", shape, volumeOpen ? std::string() : volumeHint(), x, cy,
-                                       ICON_SIZE, volumeOpen ? UiTheme::textPrimary() : UiTheme::textMuted(),
+            if (MusicRows::shapeButton("player#volume", shape, volumeOpen ? std::string() : VolumeControl::hint(), x,
+                                       cy, ICON_SIZE, volumeOpen ? UiTheme::textPrimary() : UiTheme::textMuted(),
                                        UiTheme::textPrimary(), blocked)) {
                 VolumePopup::toggle();
             }
@@ -695,12 +673,7 @@ namespace PlayerBar {
             bool scroll(double amount) override {
                 if (overflowVolumeCell.contains(NewUi::mouseX, NewUi::mouseY) &&
                     containsTool(overflowItems, Tool::Volume)) {
-                    float base = Player::muted() ? 0.0f : Player::volume();
-                    Player::setVolume(std::clamp(base + (float) amount * 0.05f, 0.0f, 1.0f));
-                    if (Player::muted()) {
-                        Player::setMuted(false);
-                    }
-                    Player::remember();
+                    VolumeControl::nudge((float) amount);
                     overflowVolumeScrolled = true;
                     return true;
                 }
@@ -744,7 +717,7 @@ namespace PlayerBar {
 
         std::string toolHint(Tool tool, const MusicSearch::Song& song) {
             switch (tool) {
-                case Tool::Volume: return volumeHint();
+                case Tool::Volume: return VolumeControl::hint();
                 case Tool::Quality: return qualityTooltip();
                 case Tool::Speed: return "倍速播放";
                 case Tool::Together: return Together::active() ? "一起听中" : "一起听";
@@ -1141,10 +1114,24 @@ namespace PlayerBar {
 
     bool track(const std::string& id, float x, float y, float w, double position, double duration, float buffered,
                double& target, bool blocked) {
+        Drag& drag = drags[id];
+        bool usable = !blocked && duration > 0.0;
+        bool hovered = usable && NewUi::hit(x - 6.0f, y - 9.0f, w + 12.0f, 18.0f);
+        if (usable && NewUi::press(x - 6.0f, y - 9.0f, w + 12.0f, 18.0f)) {
+            drag.active = true;
+        }
         bool released = false;
+        if (drag.active) {
+            drag.value = std::clamp((NewUi::mouseX - x) / std::max(w, 1.0f), 0.0f, 1.0f);
+            if (!NewUi::mouseDown) {
+                drag.active = false;
+                released = true;
+            }
+        }
         float fraction = duration > 0.0 ? (float) (position / duration) : 0.0f;
-        float shown = slider(id, x, y, w, fraction, buffered, blocked || duration <= 0.0, released);
-        double now = drags[id].active || released ? shown * duration : position;
+        float shown = drag.active || released ? drag.value : std::clamp(fraction, 0.0f, 1.0f);
+        drawSlider(id, x, y, w, shown, buffered, hovered || drag.active);
+        double now = drag.active || released ? shown * duration : position;
         std::string elapsed = clock(now);
         std::string total = clock(duration);
         float elapsedW = UiFont::width(elapsed, UiFont::MEDIUM, UiWidgets::TEXT_CAPTION);
