@@ -1011,8 +1011,10 @@ namespace LyricsScroll {
         bool builtFixFuck = true;
         unsigned builtFonts = 0;
         int scrollIndex = -1;
+        int scrollEndIndex = -1;
         int prevScrollIndex = -1;
-        float prevOrigin = 0.0f;
+        float prevScrollPos = 0.0f;
+        float heldScrollPos = 0.0f;
         bool prevAppleSpring = false;
         bool placed = false;
         float lineShift = 0.0f;
@@ -1388,8 +1390,10 @@ namespace LyricsScroll {
             } else {
                 placed = false;
                 scrollIndex = -1;
+                scrollEndIndex = -1;
                 prevScrollIndex = -1;
-                prevOrigin = 0.0f;
+                prevScrollPos = 0.0f;
+                heldScrollPos = 0.0f;
                 browsing = false;
                 rebounding = false;
                 browse = 0.0f;
@@ -1436,34 +1440,38 @@ namespace LyricsScroll {
             return parentActive || backActive || inSpan;
         }
 
-        int lineAt(double ms, bool spring) const {
-            return spring ? indexAt(ms) : latestAt(ms);
-        }
+        struct ActiveRange {
+            int first = -1;
+            int last = -1;
+            bool hasLive = false;
+            int liveGroups = 0;
+        };
 
-        int latestAt(double ms) const {
-            int found = -1;
-            int foundStart = -1;
-            for (int i = 0; i < (int) items.size(); i++) {
-                const Item& item = items[(size_t) i];
-                if (item.credit) {
+        int groupBounds(int ownerIndex, double& outStart, double& outEnd) const {
+            const Item& item = items[(size_t) ownerIndex];
+            double start = (double) item.start;
+            double end = item.duration > 0 ? (double) item.start + (double) item.duration : start;
+            int lastItem = ownerIndex;
+            for (int j = ownerIndex + 1; j < (int) items.size(); j++) {
+                const Item& back = items[(size_t) j];
+                if (!back.backing || back.owner != ownerIndex) {
                     break;
                 }
-                if (item.backing || item.start > ms) {
-                    continue;
-                }
-                if (found < 0 || item.start >= foundStart) {
-                    found = i;
-                    foundStart = item.start;
-                }
+                start = std::min(start, (double) back.start);
+                double backEnd = back.duration > 0 ? (double) back.start + (double) back.duration : end;
+                end = std::max(end, backEnd);
+                lastItem = j;
             }
-            return found;
+            outStart = start;
+            outEnd = end;
+            return lastItem;
         }
 
-        int indexAt(double ms) const {
-            int activeIndex = -1;
-            int activeStart = 0;
-            int fallbackIndex = -1;
-            int fallbackStart = -1;
+        ActiveRange activeRangeAt(double ms) const {
+            ActiveRange live;
+            int fallbackFirst = -1;
+            int fallbackLast = -1;
+            double fallbackStart = -1.0;
             for (int i = 0; i < (int) items.size(); i++) {
                 const Item& item = items[(size_t) i];
                 if (item.credit) {
@@ -1472,29 +1480,34 @@ namespace LyricsScroll {
                 if (item.backing) {
                     continue;
                 }
-                int groupStart = item.start;
-                int groupEnd = item.duration > 0 ? item.start + item.duration : item.start;
-                for (int j = i + 1; j < (int) items.size(); j++) {
-                    const Item& back = items[(size_t) j];
-                    if (!back.backing || back.owner != i) {
-                        break;
+                double groupStart = 0.0;
+                double groupEnd = 0.0;
+                int groupLast = groupBounds(i, groupStart, groupEnd);
+                if (groupEnd > groupStart && ms >= groupStart && ms < groupEnd) {
+                    if (!live.hasLive) {
+                        live.first = i;
+                        live.hasLive = true;
                     }
-                    groupStart = std::min(groupStart, back.start);
-                    int backEnd = back.duration > 0 ? back.start + back.duration : groupEnd;
-                    groupEnd = std::max(groupEnd, backEnd);
+                    live.last = std::max(live.last, groupLast);
+                    live.liveGroups++;
                 }
-                if (groupEnd > groupStart && ms >= (double) groupStart && ms < (double) groupEnd) {
-                    if (activeIndex < 0 || groupStart < activeStart) {
-                        activeIndex = i;
-                        activeStart = groupStart;
+                if (groupStart <= ms) {
+                    if (fallbackFirst < 0 || groupStart > fallbackStart) {
+                        fallbackFirst = i;
+                        fallbackLast = groupLast;
+                        fallbackStart = groupStart;
+                    } else if (groupStart == fallbackStart) {
+                        fallbackLast = std::max(fallbackLast, groupLast);
                     }
-                }
-                if ((double) groupStart <= ms && (fallbackIndex < 0 || groupStart > fallbackStart)) {
-                    fallbackIndex = i;
-                    fallbackStart = groupStart;
                 }
             }
-            return activeIndex >= 0 ? activeIndex : fallbackIndex;
+            if (live.hasLive) {
+                return live;
+            }
+            if (fallbackFirst >= 0) {
+                return {fallbackFirst, fallbackLast, false, 0};
+            }
+            return {};
         }
 
         void absorbBrowseIntoItems() {
@@ -1756,8 +1769,21 @@ namespace LyricsScroll {
             }
             bool synced = LyricsFeed::synced();
             double ms = LyricsFeed::position() * 1000.0;
-            int highlight = synced ? lineAt(ms, options.spring) : -1;
-            int target = synced ? lineAt(ms + LEAD_MS, options.spring) : -1;
+            ActiveRange nowRange = synced ? activeRangeAt(ms) : ActiveRange{};
+            ActiveRange leadRange = synced ? activeRangeAt(ms + LEAD_MS) : ActiveRange{};
+            ActiveRange scrollRange = nowRange;
+            if (synced) {
+                if (!nowRange.hasLive) {
+                    scrollRange = leadRange;
+                } else if (nowRange.liveGroups <= 1 && leadRange.first >= 0 && leadRange.first > nowRange.first) {
+                    scrollRange = leadRange;
+                } else if (leadRange.hasLive && leadRange.first == nowRange.first && leadRange.last > nowRange.last) {
+                    scrollRange.last = leadRange.last;
+                }
+            }
+            int highlight = nowRange.first;
+            int highlightLast = nowRange.last >= nowRange.first ? nowRange.last : nowRange.first;
+            int target = scrollRange.first;
             drawn = true;
             reveal = animOn ? ease(reveal, 1.0f, 5.0f, dt) : 1.0f;
 
@@ -1835,21 +1861,47 @@ namespace LyricsScroll {
             }
             float contentHeight = cursor;
 
-            int heldIndex = scrollIndex;
             bool released = false;
             if (!offline) {
                 bool hold = selection.pressing || selection.dragging || selection.hasRange;
+                if (!selectionHeld && hold) {
+                    heldScrollPos = prevScrollPos;
+                }
                 released = selectionHeld && !hold;
                 selectionHeld = hold;
             }
             if (offline || !selectionHeld || scrollIndex < 0 || scrollIndex >= (int) items.size()) {
-                scrollIndex = target;
+                scrollIndex = scrollRange.first;
+                scrollEndIndex = scrollRange.last;
+            }
+            if (scrollEndIndex < scrollIndex || scrollEndIndex >= (int) items.size()) {
+                scrollEndIndex = scrollIndex;
             }
 
-            float anchor = synced ? (frame.anchor > 0.0f ? frame.anchor : h * anchorShare()) : m.padY * 2.0f;
+            float baseAnchor = synced ? (frame.anchor > 0.0f ? frame.anchor : h * anchorShare()) : m.padY * 2.0f;
+            float anchor = baseAnchor;
             float origin = synced && scrollIndex >= 0 ? offsets[(size_t) scrollIndex] : 0.0f;
-            if (released && browsing && synced && heldIndex >= 0 && heldIndex < (int) items.size()) {
-                float moved = origin - offsets[(size_t) heldIndex];
+            if (synced && scrollIndex >= 0 && scrollEndIndex > scrollIndex && frame.anchor <= 0.0f) {
+                float spanTop = offsets[(size_t) scrollIndex];
+                float spanBottom = spanTop;
+                for (int k = scrollIndex; k <= scrollEndIndex; k++) {
+                    const Item& act = items[(size_t) k];
+                    float actSpan = (act.interlude || act.backing) ? act.height * act.shown : act.height;
+                    if (actSpan > 0.0f) {
+                        spanBottom = std::max(spanBottom, offsets[(size_t) k] + actSpan);
+                    }
+                }
+                float spanHeight = std::max(0.0f, spanBottom - spanTop);
+                float safeTop = std::min(baseAnchor, std::max(m.padY, h * 0.10f));
+                float safeBottom = std::max(safeTop + 1.0f, h * (1.0f - EDGE_FADE * 0.65f));
+                if (baseAnchor + spanHeight > safeBottom) {
+                    float avail = safeBottom - safeTop;
+                    anchor = spanHeight <= avail ? std::max(safeTop, safeBottom - spanHeight) : safeTop;
+                }
+            }
+            float scrollPos = origin - anchor;
+            if (released && browsing && synced && scrollIndex >= 0 && scrollIndex < (int) items.size()) {
+                float moved = scrollPos - heldScrollPos;
                 browse += moved;
                 browseShown += moved;
                 browseSpring.value += moved;
@@ -2009,7 +2061,7 @@ namespace LyricsScroll {
                 bool indexChanged = synced && scrollIndex != prevScrollIndex && scrollIndex >= 0;
                 if (indexChanged) {
                     int jumpLines = prevScrollIndex >= 0 ? std::abs(scrollIndex - prevScrollIndex) : 999;
-                    float deltaOrigin = origin - prevOrigin;
+                    float deltaOrigin = scrollPos - prevScrollPos;
                     bool largeJump = (prevScrollIndex < 0) || (jumpLines > 2) || (std::fabs(deltaOrigin) > h * 0.85f);
                     float bufTop = -m.rowH * 2.0f;
                     float bufBottom = h + m.rowH * 2.0f;
@@ -2166,7 +2218,7 @@ namespace LyricsScroll {
                 }
             }
             prevScrollIndex = scrollIndex;
-            prevOrigin = origin;
+            prevScrollPos = scrollPos;
             placed = true;
 
             float left = x + PAD_X;
@@ -2395,7 +2447,10 @@ namespace LyricsScroll {
             };
             for (size_t i = 0; i < items.size(); i++) {
                 Item& item = items[i];
-                int distance = highlight < 0 ? (int) i + 1 : std::abs((int) i - highlight);
+                int distance = highlight < 0
+                        ? (int) i + 1
+                        : ((int) i < highlight ? highlight - (int) i
+                                               : ((int) i > highlightLast ? (int) i - highlightLast : 0));
                 float baseTop = y + item.ySpring.value + browseShown;
                 float top = baseTop + backingSlideOf(item, m);
                 float span = item.interlude ? item.height * item.shown : item.height;
@@ -2665,7 +2720,7 @@ namespace LyricsScroll {
         m.padY = m.size * 0.34f;
         m.backSize = m.size * 0.72f;
         m.backRowH = m.backSize * 1.34f;
-        m.backGap = m.size * 0.68f;
+        m.backGap = m.size * 0.28f;
         m.backPadY = m.size * 0.24f;
         m.noteSize = std::max(11.0f, m.extraSize * 0.8f);
         m.noteRowH = m.noteSize * 1.5f;
