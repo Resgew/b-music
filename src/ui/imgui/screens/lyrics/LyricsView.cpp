@@ -8,6 +8,7 @@
 #include "app/player/Player.h"
 #include "app/system/Config.h"
 #include "ui/imgui/overlay/UiOverlays.h"
+#include "ui/imgui/screens/player/VolumeControl.h"
 #include "ui/imgui/screens/shell/Page.h"
 #include "ui/imgui/screens/shell/SvgIcon.h"
 
@@ -26,15 +27,12 @@ namespace LyricsView {
     namespace {
         constexpr float TOGGLE = 30.0f;
         constexpr float TOGGLE_GAP = 6.0f;
-        constexpr float VOLUME_W = 168.0f;
+        constexpr float VOLUME_W = VolumeControl::Panel::WIDTH;
         constexpr float VOLUME_GAP = 8.0f;
-        constexpr float VOLUME_PAD = 16.0f;
-        constexpr float VOLUME_TRACK = 4.0f;
 
         LyricsScroll::View page;
         LyricsScroll::View offlinePage;
-        bool volumeOpen = false;
-        bool volumeDrag = false;
+        VolumeControl::Panel volume{"lyrics#volumeOpen", VolumeControl::Panel::Style::Tinted};
         float clock = 0.0f;
 
         uint32_t white(float alpha) {
@@ -69,31 +67,15 @@ namespace LyricsView {
             return Player::volume() < 0.5f ? SvgIcon::Shape::VolumeLow : SvgIcon::Shape::VolumeHigh;
         }
 
-        std::string volumeHint() {
-            float level = Player::muted() ? 0.0f : std::clamp(Player::volume(), 0.0f, 1.0f);
-            return std::to_string((int) std::lround(level * 100.0f)) + "%";
-        }
-
-        bool nudgeVolume() {
-            if (NewUi::wheel() == 0.0f) {
-                return false;
-            }
-            float base = Player::muted() ? 0.0f : Player::volume();
-            Player::setVolume(std::clamp(base + NewUi::wheel() * 0.05f, 0.0f, 1.0f));
-            Player::setMuted(false);
-            Player::remember();
-            return true;
-        }
-
         void volumeButton(float x, float y, bool blocked) {
             bool hovered = !blocked && NewUi::hit(x, y, TOGGLE, TOGGLE);
-            bool scrolled = hovered && nudgeVolume();
-            float lit = UiState::motion("lyrics#volume", hovered || volumeOpen ? 1.0f : 0.0f, 18.0f);
+            bool scrolled = hovered && !volume.open && VolumeControl::nudge(NewUi::wheel());
+            float lit = UiState::motion("lyrics#volume", hovered || volume.open ? 1.0f : 0.0f, 18.0f);
             SvgIcon::draw(volumeShape(), x + TOGGLE * 0.5f, y + TOGGLE * 0.5f, 17.0f, white(0.62f + 0.38f * lit));
             if (hovered) {
                 UiCursor::hand();
-                if (!volumeOpen) {
-                    Page::tooltip(volumeHint(), x, y, TOGGLE, TOGGLE);
+                if (!volume.open && volume.alpha < 0.01f) {
+                    Page::tooltip(VolumeControl::hint(), x, y, TOGGLE, TOGGLE);
                     NewUi::tooltipKey = "lyrics#volume";
                     if (scrolled) {
                         NewUi::tooltipImmediate("lyrics#volume");
@@ -102,7 +84,7 @@ namespace LyricsView {
             }
             if (!blocked && NewUi::click(x, y, TOGGLE, TOGGLE)) {
                 UiSound::request(UiSound::TICK);
-                volumeOpen = !volumeOpen;
+                volume.open = !volume.open;
             }
         }
 
@@ -125,49 +107,13 @@ namespace LyricsView {
         }
 
         void volumePanel(float x, float y, float buttonX, float buttonY, bool blocked) {
-            if (volumeOpen && !volumeDrag &&
-                (!UiOverlays::isEmpty() ||
-                 ((NewUi::pendingClick || NewUi::rightClick) && !NewUi::rawHit(x, y, VOLUME_W, TOGGLE) &&
-                  !NewUi::rawHit(buttonX, buttonY, TOGGLE, TOGGLE)))) {
-                volumeOpen = false;
+            bool overButton = NewUi::rawHit(buttonX, buttonY, TOGGLE, TOGGLE);
+            bool outside = !overButton && !NewUi::rawHit(x, y, VOLUME_W, TOGGLE);
+            bool overlay = !UiOverlays::isEmpty();
+            if (overlay || (!volume.dragging && NewUi::rightClick && outside)) {
+                volume.close();
             }
-            float open = UiState::motion("lyrics#volumeOpen", volumeOpen ? 1.0f : 0.0f, 16.0f);
-            if (open < 0.01f) {
-                return;
-            }
-            float shownX = x + (1.0f - open) * 8.0f;
-            float trackX = shownX + VOLUME_PAD;
-            float trackW = VOLUME_W - VOLUME_PAD * 2.0f;
-            float cy = y + TOGGLE * 0.5f;
-            bool live = !blocked && volumeOpen;
-            if (live && NewUi::press(x, y, VOLUME_W, TOGGLE)) {
-                volumeDrag = true;
-            }
-            float level = Player::muted() ? 0.0f : std::clamp(Player::volume(), 0.0f, 1.0f);
-            if (volumeDrag) {
-                if (!NewUi::mouseDown) {
-                    volumeDrag = false;
-                    Player::remember();
-                } else {
-                    level = std::clamp((NewUi::mouseX - trackX) / trackW, 0.0f, 1.0f);
-                    Player::setVolume(level);
-                    Player::setMuted(false);
-                }
-            }
-            if (live && NewUi::hit(x, y, VOLUME_W, TOGGLE)) {
-                UiCursor::hand();
-                nudgeVolume();
-            }
-            float saved = UiRender::alphaMul;
-            UiRender::alphaMul = saved * open;
-            UiRender::roundRect(shownX, y, VOLUME_W, TOGGLE, TOGGLE * 0.5f, white(0.14f));
-            UiRender::roundRect(trackX, cy - VOLUME_TRACK * 0.5f, trackW, VOLUME_TRACK, VOLUME_TRACK * 0.5f,
-                                white(0.22f));
-            if (level > 0.0f) {
-                UiRender::roundRect(trackX, cy - VOLUME_TRACK * 0.5f, std::max(VOLUME_TRACK, trackW * level),
-                                    VOLUME_TRACK, VOLUME_TRACK * 0.5f, white(0.92f));
-            }
-            UiRender::alphaMul = saved;
+            volume.draw(x, y, overButton, blocked || overlay);
         }
 
         int motionState = -1;
@@ -206,7 +152,7 @@ namespace LyricsView {
                     NewUi::rawHit(rail.x, rail.volumeY, TOGGLE, TOGGLE) ||
                     NewUi::rawHit(rail.x, rail.modeY, TOGGLE, TOGGLE) ||
                     (rail.exporting && NewUi::rawHit(rail.x, rail.exportY, TOGGLE, TOGGLE)) ||
-                    ((volumeOpen || volumeDrag) && NewUi::rawHit(rail.panelX, rail.volumeY, VOLUME_W, TOGGLE));
+                    ((volume.open || volume.dragging) && NewUi::rawHit(rail.panelX, rail.volumeY, VOLUME_W, TOGGLE));
         }
 
         void modeButton(float x, float y, bool blocked) {
@@ -250,6 +196,7 @@ namespace LyricsView {
                 translationButton(rail.x, rail.translationY, blocked);
             }
             volumePanel(rail.panelX, rail.volumeY, rail.x, rail.volumeY, blocked);
+            blocked = blocked || volume.dragging;
             volumeButton(rail.x, rail.volumeY, blocked);
             if (rail.desktop) {
                 desktopButton(rail.x, rail.desktopY, blocked);
@@ -273,7 +220,7 @@ namespace LyricsView {
         return motion() && (state == Lyrics::State::Loading || (state == Lyrics::State::Ready && Lyrics::synced()));
     }
 
-    float railRow(float right, float cy, bool blocked) {
+    float railRow(float right, float cy, float timeX, bool blocked) {
         float y = cy - TOGGLE * 0.5f;
         float x = right - TOGGLE;
         if (Lyrics::translated()) {
@@ -281,7 +228,10 @@ namespace LyricsView {
             x -= TOGGLE + TOGGLE_GAP;
         }
         float volumeX = x;
-        volumePanel(volumeX + TOGGLE - VOLUME_W, y - TOGGLE - VOLUME_GAP, volumeX, y, blocked);
+        float panelX = std::min(volumeX + TOGGLE, timeX - VOLUME_GAP) - VOLUME_W;
+        float panelY = y - TOGGLE - 4.0f;
+        volumePanel(panelX, panelY, volumeX, y, blocked);
+        blocked = blocked || volume.dragging;
         volumeButton(volumeX, y, blocked);
         x -= TOGGLE + TOGGLE_GAP;
         if (DesktopLyrics::supported()) {
@@ -295,8 +245,7 @@ namespace LyricsView {
         }
         if (!blocked && NewUi::rightClick &&
             (NewUi::hit(x, y, right - x, TOGGLE) ||
-             ((volumeOpen || volumeDrag) &&
-              NewUi::hit(volumeX + TOGGLE - VOLUME_W, y - TOGGLE - VOLUME_GAP, VOLUME_W, TOGGLE)))) {
+             ((volume.open || volume.dragging) && NewUi::hit(panelX, panelY, VOLUME_W, TOGGLE)))) {
             NewUi::rightClick = false;
         }
         return x;
@@ -316,8 +265,7 @@ namespace LyricsView {
         page.release();
         page.clear();
         LyricsMotion::reset();
-        volumeOpen = false;
-        volumeDrag = false;
+        volume.close();
     }
 
     void drawOffline(float x, float y, float w, float h, bool motionMode, bool fresh) {
@@ -373,10 +321,10 @@ namespace LyricsView {
         frame.alpha = alpha;
         frame.delta = dt;
         frame.blocked = blocked;
-        frame.covered = overRail(rail);
+        frame.covered = volume.dragging || overRail(rail);
         LyricsScroll::Result result = page.draw(frame, m);
         if (result.menu) {
-            volumeOpen = false;
+            volume.close();
         }
         if (result.drawn) {
             drawRail(rail, blocked);
