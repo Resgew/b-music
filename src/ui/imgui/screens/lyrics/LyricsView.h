@@ -10,4 +10,5 @@ namespace LyricsView {
     bool staged();
     float railRow(float right, float cy, bool blocked);
     void translationButton(float x, float y, bool blocked);
+    void romanizationButton(float x, float y, bool blocked);
 }

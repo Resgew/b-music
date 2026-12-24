@@ -201,7 +201,9 @@ namespace DesktopLyrics {
             float rowH = 0.0f;
             std::vector<Row> rows;
             std::vector<Row> backing;
+            std::vector<Row> roman;
             std::vector<Row> extra;
+            float romanSize = 0.0f;
             float extraSize = 0.0f;
             float extraRowH = 0.0f;
             float extraGap = 0.0f;
@@ -221,6 +223,8 @@ namespace DesktopLyrics {
             bool ready = false;
             unsigned revision = 0;
             bool translation = false;
+            bool romanization = false;
+            bool swapOrder = false;
             int size = -1;
             std::string title;
 
@@ -268,6 +272,7 @@ namespace DesktopLyrics {
         float regionTop = 0.0f;
         float regionBottom = 0.0f;
         float regionMargin = 1.0f;
+        bool romanLines = false;
         bool extraLines = false;
         float stackedHeight = 0.0f;
         float clock = 0.0f;
@@ -534,6 +539,14 @@ namespace DesktopLyrics {
             return Config::data().value("lyricTranslation", true);
         }
 
+        bool romanizationOn() {
+            return Config::data().value("lyricRomanization", true);
+        }
+
+        bool swapOrderOn() {
+            return Config::data().value("lyricSwapTranslationRoman", false);
+        }
+
         int sizeIndex() {
             if (sizeState < 0) {
                 sizeState = std::clamp(readInt("desktopLyricsSize", DEFAULT_SIZE), 0, SIZE_COUNT - 1);
@@ -570,16 +583,17 @@ namespace DesktopLyrics {
             return std::round(baseSize() * ITEM_GAP);
         }
 
-        float slotFor(bool extra) {
+        float slotFor(int extraCount) {
             float slot = rowHeight() + itemGap();
-            if (extra) {
-                slot += extraGap() + extraRowHeight();
+            if (extraCount > 0) {
+                slot += (extraGap() + extraRowHeight()) * (float) extraCount;
             }
             return slot;
         }
 
         float slotHeight() {
-            return slotFor(translationOn());
+            int bands = listed ? ((romanLines ? 1 : 0) + (extraLines ? 1 : 0)) : (translationOn() ? 1 : 0);
+            return slotFor(std::max(translationOn() ? 1 : 0, bands));
         }
 
         float marginFor(float slot) {
@@ -623,7 +637,7 @@ namespace DesktopLyrics {
             return item;
         }
 
-        Item lineItem(const Lyrics::Line& line, bool translation) {
+        Item lineItem(const Lyrics::Line& line, bool translation, bool romanization) {
             if (line.interlude) {
                 Item item;
                 item.interlude = true;
@@ -636,11 +650,17 @@ namespace DesktopLyrics {
                 return item;
             }
             Item item = textItem(std::string(), translation ? line.translation : std::string(), 1.0f);
-            item.stacked = translation && line.translation.find('\n') != std::string::npos;
             item.start = line.start;
             item.duration = line.duration;
             item.duet = line.duet;
             float room = layoutWidth() - TEXT_PAD * 2.0f;
+            item.romanSize = std::max(10.0f, std::round(extraSize() * 0.92f));
+            if (romanization && !trimmedRight(line.roman).empty()) {
+                item.roman = flowLines(line.roman, item.romanSize, room);
+            }
+            item.stacked = (item.roman.size() + item.extra.size() > 1) ||
+                    (translation && line.translation.find('\n') != std::string::npos) ||
+                    (romanization && line.roman.find('\n') != std::string::npos);
             std::vector<Token> tokens;
             if (!line.words.empty()) {
                 item.dynamic = true;
@@ -665,6 +685,9 @@ namespace DesktopLyrics {
             if (!item.backing.empty()) {
                 item.height += item.extraGap + (float) item.backing.size() * item.extraRowH;
             }
+            if (!item.roman.empty()) {
+                item.height += item.extraGap + (float) item.roman.size() * item.extraRowH;
+            }
             if (!item.extra.empty()) {
                 item.height += item.extraGap + (float) item.extra.size() * item.extraRowH;
             }
@@ -674,6 +697,8 @@ namespace DesktopLyrics {
         Key keyNow() {
             Key key;
             key.translation = translationOn();
+            key.romanization = romanizationOn();
+            key.swapOrder = swapOrderOn();
             key.size = sizeIndex();
             key.revision = Lyrics::revision();
             const MusicSearch::Song* song = Player::current();
@@ -693,7 +718,7 @@ namespace DesktopLyrics {
             std::vector<Item> next;
             for (const Lyrics::Line& line : Lyrics::lines()) {
                 if (!line.credit) {
-                    next.push_back(lineItem(line, key.translation));
+                    next.push_back(lineItem(line, key.translation, key.romanization));
                 }
             }
             listed = !next.empty();
@@ -710,10 +735,12 @@ namespace DesktopLyrics {
             }
             items = std::move(next);
             built = key;
+            romanLines = false;
             extraLines = false;
             settled = false;
             stackedHeight = 0.0f;
             for (const Item& item : items) {
+                romanLines = romanLines || !item.roman.empty();
                 extraLines = extraLines || !item.extra.empty();
                 if (item.stacked) {
                     stackedHeight = std::max(stackedHeight, item.height);
@@ -807,7 +834,8 @@ namespace DesktopLyrics {
             }
             int before = (lines() - 1) / 2;
             const Item& anchorItem = items[(size_t) target];
-            float slot = slotFor(listed && extraLines);
+            int bands = listed ? ((romanLines ? 1 : 0) + (extraLines ? 1 : 0)) : 0;
+            float slot = slotFor(bands);
             float region = slot * (float) lines() - gap;
             regionTop = contentTop() + (contentHeight() - region) * 0.5f;
             regionBottom = regionTop + region;
@@ -988,7 +1016,24 @@ namespace DesktopLyrics {
                         y += item.extraRowH;
                     }
                 }
-                if (!item.extra.empty()) {
+                auto drawRoman = [&] {
+                    if (item.roman.empty()) {
+                        return;
+                    }
+                    y += item.extraGap;
+                    float romanBase = EXTRA_TONE * 0.88f;
+                    float tone = romanBase + (1.0f - romanBase) * 0.35f * item.focus;
+                    for (const Row& row : item.roman) {
+                        float base = UiFont::lineBaseline(y, item.extraRowH, UiFont::STRONG, item.romanSize);
+                        UiFont::drawOnBaseline(row.text, alignedX(width, row.width, item.duet), base, tint(tone, alpha),
+                                               UiFont::STRONG, item.romanSize);
+                        y += item.extraRowH;
+                    }
+                };
+                auto drawExtra = [&] {
+                    if (item.extra.empty()) {
+                        return;
+                    }
                     y += item.extraGap;
                     float tone = EXTRA_TONE + (1.0f - EXTRA_TONE) * 0.4f * item.focus;
                     for (const Row& row : item.extra) {
@@ -997,6 +1042,13 @@ namespace DesktopLyrics {
                                                UiFont::STRONG, item.extraSize);
                         y += item.extraRowH;
                     }
+                };
+                if (built.swapOrder) {
+                    drawExtra();
+                    drawRoman();
+                } else {
+                    drawRoman();
+                    drawExtra();
                 }
                 UiFont::setShift(0.0f);
             }

@@ -52,6 +52,8 @@ namespace LyricsScroll {
     float anchorShare();
     bool translationOn();
     void setTranslation(bool on);
+    bool romanizationOn();
+    void setRomanization(bool on);
     void waiting(float left, float cy, float alpha, float clock, const Metrics& m);
 
     class View {

@@ -231,14 +231,62 @@ namespace TtmlLyrics {
             return best != nullptr ? best->text : std::string();
         }
 
+        std::string pickRomanization(const std::vector<amll_parser::SubLyricContent>& items) {
+            const amll_parser::SubLyricContent* chosen = nullptr;
+            for (const auto& item : items) {
+                if (isReplacement(item)) {
+                    continue;
+                }
+                if (!item.words.empty()) {
+                    chosen = &item;
+                    break;
+                }
+                if (chosen == nullptr && !normalizeNewlines(item.text).empty()) {
+                    chosen = &item;
+                }
+            }
+            if (chosen == nullptr) {
+                return std::string();
+            }
+            std::string text = normalizeNewlines(chosen->text);
+            if (text.empty() && !chosen->words.empty()) {
+                std::string joined;
+                for (const auto& w : chosen->words) {
+                    joined += w.text;
+                    if (w.ends_with_space) {
+                        joined.push_back(' ');
+                    }
+                }
+                text = normalizeNewlines(joined);
+            }
+            return text;
+        }
+
+        const amll_parser::SubLyricContent* selectRomanizationItem(
+                const std::vector<amll_parser::SubLyricContent>& items) {
+            const amll_parser::SubLyricContent* chosen = nullptr;
+            for (const auto& item : items) {
+                if (isReplacement(item)) {
+                    continue;
+                }
+                if (!item.words.empty()) {
+                    return &item;
+                }
+                if (chosen == nullptr && !normalizeNewlines(item.text).empty()) {
+                    chosen = &item;
+                }
+            }
+            return chosen;
+        }
+
         void mapWords(const std::vector<amll_parser::Syllable>& srcWords,
                       bool isFallback,
                       const std::vector<amll_parser::SubLyricContent>& romans,
                       std::vector<b_music_base_ncm::DynamicLyricWord>& outWords,
                       std::string& outRoman) {
-            const amll_parser::SubLyricContent* chosenRoman = romans.empty() ? nullptr : &romans.front();
-            if (chosenRoman != nullptr && chosenRoman->words.empty()) {
-                outRoman = chosenRoman->text;
+            const amll_parser::SubLyricContent* chosenRoman = selectRomanizationItem(romans);
+            if (chosenRoman != nullptr) {
+                outRoman = pickRomanization(romans);
             }
 
             if (srcWords.empty() || isFallback) {
@@ -353,7 +401,8 @@ namespace TtmlLyrics {
                     if (idx == 0 && line.translated_lyric.empty()) {
                         line.translated_lyric = pickTranslation(src.translations, target);
                     }
-                    mapWords(bg->words, bg->is_fallback_word, bg->romanizations, line.dynamic_lyric, line.roman_lyric);
+                    const auto& romans = (idx == 0 && bg->romanizations.empty()) ? src.romanizations : bg->romanizations;
+                    mapWords(bg->words, bg->is_fallback_word, romans, line.dynamic_lyric, line.roman_lyric);
                     doc.lines.push_back(std::move(line));
                 }
                 continue;

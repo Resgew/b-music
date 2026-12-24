@@ -109,8 +109,10 @@ namespace LyricsScroll {
             bool backing = false;
             int owner = -1;
             std::vector<Row> rows;
+            std::vector<Row> romanRows;
             std::vector<Row> extra;
             std::string original;
+            std::string roman;
             std::string translation;
             float height = 0.0f;
             float width = 0.0f;
@@ -228,7 +230,7 @@ namespace LyricsScroll {
 
         struct TextPos {
             int item = -1;
-            bool extra = false;
+            int part = 0;
             int row = 0;
             size_t byte = 0;
 
@@ -237,7 +239,7 @@ namespace LyricsScroll {
 
         struct VisualRow {
             int item = -1;
-            bool extra = false;
+            int part = 0;
             int row = 0;
             const std::string* text = nullptr;
             bool trailingSpace = false;
@@ -283,7 +285,7 @@ namespace LyricsScroll {
             };
             auto mixPos = [&mix](const TextPos& pos) {
                 mix((uint64_t) (uint32_t) pos.item);
-                mix(pos.extra ? 1ull : 0ull);
+                mix((uint64_t) (uint32_t) pos.part);
                 mix((uint64_t) (uint32_t) pos.row);
                 mix((uint64_t) pos.byte);
             };
@@ -291,13 +293,13 @@ namespace LyricsScroll {
             mixPos(caret);
             auto [first, last] = std::minmax(anchor, caret);
             for (const VisualRow& vr : rows) {
-                TextPos rowStart{vr.item, vr.extra, vr.row, 0};
-                TextPos rowEnd{vr.item, vr.extra, vr.row, vr.text->size()};
+                TextPos rowStart{vr.item, vr.part, vr.row, 0};
+                TextPos rowEnd{vr.item, vr.part, vr.row, vr.text->size()};
                 if (rowEnd < first || rowStart > last) {
                     continue;
                 }
                 mix((uint64_t) (uint32_t) vr.item);
-                mix(vr.extra ? 1ull : 0ull);
+                mix((uint64_t) (uint32_t) vr.part);
                 mix((uint64_t) (uint32_t) vr.row);
                 mix((uint64_t) vr.text->size());
                 mix(vr.trailingSpace ? 1ull : 0ull);
@@ -430,16 +432,16 @@ namespace LyricsScroll {
             }
             float cy = std::clamp(my, viewTop, viewBottom);
             if (cy < rows.front().y && my < rows.front().y) {
-                return {rows.front().item, rows.front().extra, rows.front().row, 0};
+                return {rows.front().item, rows.front().part, rows.front().row, 0};
             }
             if (cy > rows.back().y + rows.back().h && my > rows.back().y + rows.back().h) {
-                return {rows.back().item, rows.back().extra, rows.back().row, rows.back().text->size()};
+                return {rows.back().item, rows.back().part, rows.back().row, rows.back().text->size()};
             }
             size_t i = 0;
             while (i + 1 < rows.size() && cy >= (rows[i].y + rows[i].h + rows[i + 1].y) * 0.5f) {
                 ++i;
             }
-            return {rows[i].item, rows[i].extra, rows[i].row, byteOffsetAt(rows[i], mx)};
+            return {rows[i].item, rows[i].part, rows[i].row, byteOffsetAt(rows[i], mx)};
         }
 
         bool hitVisualRow(const std::vector<VisualRow>& rows, float mx, float my) {
@@ -708,8 +710,16 @@ namespace LyricsScroll {
             return tokens;
         }
 
+        float romanSizeFor(const Metrics& m) {
+            return std::max(11.0f, std::round(m.extraSize * 0.88f));
+        }
+
+        float romanRowHFor(const Metrics& m) {
+            return romanSizeFor(m) * 1.45f;
+        }
+
         void appendItems(const Lyrics::Line& line, const Metrics& m, float maxWidth, bool translation,
-                         std::vector<Item>& out) {
+                         bool romanization, bool swapOrder, std::vector<Item>& out) {
             Item item;
             item.start = line.start;
             item.duration = line.duration;
@@ -734,6 +744,7 @@ namespace LyricsScroll {
                 return;
             }
             item.original = line.text;
+            item.roman = line.roman;
             item.translation = line.translation;
             std::vector<Token> tokens;
             if (!line.words.empty()) {
@@ -752,14 +763,42 @@ namespace LyricsScroll {
             measure(tokens, UiFont::SCROLL_LYRIC, m.size);
             flow(tokens, maxWidth, m.rowH, item.rows);
             float height = (float) item.rows.size() * m.rowH;
-            if (translation && !line.translation.empty()) {
-                textRows(line.translation, UiFont::SCROLL_NOTE, m.extraSize, m.extraRowH, height + m.extraGap, maxWidth,
+            bool hasSub = false;
+            auto addRoman = [&] {
+                if (!romanization || line.roman.empty()) {
+                    return;
+                }
+                float gap = hasSub ? m.extraGap * 0.55f : m.extraGap;
+                float romanSize = romanSizeFor(m);
+                float romanRowH = romanRowHFor(m);
+                textRows(line.roman, UiFont::SCROLL_NOTE, romanSize, romanRowH, height + gap, maxWidth,
+                         item.romanRows);
+                height += gap + (float) item.romanRows.size() * romanRowH;
+                hasSub = true;
+            };
+            auto addTranslation = [&] {
+                if (!translation || line.translation.empty()) {
+                    return;
+                }
+                float gap = hasSub ? m.extraGap * 0.55f : m.extraGap;
+                textRows(line.translation, UiFont::SCROLL_NOTE, m.extraSize, m.extraRowH, height + gap, maxWidth,
                          item.extra);
-                height += m.extraGap + (float) item.extra.size() * m.extraRowH;
+                height += gap + (float) item.extra.size() * m.extraRowH;
+                hasSub = true;
+            };
+            if (swapOrder) {
+                addTranslation();
+                addRoman();
+            } else {
+                addRoman();
+                addTranslation();
             }
             item.height = height;
             item.shown = 1.0f;
             for (const Row& row : item.rows) {
+                item.width = std::max(item.width, row.width);
+            }
+            for (const Row& row : item.romanRows) {
                 item.width = std::max(item.width, row.width);
             }
             for (const Row& row : item.extra) {
@@ -796,18 +835,40 @@ namespace LyricsScroll {
                     original += token.text;
                 }
                 back.original = trimmed(original);
+                back.roman = line.backgroundRoman;
                 back.translation = line.backgroundTranslation;
                 measure(echo, UiFont::SCROLL_NOTE, m.backSize);
                 flow(echo, maxWidth, m.backRowH, back.rows);
                 float backHeight = (float) back.rows.size() * m.backRowH;
-                if (translation && !line.backgroundTranslation.empty()) {
+                auto addBackRoman = [&] {
+                    if (!romanization || line.backgroundRoman.empty()) {
+                        return;
+                    }
+                    textRows(line.backgroundRoman, UiFont::SCROLL_NOTE, m.noteSize, m.noteRowH,
+                             backHeight + m.noteGap, maxWidth, back.romanRows);
+                    backHeight += m.noteGap + (float) back.romanRows.size() * m.noteRowH;
+                };
+                auto addBackTranslation = [&] {
+                    if (!translation || line.backgroundTranslation.empty()) {
+                        return;
+                    }
                     textRows(line.backgroundTranslation, UiFont::SCROLL_NOTE, m.noteSize, m.noteRowH,
                              backHeight + m.noteGap, maxWidth, back.extra);
                     backHeight += m.noteGap + (float) back.extra.size() * m.noteRowH;
+                };
+                if (swapOrder) {
+                    addBackTranslation();
+                    addBackRoman();
+                } else {
+                    addBackRoman();
+                    addBackTranslation();
                 }
                 back.height = backHeight;
                 back.shown = 1.0f;
                 for (const Row& row : back.rows) {
+                    back.width = std::max(back.width, row.width);
+                }
+                for (const Row& row : back.romanRows) {
                     back.width = std::max(back.width, row.width);
                 }
                 for (const Row& row : back.extra) {
@@ -841,6 +902,8 @@ namespace LyricsScroll {
         unsigned builtRevision = ~0u;
         float builtWidth = -1.0f;
         bool builtTranslation = true;
+        bool builtRomanization = true;
+        bool builtSwapOrder = false;
         unsigned builtFonts = 0;
         int scrollIndex = -1;
         int prevScrollIndex = -1;
@@ -891,7 +954,7 @@ namespace LyricsScroll {
         std::vector<VisualRow> collectVisualRows(float x, float y, float w, const Metrics& m) {
             std::vector<VisualRow> out;
             float left = x + PAD_X;
-            auto append = [&](int itemIndex, bool isExtra, const Item& item, const std::vector<Row>& rows, float rowH,
+            auto append = [&](int itemIndex, int part, const Item& item, const std::vector<Row>& rows, float rowH,
                               int family, float size) {
                 float spanW = item.right ? (w - PAD_X * 2.0f) : 0.0f;
                 float baseTop = y + item.ySpring.value + browseShown;
@@ -928,7 +991,7 @@ namespace LyricsScroll {
                     }
                     VisualRow vr;
                     vr.item = itemIndex;
-                    vr.extra = isExtra;
+                    vr.part = part;
                     vr.row = r;
                     vr.text = &row.text;
                     vr.trailingSpace = row.trailingSpace;
@@ -948,16 +1011,28 @@ namespace LyricsScroll {
                     continue;
                 }
                 if (item.credit) {
-                    append(i, false, item, item.rows, m.creditRowH, UiFont::SCROLL_NOTE, m.creditSize);
+                    append(i, 0, item, item.rows, m.creditRowH, UiFont::SCROLL_NOTE, m.creditSize);
                 } else if (item.backing) {
                     if (!backingVisible(item)) {
                         continue;
                     }
-                    append(i, false, item, item.rows, m.backRowH, UiFont::SCROLL_NOTE, m.backSize);
-                    append(i, true, item, item.extra, m.noteRowH, UiFont::SCROLL_NOTE, m.noteSize);
+                    append(i, 0, item, item.rows, m.backRowH, UiFont::SCROLL_NOTE, m.backSize);
+                    if (builtSwapOrder) {
+                        append(i, 1, item, item.extra, m.noteRowH, UiFont::SCROLL_NOTE, m.noteSize);
+                        append(i, 2, item, item.romanRows, m.noteRowH, UiFont::SCROLL_NOTE, m.noteSize);
+                    } else {
+                        append(i, 1, item, item.romanRows, m.noteRowH, UiFont::SCROLL_NOTE, m.noteSize);
+                        append(i, 2, item, item.extra, m.noteRowH, UiFont::SCROLL_NOTE, m.noteSize);
+                    }
                 } else {
-                    append(i, false, item, item.rows, m.rowH, UiFont::SCROLL_LYRIC, m.size);
-                    append(i, true, item, item.extra, m.extraRowH, UiFont::SCROLL_NOTE, m.extraSize);
+                    append(i, 0, item, item.rows, m.rowH, UiFont::SCROLL_LYRIC, m.size);
+                    if (builtSwapOrder) {
+                        append(i, 1, item, item.extra, m.extraRowH, UiFont::SCROLL_NOTE, m.extraSize);
+                        append(i, 2, item, item.romanRows, romanRowHFor(m), UiFont::SCROLL_NOTE, romanSizeFor(m));
+                    } else {
+                        append(i, 1, item, item.romanRows, romanRowHFor(m), UiFont::SCROLL_NOTE, romanSizeFor(m));
+                        append(i, 2, item, item.extra, m.extraRowH, UiFont::SCROLL_NOTE, m.extraSize);
+                    }
                 }
             }
             return out;
@@ -975,22 +1050,22 @@ namespace LyricsScroll {
             std::string result;
             const VisualRow* prev = nullptr;
             for (const VisualRow& vr : rows) {
-                TextPos rowStart{vr.item, vr.extra, vr.row, 0};
-                TextPos rowEnd{vr.item, vr.extra, vr.row, vr.text->size()};
+                TextPos rowStart{vr.item, vr.part, vr.row, 0};
+                TextPos rowEnd{vr.item, vr.part, vr.row, vr.text->size()};
                 if (rowEnd < first || rowStart > last) {
                     continue;
                 }
-                size_t b0 = (vr.item == first.item && vr.extra == first.extra && vr.row == first.row)
+                size_t b0 = (vr.item == first.item && vr.part == first.part && vr.row == first.row)
                         ? std::min(first.byte, vr.text->size())
                         : 0;
-                size_t b1 = (vr.item == last.item && vr.extra == last.extra && vr.row == last.row)
+                size_t b1 = (vr.item == last.item && vr.part == last.part && vr.row == last.row)
                         ? std::min(last.byte, vr.text->size())
                         : vr.text->size();
                 if (b1 <= b0) {
                     continue;
                 }
                 if (prev != nullptr) {
-                    if (prev->item == vr.item && prev->extra == vr.extra) {
+                    if (prev->item == vr.item && prev->part == vr.part) {
                         if (prev->trailingNewline) {
                             result += '\n';
                         } else if (prev->trailingSpace) {
@@ -1068,8 +1143,8 @@ namespace LyricsScroll {
                            float viewTop, float viewBottom, float alpha, const Metrics& m) {
             std::vector<SelectedRow> group;
             for (const VisualRow& row : rows) {
-                TextPos rowStart{row.item, row.extra, row.row, 0};
-                TextPos rowEnd{row.item, row.extra, row.row, row.text->size()};
+                TextPos rowStart{row.item, row.part, row.row, 0};
+                TextPos rowEnd{row.item, row.part, row.row, row.text->size()};
                 if (rowEnd < first || rowStart > last) {
                     continue;
                 }
@@ -1119,12 +1194,13 @@ namespace LyricsScroll {
             }
             menuOpened = true;
             std::string original = hasLine ? items[(size_t) index].original : std::string();
+            std::string roman = hasLine ? items[(size_t) index].roman : std::string();
             std::string translation = hasLine ? items[(size_t) index].translation : std::string();
             int startMs = hasLine ? items[(size_t) index].start : 0;
             menuLine = selectedText.empty() && hasLine ? index : -1;
             NewUi::openMenu(
                     LYRIC_MENU,
-                    [selectedText, hasLine, original, translation, startMs, synced] {
+                    [selectedText, hasLine, original, roman, translation, startMs, synced] {
                         MenuItems entries;
                         if (!selectedText.empty()) {
                             entries.push_back(ActionMenuItem::make("复制选中内容", Icon::COPY, [selectedText] {
@@ -1140,6 +1216,12 @@ namespace LyricsScroll {
                                 UiInput::setClipboard(original);
                                 Notices::add(Notices::Kind::Done, "原文已复制", 1500);
                             }));
+                            if (!roman.empty()) {
+                                entries.push_back(ActionMenuItem::make("复制罗马音", Icon::COPY, [roman] {
+                                    UiInput::setClipboard(roman);
+                                    Notices::add(Notices::Kind::Done, "罗马音已复制", 1500);
+                                }));
+                            }
                             if (!translation.empty()) {
                                 entries.push_back(ActionMenuItem::make("复制译文", Icon::COPY, [translation] {
                                     UiInput::setClipboard(translation);
@@ -1159,13 +1241,14 @@ namespace LyricsScroll {
                     x, y, MENU_WIDTH);
         }
 
-        void build(float width, const Metrics& m, unsigned revision, bool translation) {
+        void build(float width, const Metrics& m, unsigned revision, bool translation, bool romanization,
+                   bool swapOrder) {
             const std::vector<Lyrics::Line>& lines = LyricsFeed::lines();
             float maxWidth = std::max(80.0f, width - PAD_X * 2.0f);
             std::vector<Item> next;
             next.reserve(lines.size());
             for (const Lyrics::Line& line : lines) {
-                appendItems(line, m, maxWidth, translation, next);
+                appendItems(line, m, maxWidth, translation, romanization, swapOrder, next);
             }
             int currentGroup = -1;
             for (Item& item : next) {
@@ -1215,6 +1298,8 @@ namespace LyricsScroll {
             builtRevision = revision;
             builtWidth = width;
             builtTranslation = translation;
+            builtRomanization = romanization;
+            builtSwapOrder = swapOrder;
             builtFonts = UiFont::lyricGeneration();
         }
 
@@ -1459,9 +1544,12 @@ namespace LyricsScroll {
             const float inactiveScale = compact ? SCALE_INACTIVE_COMPACT : SCALE_INACTIVE_FULL;
             unsigned revision = LyricsFeed::revision();
             bool translation = translationOn();
+            bool romanization = romanizationOn();
+            bool swapOrder = LyricsFeed::swapSubLyrics(Config::data().value("lyricSwapTranslationRoman", false));
             if (revision != builtRevision || std::fabs(w - builtWidth) > 0.5f || translation != builtTranslation ||
+                romanization != builtRomanization || swapOrder != builtSwapOrder ||
                 UiFont::lyricGeneration() != builtFonts) {
-                build(w, m, revision, translation);
+                build(w, m, revision, translation, romanization, swapOrder);
             }
             if (items.empty()) {
                 if (!offline) {
@@ -2024,8 +2112,8 @@ namespace LyricsScroll {
                         if (UiOverlays::isEmpty() && !visualRows.empty() && ImGui::IsKeyPressed(ImGuiKey_A, false)) {
                             const VisualRow& firstRow = visualRows.front();
                             const VisualRow& lastRow = visualRows.back();
-                            selection.anchor = {firstRow.item, firstRow.extra, firstRow.row, 0};
-                            selection.caret = {lastRow.item, lastRow.extra, lastRow.row, lastRow.text->size()};
+                            selection.anchor = {firstRow.item, firstRow.part, firstRow.row, 0};
+                            selection.caret = {lastRow.item, lastRow.part, lastRow.row, lastRow.text->size()};
                             rebuildSelectionText(visualRows);
                         }
                     }
@@ -2081,6 +2169,8 @@ namespace LyricsScroll {
                         drawRows(item.rows, left, top, m.backRowH, UiFont::SCROLL_NOTE, m.backSize,
                                  extraAlpha * backAlpha);
                     }
+                    drawRows(item.romanRows, left, top, m.noteRowH, UiFont::SCROLL_NOTE, m.noteSize,
+                             extraAlpha * 0.72f * backAlpha);
                     drawRows(item.extra, left, top, m.noteRowH, UiFont::SCROLL_NOTE, m.noteSize,
                              extraAlpha * 0.82f * backAlpha);
                     return;
@@ -2091,6 +2181,8 @@ namespace LyricsScroll {
                     drawRows(item.rows, left, top, m.rowH, UiFont::SCROLL_LYRIC, m.size,
                              (item.dim + (1.0f - item.dim) * item.focus) * fadeIn);
                 }
+                drawRows(item.romanRows, left, top, romanRowHFor(m), UiFont::SCROLL_NOTE, romanSizeFor(m),
+                         extraAlpha * 0.82f);
                 drawRows(item.extra, left, top, m.extraRowH, UiFont::SCROLL_NOTE, m.extraSize, extraAlpha);
             };
             for (size_t i = 0; i < items.size(); i++) {
@@ -2383,6 +2475,15 @@ namespace LyricsScroll {
 
     void setTranslation(bool on) {
         Config::data()["lyricTranslation"] = on;
+        Config::save();
+    }
+
+    bool romanizationOn() {
+        return LyricsFeed::romanization(Config::data().value("lyricRomanization", true));
+    }
+
+    void setRomanization(bool on) {
+        Config::data()["lyricRomanization"] = on;
         Config::save();
     }
 

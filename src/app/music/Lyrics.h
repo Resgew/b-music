@@ -31,6 +31,7 @@ namespace Lyrics {
         int backgroundDuration = 0;
         std::vector<Word> backgroundWords;
         std::string backgroundTranslation;
+        std::string backgroundRoman;
     };
 
     Priority priority();
@@ -50,5 +51,6 @@ namespace Lyrics {
     bool synced();
     bool dynamic();
     bool translated();
+    bool romanized();
     unsigned revision();
 }

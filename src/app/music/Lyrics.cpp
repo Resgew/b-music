@@ -31,6 +31,7 @@ namespace Lyrics {
             bool synced = true;
             bool dynamic = false;
             bool translated = false;
+            bool romanized = false;
             unsigned used = 0;
         };
 
@@ -607,6 +608,7 @@ namespace Lyrics {
             bool spoken = false;
             bool instrumental = false;
             std::string carried;
+            std::string carriedRoman;
             for (const b_music_base_ncm::LyricLine& from : source) {
                 Line line;
                 line.start = std::max(0, from.time);
@@ -631,20 +633,24 @@ namespace Lyrics {
                 }
                 std::string kept = untag(line.text);
                 std::string meaning = untag(trim(from.translated_lyric));
+                std::string roma = untag(trim(from.roman_lyric));
                 if (kept.empty() && !line.text.empty()) {
                     carried = meaning;
+                    carriedRoman = roma;
                     continue;
                 }
                 std::string removed = line.text.substr(0, line.text.size() - kept.size());
                 line.text = kept;
                 line.translation = unrepeated(meaning.empty() ? carried : meaning);
                 carried.clear();
-                line.roman = untag(trim(from.roman_lyric));
+                line.roman = roma.empty() ? carriedRoman : roma;
+                carriedRoman.clear();
                 line.duet = from.duet;
                 line.background = trim(from.background_lyric);
                 line.backgroundStart = std::max(0, from.background_time);
                 line.backgroundDuration = std::max(0, from.background_duration);
                 line.backgroundTranslation = unrepeated(trim(from.background_translated_lyric));
+                line.backgroundRoman = untag(trim(from.background_roman_lyric));
                 for (const b_music_base_ncm::DynamicLyricWord& word : from.background_dynamic_lyric) {
                     if (word.word.empty()) {
                         continue;
@@ -695,6 +701,12 @@ namespace Lyrics {
                 std::stable_partition(entry.lines.begin(), entry.lines.end(),
                                       [](const Line& line) { return !line.credit; });
             }
+            for (const Line& line : entry.lines) {
+                if (!line.credit && (!line.roman.empty() || !line.backgroundRoman.empty())) {
+                    entry.romanized = true;
+                    break;
+                }
+            }
             return entry;
         }
 
@@ -742,6 +754,32 @@ namespace Lyrics {
                 }
                 if (best != nullptr) {
                     line.translated_lyric = best->translated_lyric;
+                    borrowed = true;
+                }
+            }
+            return borrowed;
+        }
+
+        bool borrowRomanizations(std::vector<b_music_base_ncm::LyricLine>& lines,
+                                 const std::vector<b_music_base_ncm::LyricLine>& from) {
+            for (const auto& line : lines) {
+                if (!line.roman_lyric.empty() || !line.background_roman_lyric.empty()) {
+                    return false;
+                }
+            }
+            bool borrowed = false;
+            for (auto& line : lines) {
+                const b_music_base_ncm::LyricLine* best = nullptr;
+                int gap = MATCH_MS + 1;
+                for (const auto& other : from) {
+                    int distance = std::abs(other.time - line.time);
+                    if (!other.roman_lyric.empty() && distance < gap) {
+                        gap = distance;
+                        best = &other;
+                    }
+                }
+                if (best != nullptr) {
+                    line.roman_lyric = best->roman_lyric;
                     borrowed = true;
                 }
             }
@@ -836,6 +874,7 @@ namespace Lyrics {
                     bool borrowed = false;
                     if (ncmUsable) {
                         borrowed = borrowTranslations(lines, found.ncm);
+                        borrowRomanizations(lines, found.ncm);
                     }
                     next = convert(lines);
                     if (next.state == State::Ready) {
@@ -1189,6 +1228,11 @@ namespace Lyrics {
     bool translated() {
         const Entry* entry = active();
         return entry != nullptr && entry->translated;
+    }
+
+    bool romanized() {
+        const Entry* entry = active();
+        return entry != nullptr && entry->romanized;
     }
 
     unsigned revision() {

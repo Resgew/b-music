@@ -6,10 +6,10 @@
 
 namespace Hotkeys {
 
-    enum class Action { Toggle, Previous, Next, VolumeUp, VolumeDown, Window, Like, Lyrics, Translate };
+    enum class Action { Toggle, Previous, Next, VolumeUp, VolumeDown, Window, Like, Lyrics, Translate, Romanize };
     enum class Scope { Window, Global };
 
-    constexpr int ACTION_COUNT = 9;
+    constexpr int ACTION_COUNT = 10;
 
     bool globalSupported();
     bool hasGlobal(Action action);

@@ -369,6 +369,16 @@ namespace SettingsScreen::detail {
                                      "settings#translation", "显示歌词翻译",
                                      [] { return configFlag("lyricTranslation", true); },
                                      [](bool on) { setConfigFlag("lyricTranslation", on); }, "翻译 双语 translation"),
+                             Row::toggle(
+                                     "settings#romanization", "显示罗马音",
+                                     [] { return configFlag("lyricRomanization", true); },
+                                     [](bool on) { setConfigFlag("lyricRomanization", on); },
+                                     "罗马音 音译 注音 拼音 romaji romanization"),
+                             Row::toggle(
+                                     "settings#swapTranslationRoman", "对调翻译与罗马音",
+                                     [] { return configFlag("lyricSwapTranslationRoman", false); },
+                                     [](bool on) { setConfigFlag("lyricSwapTranslationRoman", on); },
+                                     "对调 交换 顺序 翻译 罗马音 swap order translation romanization"),
                              Row::select(
                                      "settings#lyricTranslationLang", "翻译语言",
                                      [] {

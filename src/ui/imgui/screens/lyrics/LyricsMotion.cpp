@@ -293,6 +293,8 @@ namespace LyricsMotion {
         float builtHeight = -1.0f;
         bool reflowPending = false;
         bool builtTranslation = true;
+        bool builtRomanization = true;
+        bool builtSwapOrder = false;
         unsigned builtFonts = 0;
         float clock = 0.0f;
         Vec rig;
@@ -349,6 +351,14 @@ namespace LyricsMotion {
 
         bool translationOn() {
             return LyricsFeed::translation(Config::data().value("lyricTranslation", true));
+        }
+
+        bool romanizationOn() {
+            return LyricsFeed::romanization(Config::data().value("lyricRomanization", true));
+        }
+
+        bool swapOrderOn() {
+            return LyricsFeed::swapSubLyrics(Config::data().value("lyricSwapTranslationRoman", false));
         }
 
         struct Unit {
@@ -645,7 +655,8 @@ namespace LyricsMotion {
             }
         }
 
-        void addEchoes(Shot& shot, const Lyrics::Line& line, float room, bool translation, float extra) {
+        void addEchoes(Shot& shot, const Lyrics::Line& line, float room, bool translation, bool romanization,
+                       bool swapOrder, float extra) {
             if (shot.words.empty()) {
                 return;
             }
@@ -689,11 +700,13 @@ namespace LyricsMotion {
                 return;
             }
             total += echoes.back().width - echoes.back().advance;
+            std::string bgRoman = romanization ? LyricsText::trimmedRight(line.backgroundRoman) : std::string();
             std::string bgTranslation =
                     translation ? LyricsText::trimmedRight(line.backgroundTranslation) : std::string();
+            bool hasBgNote = !bgRoman.empty() || !bgTranslation.empty();
             float left = last.x + last.fit + last.size * ECHO_GAP;
             bool beside = shot.layout != Layout::Solo && echoes.front().start >= last.start &&
-                    left + total <= room * 0.5f && bgTranslation.empty();
+                    left + total <= room * 0.5f && !hasBgNote;
             if (beside) {
                 shot.width = std::max(shot.width, (left + total) * 2.0f);
                 for (Echo& echo : echoes) {
@@ -706,7 +719,7 @@ namespace LyricsMotion {
                     shot.bottom += std::round(extra * ECHO_SECTION_GAP);
                 }
                 float rowH = std::round(size * EXTRA_ROW);
-                bool centered = !shot.notes.empty() || !bgTranslation.empty();
+                bool centered = !shot.notes.empty() || hasBgNote;
                 size_t from = 0;
                 while (from < echoes.size()) {
                     size_t to = from;
@@ -733,11 +746,29 @@ namespace LyricsMotion {
                     shot.below = true;
                     from = to;
                 }
-                if (!bgTranslation.empty()) {
+                if (hasBgNote) {
                     shot.bottom += std::round(size * ECHO_NOTE_GAP);
                     float noteSize =
                             std::clamp(std::round(extra * ECHO_NOTE_RATIO), ECHO_NOTE_MIN, std::min(extra, size));
-                    addNotes(shot, bgTranslation, UiFont::MOTION_NOTE, noteSize, ECHO_NOTE_TONE, room, echoStart);
+                    if (swapOrder) {
+                        if (!bgTranslation.empty()) {
+                            addNotes(shot, bgTranslation, UiFont::MOTION_NOTE, noteSize, ECHO_NOTE_TONE, room,
+                                     echoStart);
+                        }
+                        if (!bgRoman.empty()) {
+                            addNotes(shot, bgRoman, UiFont::MOTION_NOTE, noteSize, ECHO_NOTE_TONE * 0.88f, room,
+                                     echoStart);
+                        }
+                    } else {
+                        if (!bgRoman.empty()) {
+                            addNotes(shot, bgRoman, UiFont::MOTION_NOTE, noteSize, ECHO_NOTE_TONE * 0.88f, room,
+                                     echoStart);
+                        }
+                        if (!bgTranslation.empty()) {
+                            addNotes(shot, bgTranslation, UiFont::MOTION_NOTE, noteSize, ECHO_NOTE_TONE, room,
+                                     echoStart);
+                        }
+                    }
                 }
             }
             shot.echoes = std::move(echoes);
@@ -860,7 +891,7 @@ namespace LyricsMotion {
             return shared ? std::round(base * SHARED_SIZE) : base;
         }
 
-        Shot build(int index, float w, bool translation) {
+        Shot build(int index, float w, bool translation, bool romanization, bool swapOrder) {
             Shot shot;
             const std::vector<Lyrics::Line>& lines = LyricsFeed::lines();
             if (index < 0 || index >= (int) lines.size()) {
@@ -1060,10 +1091,33 @@ namespace LyricsMotion {
             shot.words[tailIndex].scatter = assemble && !shot.words[tailIndex].title;
             shot.bottom = shot.height * 0.5f + shot.size * 0.3f;
             float extra = std::clamp(std::round(base * EXTRA_RATIO), EXTRA_MIN, EXTRA_MAX);
-            if (translation) {
+            auto addRoman = [&] {
+                if (!romanization || line.roman.empty()) {
+                    return;
+                }
+                if (!shot.notes.empty()) {
+                    shot.bottom += std::round(extra * 0.22f);
+                }
+                float romanSize = std::clamp(std::round(extra * 0.88f), EXTRA_MIN, extra);
+                addNotes(shot, line.roman, UiFont::MOTION_NOTE, romanSize, EXTRA_TONE * 0.88f, room, shot.start);
+            };
+            auto addTranslation = [&] {
+                if (!translation || line.translation.empty()) {
+                    return;
+                }
+                if (!shot.notes.empty()) {
+                    shot.bottom += std::round(extra * 0.22f);
+                }
                 addNotes(shot, line.translation, UiFont::MOTION_NOTE, extra, EXTRA_TONE, room, shot.start);
+            };
+            if (swapOrder) {
+                addTranslation();
+                addRoman();
+            } else {
+                addRoman();
+                addTranslation();
             }
-            addEchoes(shot, line, room, translation, extra);
+            addEchoes(shot, line, room, translation, romanization, swapOrder, extra);
             return shot;
         }
 
@@ -1669,6 +1723,8 @@ namespace LyricsMotion {
             float builtHeight = -1.0f;
             bool reflowPending = false;
             bool builtTranslation = true;
+            bool builtRomanization = true;
+            bool builtSwapOrder = false;
             unsigned builtFonts = 0;
             float clock = 0.0f;
             Vec rig;
@@ -1699,6 +1755,8 @@ namespace LyricsMotion {
         std::swap(builtHeight, parked.builtHeight);
         std::swap(reflowPending, parked.reflowPending);
         std::swap(builtTranslation, parked.builtTranslation);
+        std::swap(builtRomanization, parked.builtRomanization);
+        std::swap(builtSwapOrder, parked.builtSwapOrder);
         std::swap(builtFonts, parked.builtFonts);
         std::swap(clock, parked.clock);
         std::swap(rig, parked.rig);
@@ -1752,10 +1810,13 @@ namespace LyricsMotion {
         unsigned revision = LyricsFeed::revision();
         std::int64_t song = LyricsFeed::song();
         bool translation = translationOn();
+        bool romanization = romanizationOn();
+        bool swapOrder = swapOrderOn();
         int target = targetAt(ms);
         unsigned fonts = UiFont::lyricGeneration();
         bool resized = std::fabs(w - builtWidth) > 0.5f || std::fabs(h - builtHeight) > 0.5f;
-        bool styleChanged = translation != builtTranslation || fonts != builtFonts;
+        bool styleChanged = translation != builtTranslation || romanization != builtRomanization ||
+                swapOrder != builtSwapOrder || fonts != builtFonts;
         bool sameSong = song == builtSong;
         bool revised = revision != builtRevision;
         if (sameSong && !styleChanged && !LyricsFeed::offline()) {
@@ -1767,10 +1828,10 @@ namespace LyricsMotion {
             } else if (reflowPending) {
                 // A line ending on this frame may still move into the other voice.
                 if (!revised && current.line >= 0) {
-                    refit(current, build(current.line, w, translation));
+                    refit(current, build(current.line, w, translation, romanization, swapOrder));
                 }
                 if (!revised && partner.line >= 0) {
-                    refit(partner, build(partner.line, w, translation));
+                    refit(partner, build(partner.line, w, translation, romanization, swapOrder));
                 }
                 builtWidth = w;
                 builtHeight = h;
@@ -1787,7 +1848,7 @@ namespace LyricsMotion {
             builtRevision = revision;
             builtWidth = w;
             builtHeight = h;
-            Shot rebuilt = build(target, w, translation);
+            Shot rebuilt = build(target, w, translation, romanization, swapOrder);
             if (rebuilt.line >= 0 && rebuilt.interlude == current.interlude &&
                 std::abs(rebuilt.start - current.start) <= SAME_LINE_MS) {
                 refit(current, std::move(rebuilt));
@@ -1796,7 +1857,7 @@ namespace LyricsMotion {
             if (partner.line >= 0) {
                 int index = swapped ? -1 : partnerAt(target);
                 if (index >= 0) {
-                    refit(partner, build(index, w, translation));
+                    refit(partner, build(index, w, translation, romanization, swapOrder));
                 } else {
                     outgoing = std::move(partner);
                     outgoing.gone = 0.0f;
@@ -1806,7 +1867,7 @@ namespace LyricsMotion {
         }
         if (stale) {
             reflowPending = false;
-            Shot rebuilt = build(target, w, translation);
+            Shot rebuilt = build(target, w, translation, romanization, swapOrder);
             Spot spot = spotFor(rebuilt, none, false, w, h);
             if (sameSong && !revised && current.placed && current.line == target) {
                 rebuilt.cx = current.cx;
@@ -1837,9 +1898,11 @@ namespace LyricsMotion {
             builtWidth = w;
             builtHeight = h;
             builtTranslation = translation;
+            builtRomanization = romanization;
+            builtSwapOrder = swapOrder;
             builtFonts = fonts;
         } else if (target != current.line || swapped) {
-            Shot next = build(target, w, translation);
+            Shot next = build(target, w, translation, romanization, swapOrder);
             if (current.line >= 0 && !current.interlude) {
                 sungStart = current.start;
                 sungSpan = current.duration;
