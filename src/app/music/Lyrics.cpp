@@ -1149,6 +1149,18 @@ namespace Lyrics {
                 revisionCount++;
             }
         }
+
+        void refreshNcmParsing() {
+            for (auto& [id, source] : sources) {
+                if (id == current) {
+                    ensureNcmParsed(source);
+                    source.applied = Applied::None;
+                    settle(id);
+                } else {
+                    source.applied = Applied::None;
+                }
+            }
+        }
     }
 
     namespace {
@@ -1318,15 +1330,7 @@ namespace Lyrics {
         fallbackMismatchedState = value ? 1 : 0;
         Config::data()["lyricFallbackMismatchedDynamic"] = value;
         Config::save();
-        for (auto& [id, source] : sources) {
-            if (id == current) {
-                ensureNcmParsed(source);
-                source.applied = Applied::None;
-                settle(id);
-            } else {
-                source.applied = Applied::None;
-            }
-        }
+        refreshNcmParsing();
     }
 
     bool preferLineLyrics() {
@@ -1343,15 +1347,7 @@ namespace Lyrics {
         preferLineState = value ? 1 : 0;
         Config::data()["lyricPreferLine"] = value;
         Config::save();
-        for (auto& [id, source] : sources) {
-            if (id == current) {
-                ensureNcmParsed(source);
-                source.applied = Applied::None;
-                settle(id);
-            } else {
-                source.applied = Applied::None;
-            }
-        }
+        refreshNcmParsing();
     }
 
     std::string translationLanguageLabel(const std::string& code) {
