@@ -256,6 +256,7 @@ namespace LyricsScroll {
             float h = 0.0f;
             int family = 0;
             float size = 0.0f;
+            float baseSize = 0.0f;
         };
 
         struct SelectRect {
@@ -322,6 +323,7 @@ namespace LyricsScroll {
             bool credit = false;
             float fade = 0.0f;
             float size = 0.0f;
+            float baseSize = 0.0f;
         };
 
         struct Unit {
@@ -1069,6 +1071,7 @@ namespace LyricsScroll {
                 bool clipped = item.backing && item.shown < 0.999f;
                 float clipBottom = baseTop + item.height * item.shown;
                 float scale = drawScaleOf(item) * backingFoldScaleOf(item);
+                float itemSize = item.credit ? m.creditSize : (item.backing ? m.backSize : m.size);
                 bool scaled = std::fabs(scale - 1.0f) >= 0.001f;
                 float pivotX = item.right ? (x + w - PAD_X) : left;
                 float pivotY = top + item.height * 0.5f;
@@ -1109,6 +1112,7 @@ namespace LyricsScroll {
                     vr.h = rh;
                     vr.family = family;
                     vr.size = size * scale;
+                    vr.baseSize = itemSize * scale;
                     out.push_back(vr);
                 }
             };
@@ -1201,13 +1205,11 @@ namespace LyricsScroll {
         }
 
         void drawSelectedRows(const std::vector<SelectedRow>& rows, float viewTop, float viewBottom) {
-            float minSize = rows.front().size;
-            float minH = rows.front().slab.y1 - rows.front().slab.y0;
+            float baseSize = rows.front().baseSize;
             for (const SelectedRow& row : rows) {
-                minSize = std::min(minSize, row.size);
-                minH = std::min(minH, row.slab.y1 - row.slab.y0);
+                baseSize = std::max(baseSize, row.baseSize);
             }
-            float radius = std::max(0.0f, std::min(minH * 0.45f, minSize * SELECT_RADIUS));
+            float radius = std::max(0.0f, baseSize * SELECT_RADIUS);
             std::vector<UiRender::Slab> slabs;
             slabs.reserve(rows.size());
             for (const SelectedRow& row : rows) {
@@ -1283,6 +1285,7 @@ namespace LyricsScroll {
                 next.item = row.item;
                 next.credit = item.credit;
                 next.size = row.size;
+                next.baseSize = row.baseSize;
                 if (!group.empty()) {
                     const SelectedRow& back = group.back();
                     bool credits = back.credit && next.credit && std::fabs(back.fade - next.fade) < 0.02f;
