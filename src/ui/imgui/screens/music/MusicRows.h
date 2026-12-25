@@ -109,6 +109,8 @@ namespace MusicRows {
     CopyrightHint copyrightHint(const MusicSearch::Song* song);
     std::string songTitle(const std::string& name, bool missing);
     std::string songTitle(const std::string& name, bool missing, int font, float size, float width);
+    void truncatedTooltip(const std::string& full, const std::string& shown, float x, float y, float w, float h,
+                          bool blocked = false);
     float queueTitle(const MusicSearch::Song& song, bool missing, float x, float y, float h, float room, int font,
                      uint32_t ink, bool blocked = false);
     std::string clock(std::int64_t ms);

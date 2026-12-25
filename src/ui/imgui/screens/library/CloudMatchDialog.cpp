@@ -98,6 +98,8 @@ namespace CloudMatchDialog {
             std::string name = UiFont::fitEnd(stored.song.name, UiFont::MEDIUM, UiWidgets::TEXT_BODY, room);
             UiSelection::textLine(name, textX, y + 1.0f, 20.0f, UiTheme::textPrimary(), UiFont::MEDIUM,
                                UiWidgets::TEXT_BODY);
+            float nameW = UiFont::width(name, UiFont::MEDIUM, UiWidgets::TEXT_BODY);
+            MusicRows::truncatedTooltip(stored.song.name, name, textX, y + 1.0f, nameW, 20.0f, saving);
             std::string file = stored.fileName.empty() ? stored.song.artists : stored.fileName;
             UiSelection::textLine(UiFont::fitEnd(file, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room), textX, y + 21.0f,
                                18.0f, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
@@ -163,9 +165,7 @@ namespace CloudMatchDialog {
                     UiRender::textLine(title, textX, cursor + 8.0f, 20.0f, UiTheme::textPrimary(), UiFont::MEDIUM,
                                        UiWidgets::TEXT_CONTROL);
                     float titleW = UiFont::width(title, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
-                    if (hovered && title != song.name && titleW > 0.0f && NewUi::hit(textX, cursor + 8.0f, titleW, 20.0f)) {
-                        Page::tooltip(song.name, textX, cursor + 8.0f, titleW, 20.0f);
-                    }
+                    MusicRows::truncatedTooltip(song.name, title, textX, cursor + 8.0f, titleW, 20.0f, !hovered);
                     std::string detail = song.album.empty() ? song.artists : song.artists + " - " + song.album;
                     UiRender::textLine(UiFont::fitEnd(detail, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room), textX,
                                        cursor + 27.0f, 18.0f, UiTheme::textMuted(), UiFont::MEDIUM,

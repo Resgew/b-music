@@ -272,16 +272,20 @@ namespace MusicRows {
         return UiFont::fitEnd(name, font, size, room) + suffix;
     }
 
+    void truncatedTooltip(const std::string& full, const std::string& shown, float x, float y, float w, float h,
+                          bool blocked) {
+        if (!blocked && !full.empty() && w > 0.0f && shown != full && NewUi::hit(x, y, w, h)) {
+            Page::tooltip(full, x, y, w, h);
+        }
+    }
+
     float queueTitle(const MusicSearch::Song& song, bool missing, float x, float y, float h, float room, int font,
                      uint32_t ink, bool blocked) {
         float vipW = vipSpace(song, missing, room);
         auto title = songTitle(song.name, missing, font, UiWidgets::TEXT_CONTROL, room - vipW);
         UiRender::textLine(title, x, y, h, ink, font, UiWidgets::TEXT_CONTROL);
         float titleW = UiFont::width(title, font, UiWidgets::TEXT_CONTROL);
-        if (!blocked && !song.name.empty() && titleW > 0.0f && title != songTitle(song.name, missing) &&
-            NewUi::hit(x, y, titleW, h)) {
-            Page::tooltip(song.name, x, y, titleW, h);
-        }
+        truncatedTooltip(songTitle(song.name, missing), title, x, y, titleW, h, blocked);
         if (vipW > 0.0f) {
             crown(x + titleW + TAG_GAP, y + h * 0.5f);
         }
@@ -797,9 +801,7 @@ namespace MusicRows {
                 UiRender::textLine(note, tagX, titleY, 20.0f, UiTheme::textMuted(), UiFont::MEDIUM,
                                    UiWidgets::TEXT_BODY, 0.0f);
                 float noteW = UiFont::width(note, UiFont::MEDIUM, UiWidgets::TEXT_BODY);
-                if (note != item.note && !blocked && NewUi::hit(tagX, titleY, noteW, 20.0f)) {
-                    Page::tooltip(item.note, tagX, titleY, noteW, 20.0f);
-                }
+                truncatedTooltip(item.note, note, tagX, titleY, noteW, 20.0f, blocked);
                 tagX += noteW + TAG_GAP;
             }
         }

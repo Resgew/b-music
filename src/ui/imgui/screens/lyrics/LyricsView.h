@@ -2,7 +2,9 @@
 
 namespace LyricsView {
 
-    void draw(float x, float y, float w, float h, float alpha, bool blocked);
+    void draw(float x, float y, float w, float h, float alpha, bool blocked, bool suppressShortcuts = false);
+    bool hasSelection();
+    void clearSelection();
     void reset();
     void drawOffline(float x, float y, float w, float h, bool motionMode, bool fresh);
     bool motion();

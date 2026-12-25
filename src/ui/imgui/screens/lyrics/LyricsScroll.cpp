@@ -2382,8 +2382,8 @@ namespace LyricsScroll {
                             rebuildSelectionText(visualRows);
                         }
                     }
-                    if (UiInput::focused.empty() && !NewUi::capturingShortcut() && UiInput::ctrlDown() &&
-                        !ImGui::GetIO().KeyAlt) {
+                    if (!frame.suppressShortcuts && UiInput::focused.empty() && !NewUi::capturingShortcut() &&
+                        UiInput::ctrlDown() && !ImGui::GetIO().KeyAlt) {
                         if (selection.hasRange && !selection.text.empty() && ImGui::IsKeyPressed(ImGuiKey_C, false)) {
                             UiInput::setClipboard(selection.text);
                             Notices::add(Notices::Kind::Done, "已复制选中歌词", 1500);
@@ -2798,6 +2798,14 @@ namespace LyricsScroll {
     Result View::draw(const Frame& frame, const Metrics& metrics) {
         state->paint(frame, metrics);
         return {state->drawn, state->moving, state->menuOpened};
+    }
+
+    bool View::hasSelection() const {
+        return state->selection.hasRange || state->selection.pressing;
+    }
+
+    void View::clearSelection() {
+        state->clearSelection();
     }
 
     void View::release() {

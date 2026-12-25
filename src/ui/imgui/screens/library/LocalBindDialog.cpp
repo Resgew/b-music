@@ -200,8 +200,11 @@ namespace LocalBindDialog {
             float textX = x + COVER + 12.0f;
             float room = std::max(0.0f, x + w - textX);
             std::string title = targetSong.name.empty() ? fileNameOf(targetEntry.file.path) : targetSong.name;
-            UiSelection::textLine(UiFont::fitEnd(title, UiFont::MEDIUM, UiWidgets::TEXT_BODY, room), textX, y + 1.0f,
-                                  20.0f, UiTheme::textPrimary(), UiFont::MEDIUM, UiWidgets::TEXT_BODY);
+            std::string shown = UiFont::fitEnd(title, UiFont::MEDIUM, UiWidgets::TEXT_BODY, room);
+            UiSelection::textLine(shown, textX, y + 1.0f, 20.0f, UiTheme::textPrimary(), UiFont::MEDIUM,
+                                  UiWidgets::TEXT_BODY);
+            float shownW = UiFont::width(shown, UiFont::MEDIUM, UiWidgets::TEXT_BODY);
+            MusicRows::truncatedTooltip(title, shown, textX, y + 1.0f, shownW, 20.0f, false);
             std::string status = targetEntry.bound()
                     ? "当前绑定的歌曲 ID " + std::to_string(targetEntry.songId())
                     : "当前未绑定";
@@ -272,9 +275,7 @@ namespace LocalBindDialog {
                     UiRender::textLine(title, textX, cursor + 8.0f, 20.0f, UiTheme::textPrimary(), UiFont::MEDIUM,
                                        UiWidgets::TEXT_CONTROL);
                     float titleW = UiFont::width(title, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
-                    if (hovered && title != song.name && titleW > 0.0f && NewUi::hit(textX, cursor + 8.0f, titleW, 20.0f)) {
-                        Page::tooltip(song.name, textX, cursor + 8.0f, titleW, 20.0f);
-                    }
+                    MusicRows::truncatedTooltip(song.name, title, textX, cursor + 8.0f, titleW, 20.0f, !hovered);
                     std::string detail = song.album.empty() ? song.artists : song.artists + " - " + song.album;
                     UiRender::textLine(UiFont::fitEnd(detail, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room), textX,
                                        cursor + 27.0f, 18.0f, UiTheme::textMuted(), UiFont::MEDIUM,

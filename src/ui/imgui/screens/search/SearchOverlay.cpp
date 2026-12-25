@@ -209,12 +209,8 @@ namespace SearchOverlay {
             auto ink = item.copyright.locked ? UiTheme::textFaint() : UiTheme::textPrimary();
             UiRender::textLine(title, x + TEXT_X, titleY, titleH, ink, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
             float titleW = UiFont::width(title, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
-            if (!rowBlocked && !item.title.empty() && titleW > 0.0f &&
-                title != MusicRows::songTitle(item.title, item.copyright.missing) &&
-                NewUi::hit(x + TEXT_X, titleY, titleW, titleH)) {
-                Page::tooltip(item.copyright.locked ? MusicRows::songTitle(item.title, true) : item.title, x + TEXT_X,
-                              titleY, titleW, titleH);
-            }
+            MusicRows::truncatedTooltip(MusicRows::songTitle(item.title, item.copyright.missing), title, x + TEXT_X,
+                                        titleY, titleW, titleH, rowBlocked);
             float noteX = x + TEXT_X + titleW + 6.0f;
             float textEnd = x + TEXT_X + room;
             if (!item.note.empty() && noteX + 12.0f < textEnd) {

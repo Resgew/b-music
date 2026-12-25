@@ -40,6 +40,7 @@ namespace LyricsScroll {
         bool blocked = false;
         bool covered = false;
         bool compact = false;
+        bool suppressShortcuts = false;
     };
 
     struct Result {
@@ -61,6 +62,8 @@ namespace LyricsScroll {
         View();
         ~View();
         Result draw(const Frame& frame, const Metrics& metrics);
+        bool hasSelection() const;
+        void clearSelection();
         void release();
         void clear();
 

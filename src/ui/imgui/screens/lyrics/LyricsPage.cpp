@@ -104,14 +104,17 @@ namespace LyricsPage {
             std::string text;
             bool pressing = false;
             bool dragging = false;
+            bool extending = false;
             bool multiClick = false;
             bool hasRange = false;
+            bool hasAnchor = false;
             float pressX = 0.0f;
             float pressY = 0.0f;
             float threshold = TITLE_DRAG_THRESHOLD;
             size_t anchor = 0;
             size_t caret = 0;
             float scroll = 0.0f;
+            double holdScrollUntil = 0.0;
             bool hasBounds = false;
             float bx0 = 0.0f;
             float by0 = 0.0f;
@@ -121,10 +124,13 @@ namespace LyricsPage {
             void clearSelection() {
                 pressing = false;
                 dragging = false;
+                extending = false;
                 multiClick = false;
                 hasRange = false;
+                hasAnchor = false;
                 anchor = 0;
                 caret = 0;
+                holdScrollUntil = 0.0;
                 hasBounds = false;
             }
 
@@ -261,7 +267,8 @@ namespace LyricsPage {
         }
 
         float drawSelectableTitle(TitleSelection& sel, const std::string& fullTitle, float x, float y, float room,
-                                  float h, uint32_t color, int family, float fontSize, bool blocked, float dt) {
+                                  float h, uint32_t color, int family, float fontSize, bool blocked, float dt,
+                                  bool* shortcutHandled = nullptr) {
             if (fullTitle.empty() || room <= 0.0f) {
                 sel.reset();
                 return 0.0f;
@@ -298,19 +305,24 @@ namespace LyricsPage {
                 }
                 if ((hitTitle || hitSel) &&
                     NewUi::press(x - padX, y - padY, shownW + padX * 2.0f, h + padY * 2.0f)) {
+                    LyricsView::clearSelection();
                     float localX = std::clamp(NewUi::mouseX, x, x + room) - (x - sel.scroll);
-                    if (UiInput::shiftDown() && sel.hasRange) {
+                    sel.pressX = NewUi::mouseX;
+                    sel.pressY = NewUi::mouseY;
+                    sel.threshold = NewUi::touchDown() ? TITLE_TOUCH_DRAG_THRESHOLD : TITLE_DRAG_THRESHOLD;
+                    if (UiInput::shiftDown() && (sel.hasRange || sel.hasAnchor)) {
                         sel.caret = titleByteOffsetAt(fullTitle, localX, family, fontSize);
                         sel.hasRange = sel.anchor != sel.caret;
+                        sel.hasAnchor = true;
                         sel.pressing = true;
-                        sel.dragging = true;
+                        sel.dragging = false;
+                        sel.extending = true;
                         sel.multiClick = false;
                     } else {
                         int clicks = ImGui::GetMouseClickedCount(ImGuiMouseButton_Left);
                         sel.pressing = true;
-                        sel.pressX = NewUi::mouseX;
-                        sel.pressY = NewUi::mouseY;
-                        sel.threshold = NewUi::touchDown() ? TITLE_TOUCH_DRAG_THRESHOLD : TITLE_DRAG_THRESHOLD;
+                        sel.extending = false;
+                        sel.hasAnchor = true;
                         if (clicks >= 3) {
                             sel.anchor = 0;
                             sel.caret = fullTitle.size();
@@ -341,6 +353,9 @@ namespace LyricsPage {
                             sel.hasRange = false;
                             sel.multiClick = false;
                             sel.dragging = false;
+                            if (sel.scroll > 0.0f) {
+                                sel.holdScrollUntil = ImGui::GetTime() + (double) ImGui::GetIO().MouseDoubleClickTime;
+                            }
                         }
                     }
                 }
@@ -378,30 +393,50 @@ namespace LyricsPage {
                     }
                 }
                 if (sel.pressing && (!NewUi::mouseDown || NewUi::pendingRelease)) {
-                    if (sel.dragging) {
-                        float sampleX = std::clamp(NewUi::mouseX, x, x + room);
-                        sel.caret = titleByteOffsetAt(fullTitle, sampleX - (x - sel.scroll), family, fontSize);
-                        sel.hasRange = sel.anchor != sel.caret;
+                    if (!sel.multiClick) {
+                        float dist = std::hypot(NewUi::mouseX - sel.pressX, NewUi::mouseY - sel.pressY);
+                        if (sel.dragging || dist >= sel.threshold) {
+                            if (!sel.dragging) {
+                                NewUi::cancelClick();
+                            }
+                            float sampleX = std::clamp(NewUi::mouseX, x, x + room);
+                            sel.caret = titleByteOffsetAt(fullTitle, sampleX - (x - sel.scroll), family, fontSize);
+                            sel.hasRange = sel.anchor != sel.caret;
+                        }
                     }
                     if (!sel.hasRange) {
-                        sel.clearSelection();
+                        sel.hasBounds = false;
                     }
                     sel.pressing = false;
                     sel.dragging = false;
+                    sel.extending = false;
                     sel.multiClick = false;
                 }
                 if ((sel.hasRange || sel.pressing) && NewUi::takeEscape()) {
                     sel.clearSelection();
                 }
                 if (sel.hasRange && UiInput::focused.empty() && !NewUi::capturingShortcut() && UiInput::ctrlDown() &&
-                    !ImGui::GetIO().KeyAlt && ImGui::IsKeyPressed(ImGuiKey_C, false)) {
-                    std::string value = sel.selectedText();
-                    if (!value.empty()) {
-                        UiInput::setClipboard(value);
-                        Notices::add(Notices::Kind::Done, "已复制选中曲名", 1500);
+                    !ImGui::GetIO().KeyAlt) {
+                    if (ImGui::IsKeyPressed(ImGuiKey_C, false)) {
+                        std::string value = sel.selectedText();
+                        if (!value.empty()) {
+                            UiInput::setClipboard(value);
+                            Notices::add(Notices::Kind::Done, "已复制选中曲名", 1500);
+                            if (shortcutHandled != nullptr) {
+                                *shortcutHandled = true;
+                            }
+                        }
+                    } else if (UiOverlays::isEmpty() && ImGui::IsKeyPressed(ImGuiKey_A, false)) {
+                        sel.anchor = 0;
+                        sel.caret = fullTitle.size();
+                        sel.hasRange = !fullTitle.empty();
+                        sel.hasAnchor = sel.hasRange;
+                        if (shortcutHandled != nullptr) {
+                            *shortcutHandled = true;
+                        }
                     }
                 }
-                if (sel.dragging || hitTitle || hitSel) {
+                if (sel.dragging || sel.extending || hitTitle || hitSel) {
                     UiCursor::text();
                 }
                 if (NewUi::rightClick && !overlayBlock) {
@@ -424,7 +459,7 @@ namespace LyricsPage {
                         sel.clearSelection();
                     }
                 }
-                if (!sel.hasRange && !sel.pressing && sel.scroll > 0.0f) {
+                if (!sel.hasRange && !sel.pressing && sel.scroll > 0.0f && ImGui::GetTime() >= sel.holdScrollUntil) {
                     sel.scroll = approach(sel.scroll, 0.0f, 10.0f, dt);
                     if (sel.scroll < 0.25f) {
                         sel.scroll = 0.0f;
@@ -479,6 +514,25 @@ namespace LyricsPage {
                 UiRender::textLine(fullTitle, x, y, h, color, family, fontSize);
             }
             return shownW;
+        }
+
+        float drawSongTitle(TitleSelection& sel, const std::string& name, bool missing, float x, float y, float room,
+                            float h, uint32_t color, int family, float fontSize, bool blocked, float dt,
+                            bool* shortcutHandled = nullptr) {
+            if (!missing) {
+                return drawSelectableTitle(sel, name, x, y, room, h, color, family, fontSize, blocked, dt,
+                                           shortcutHandled);
+            }
+            const std::string suffix = MusicRows::songTitle("", true);
+            float suffixW = UiFont::width(suffix, family, fontSize);
+            if (room > suffixW + 24.0f) {
+                float nameW = drawSelectableTitle(sel, name, x, y, room - suffixW, h, color, family, fontSize, blocked,
+                                                  dt, shortcutHandled);
+                UiRender::textLine(suffix, x + nameW, y, h, color, family, fontSize);
+                return nameW + suffixW;
+            }
+            return drawSelectableTitle(sel, MusicRows::songTitle(name, true), x, y, room, h, color, family, fontSize,
+                                       blocked, dt, shortcutHandled);
         }
 
         void background(const std::string& url, float w, float h, float radius, float dt) {
@@ -709,7 +763,8 @@ namespace LyricsPage {
             }
         }
 
-        void details(const MusicSearch::Song& song, float cx, float top, float size, bool blocked, float dt) {
+        void details(const MusicSearch::Song& song, float cx, float top, float size, bool blocked, float dt,
+                     bool* shortcutHandled) {
             bool playing = Player::state() == Player::State::Playing || Player::waiting();
             if (LyricsAppearance::options().coverSpring) {
                 coverScale.step(playing ? 1.0f : PAUSED_SCALE, COVER_STIFFNESS, COVER_DAMPING, dt);
@@ -722,7 +777,8 @@ namespace LyricsPage {
             UiRender::shadow(coverX, coverY + shown * 0.03f, shown, shown, COVER_RADIUS, shown * 0.09f, shown * 0.04f,
                              UiRender::color(0, 0, 0, 90));
             artworkCard(song.cover, coverX, coverY, size, shown, dt);
-            if (!blocked && NewUi::rightClick && NewUi::hit(coverX, coverY, shown, shown)) {
+            if (!blocked && !detailsTitle.dragging && NewUi::rightClick && NewUi::hit(coverX, coverY, shown, shown)) {
+                detailsTitle.clearSelection();
                 NewUi::rightClick = false;
                 NewUi::closeMenu();
                 MusicMenus::song(song, 0, NewUi::mouseX, NewUi::mouseY);
@@ -731,9 +787,8 @@ namespace LyricsPage {
             float textTop = top + size + COVER_GAP;
             float room = size - 36.0f - ICON_STEP;
             auto [missing, locked] = MusicRows::copyrightHint(&song);
-            std::string fullTitle = MusicRows::songTitle(song.name, missing);
-            drawSelectableTitle(detailsTitle, fullTitle, left, textTop, room, TITLE_H, white(locked ? 0.4f : 0.96f),
-                                UiFont::STRONG, TITLE_SIZE, blocked, dt);
+            drawSongTitle(detailsTitle, song.name, missing, left, textTop, room, TITLE_H,
+                          white(locked ? 0.4f : 0.96f), UiFont::STRONG, TITLE_SIZE, blocked, dt, shortcutHandled);
             bool titleBlock = blocked || detailsTitle.dragging;
             heart(song, left + size - 14.0f, textTop + TITLE_H * 0.5f, titleBlock);
             download(song, left + size - 14.0f - ICON_STEP, textTop + TITLE_H * 0.5f, titleBlock);
@@ -773,16 +828,20 @@ namespace LyricsPage {
             }
         }
 
-        void dock(const MusicSearch::Song& song, float w, float h, bool blocked, float dt) {
+        void dock(const MusicSearch::Song& song, float w, float h, bool blocked, float dt, bool* shortcutHandled) {
             float seekY = h - DOCK_SEEK;
-            float timeX = drawSeekBarAndGetTimeX(MARGIN, seekY, w - MARGIN * 2.0f, blocked);
+            bool rightBeforeSeek = NewUi::rightClick;
+            float timeX = drawSeekBarAndGetTimeX(MARGIN, seekY, w - MARGIN * 2.0f, blocked || dockTitle.dragging);
+            if (rightBeforeSeek && !NewUi::rightClick) {
+                dockTitle.clearSelection();
+            }
             float cy = h - DOCK_ROW;
             float room = std::max(120.0f, w * 0.5f - MARGIN - 150.0f);
             auto [missing, locked] = MusicRows::copyrightHint(&song);
-            std::string fullTitle = MusicRows::songTitle(song.name, missing);
             float titleRoom = std::max(0.0f, room - 40.0f - ICON_STEP);
-            float titleW = drawSelectableTitle(dockTitle, fullTitle, MARGIN, cy - 21.0f, titleRoom, 22.0f,
-                                               white(locked ? 0.4f : 0.96f), UiFont::STRONG, DOCK_TITLE, blocked, dt);
+            float titleW = drawSongTitle(dockTitle, song.name, missing, MARGIN, cy - 21.0f, titleRoom, 22.0f,
+                                         white(locked ? 0.4f : 0.96f), UiFont::STRONG, DOCK_TITLE, blocked, dt,
+                                         shortcutHandled);
             bool titleBlock = blocked || dockTitle.dragging;
             heart(song, MARGIN + titleW + 22.0f, cy - 10.0f, titleBlock);
             download(song, MARGIN + titleW + 22.0f + ICON_STEP, cy - 10.0f, titleBlock);
@@ -987,16 +1046,17 @@ namespace LyricsPage {
         float eased = smoothstep(stage);
         bool transitioning = eased > 0.001f && eased < 0.999f;
         float pageAlpha = UiRender::alphaMul;
+        bool titleShortcut = false;
         if (eased < 0.999f) {
             UiRender::alphaMul = pageAlpha * (1.0f - eased);
-            details(*song, cx, top, size, blocked || eased > 0.5f, dt);
+            details(*song, cx, top, size, blocked || eased > 0.5f, dt, &titleShortcut);
             UiRender::alphaMul = pageAlpha;
         } else {
             detailsTitle.clearSelection();
         }
         if (eased > 0.001f) {
             UiRender::alphaMul = pageAlpha * eased;
-            dock(*song, w, h, blocked || eased < 0.5f, dt);
+            dock(*song, w, h, blocked || eased < 0.5f, dt, &titleShortcut);
             UiRender::alphaMul = pageAlpha;
         } else {
             dockTitle.clearSelection();
@@ -1009,7 +1069,11 @@ namespace LyricsPage {
         float viewW = w - viewX - viewRightMargin;
         float viewH = h - viewY - 26.0f - (DOCK_SEEK - 10.0f) * eased;
         if (split > 0.01f) {
-            LyricsView::draw(viewX, viewY, viewW, viewH, split, blocked || titleDragging);
+            LyricsView::draw(viewX, viewY, viewW, viewH, split, blocked || titleDragging, titleShortcut);
+            if (LyricsView::hasSelection()) {
+                detailsTitle.clearSelection();
+                dockTitle.clearSelection();
+            }
         }
         closeButton(blocked || titleDragging);
         appearanceButton(blocked || titleDragging);

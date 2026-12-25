@@ -316,9 +316,7 @@ namespace DownloadsPage {
                                   active ? UiTheme::accentText() : UiTheme::textPrimary(), UiFont::MEDIUM,
                                   UiWidgets::TEXT_BODY);
             float titleW = UiFont::width(title, UiFont::MEDIUM, UiWidgets::TEXT_BODY);
-            if (title != task.song.name && titleW > 0.0f && !blocked && NewUi::hit(textX, y + 12.0f, titleW, 20.0f)) {
-                Page::tooltip(task.song.name, textX, y + 12.0f, titleW, 20.0f);
-            }
+            MusicRows::truncatedTooltip(task.song.name, title, textX, y + 12.0f, titleW, 20.0f, blocked);
             UiSelection::textLine(UiFont::fitEnd(task.song.artists, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room), textX,
                                   y + 33.0f, 18.0f, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
             std::string status;

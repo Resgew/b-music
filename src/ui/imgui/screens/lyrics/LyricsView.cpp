@@ -299,6 +299,14 @@ namespace LyricsView {
         LyricsMotion::reset();
     }
 
+    bool hasSelection() {
+        return page.hasSelection();
+    }
+
+    void clearSelection() {
+        page.clearSelection();
+    }
+
     void reset() {
         page.release();
         page.clear();
@@ -327,7 +335,7 @@ namespace LyricsView {
         LyricsMotion::swapScene();
     }
 
-    void draw(float x, float y, float w, float h, float alpha, bool blocked) {
+    void draw(float x, float y, float w, float h, float alpha, bool blocked, bool suppressShortcuts) {
         float dt = std::clamp(LyricsFeed::delta(), 0.0f, 0.05f);
         clock += dt;
         bool motionStage = staged();
@@ -362,6 +370,7 @@ namespace LyricsView {
         frame.delta = dt;
         frame.blocked = blocked;
         frame.covered = volume.dragging || overRail(rail);
+        frame.suppressShortcuts = suppressShortcuts;
         LyricsScroll::Result result = page.draw(frame, m);
         if (result.menu) {
             volume.close();

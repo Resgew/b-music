@@ -153,10 +153,8 @@ namespace RecognizeDialog {
             UiRender::textLine(title, left, y + 9.0f, 18.0f, locked ? UiTheme::textFaint() : UiTheme::textPrimary(),
                                UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
             float titleW = UiFont::width(title, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
-            if (!rowBlocked && !song.name.empty() && titleW > 0.0f &&
-                title != MusicRows::songTitle(song.name, missing) && NewUi::hit(left, y + 9.0f, titleW, 18.0f)) {
-                Page::tooltip(locked ? MusicRows::songTitle(song.name, true) : song.name, left, y + 9.0f, titleW, 18.0f);
-            }
+            MusicRows::truncatedTooltip(MusicRows::songTitle(song.name, missing), title, left, y + 9.0f, titleW, 18.0f,
+                                        rowBlocked);
             float cursor = left;
             float end = left + room;
             if (!song.artists.empty()) {

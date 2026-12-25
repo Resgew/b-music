@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <set>
+#include <tuple>
 
 namespace b_music_base_ncm::lyric {
 
@@ -300,6 +301,18 @@ std::string normalize_for_match(std::string_view text) {
   return out;
 }
 
+double normalized_distance(std::string_view norm_a, std::string_view norm_b,
+                           int &out_sim) {
+  out_sim = calc_similarity(norm_a, norm_b);
+  const std::size_t len_a = utf8_to_codepoints(norm_a).size();
+  const std::size_t len_b = utf8_to_codepoints(norm_b).size();
+  const std::size_t max_len = std::max(len_a, len_b);
+  if (max_len == 0) {
+    return 0.0;
+  }
+  return static_cast<double>(out_sim) / static_cast<double>(max_len);
+}
+
 std::vector<LyricPureLine>
 attach_original_lyric(std::vector<LyricPureLine> target_lyric,
                       const std::vector<LyricPureLine> &original_lyrics) {
@@ -320,9 +333,9 @@ attach_original_lyric(std::vector<LyricPureLine> target_lyric,
     }
   }
   std::size_t inter_count = 0;
-  for (int t : orig_times) {
-    for (int lt : lyric_times) {
-      if (std::abs(lt - t) < 20) {
+  for (int lt : lyric_times) {
+    for (int t : orig_times) {
+      if (std::abs(lt - t) <= 20) {
         ++inter_count;
         break;
       }
@@ -333,42 +346,47 @@ attach_original_lyric(std::vector<LyricPureLine> target_lyric,
       !lyric_times.empty() && (static_cast<double>(inter_count) /
                                static_cast<double>(lyric_times.size())) >= 0.1;
 
-  for (const auto &line : original_lyrics) {
-    if (trim_str(line.lyric).empty()) {
-      continue;
-    }
-    LyricPureLine *matched = nullptr;
-    int best_diff = 1000000000;
-    if (equal_mode) {
-      for (auto &v : target_lyric) {
-        const int diff = std::abs(v.time - line.time);
-        if (diff < 20 &&
-            (diff < best_diff ||
-             (diff == best_diff && matched != nullptr &&
-              v.original_lyric.empty() && !matched->original_lyric.empty()))) {
-          best_diff = diff;
-          matched = &v;
+  struct Pair {
+    int diff = 0;
+    std::size_t orig_idx = 0;
+    std::size_t target_idx = 0;
+  };
+  std::vector<bool> orig_used(original_lyrics.size(), false);
+  std::vector<bool> target_used(target_lyric.size(), false);
+  auto match_within = [&](int limit_ms) {
+    std::vector<Pair> pairs;
+    for (std::size_t oi = 0; oi < original_lyrics.size(); ++oi) {
+      if (orig_used[oi] || trim_str(original_lyrics[oi].lyric).empty()) {
+        continue;
+      }
+      for (std::size_t ti = 0; ti < target_lyric.size(); ++ti) {
+        if (target_used[ti] || trim_str(target_lyric[ti].lyric).empty()) {
+          continue;
+        }
+        const int diff =
+            std::abs(target_lyric[ti].time - original_lyrics[oi].time);
+        if (diff <= limit_ms) {
+          pairs.push_back({diff, oi, ti});
         }
       }
-    } else {
-      for (auto &v : target_lyric) {
-        const int diff = std::abs(v.time - line.time);
-        if (matched == nullptr || diff < best_diff) {
-          best_diff = diff;
-          matched = &v;
-        }
-      }
-      if (best_diff > 2000) {
-        matched = nullptr;
-      }
     }
-    if (matched != nullptr) {
-      if (!matched->original_lyric.empty()) {
-        matched->original_lyric.push_back(' ');
+    std::stable_sort(pairs.begin(), pairs.end(),
+                     [](const Pair &a, const Pair &b) {
+                       return std::tie(a.diff, a.orig_idx, a.target_idx) <
+                              std::tie(b.diff, b.orig_idx, b.target_idx);
+                     });
+    for (const auto &p : pairs) {
+      if (orig_used[p.orig_idx] || target_used[p.target_idx]) {
+        continue;
       }
-      matched->original_lyric += line.lyric;
+      orig_used[p.orig_idx] = true;
+      target_used[p.target_idx] = true;
+      target_lyric[p.target_idx].original_lyric =
+          original_lyrics[p.orig_idx].lyric;
     }
-  }
+  };
+  match_within(20);
+  match_within(equal_mode ? 500 : 2000);
   return target_lyric;
 }
 
@@ -407,29 +425,86 @@ attach_yrc_aligned_lyric(const std::vector<LyricPureLine> &pure_lines,
     if (trim_str(line.lyric).empty()) {
       continue;
     }
-    std::size_t best_idx = processed.size();
-    int best_diff = 21;
-    bool best_empty = false;
+    std::vector<std::size_t> cands;
     for (std::size_t j = 0; j < processed.size(); ++j) {
-      const int diff = std::abs(processed[j].time - line.time);
-      if (diff > 20) {
+      if (std::abs(processed[j].time - line.time) <= 20) {
+        cands.push_back(j);
+      }
+    }
+    if (cands.empty()) {
+      leftover.push_back(line);
+      continue;
+    }
+    const std::string norm_a = normalize_for_match(line.original_lyric);
+    if (cands.size() == 1) {
+      const std::size_t j = cands[0];
+      auto &v = processed[j];
+      if (!getter(v).empty()) {
+        leftover.push_back(line);
         continue;
       }
-      const bool is_empty = getter(processed[j]).empty();
-      if (best_idx == processed.size() || (is_empty && !best_empty) ||
-          (is_empty == best_empty && diff < best_diff)) {
+      if (!norm_a.empty()) {
+        const std::string norm_b = normalize_for_match(v.original_lyric);
+        int sim = 0;
+        if (!norm_b.empty() && normalized_distance(norm_a, norm_b, sim) > 0.6) {
+          leftover.push_back(line);
+          continue;
+        }
+      } else if (v.duration == 0) {
+        bool has_nearby_timed = false;
+        if (j > 0 && std::abs(processed[j - 1].time - line.time) <= 100 &&
+            processed[j - 1].duration > 0) {
+          has_nearby_timed = true;
+        }
+        if (j + 1 < processed.size() &&
+            std::abs(processed[j + 1].time - line.time) <= 100 &&
+            processed[j + 1].duration > 0) {
+          has_nearby_timed = true;
+        }
+        if (has_nearby_timed) {
+          leftover.push_back(line);
+          continue;
+        }
+      }
+      setter(v, line.lyric);
+      continue;
+    }
+
+    std::size_t best_idx = processed.size();
+    double best_dist = 2.0;
+    bool best_zero_dur = true;
+    int best_diff = 21;
+    for (std::size_t j : cands) {
+      const auto &v = processed[j];
+      if (!getter(v).empty()) {
+        continue;
+      }
+      const int diff = std::abs(v.time - line.time);
+      const bool zero_dur = (v.duration == 0);
+      double dist = 0.0;
+      if (!norm_a.empty()) {
+        const std::string norm_b = normalize_for_match(v.original_lyric);
+        int sim = 0;
+        dist = norm_b.empty() ? 1.0 : normalized_distance(norm_a, norm_b, sim);
+      }
+      const bool better =
+          best_idx == processed.size() ||
+          (!norm_a.empty()
+               ? std::tie(dist, zero_dur, diff) <
+                     std::tie(best_dist, best_zero_dur, best_diff)
+               : std::tie(zero_dur, diff) < std::tie(best_zero_dur, best_diff));
+      if (better) {
         best_idx = j;
+        best_dist = dist;
+        best_zero_dur = zero_dur;
         best_diff = diff;
-        best_empty = is_empty;
       }
     }
-    if (best_idx < processed.size()) {
-      auto &target = processed[best_idx];
-      const std::string cur = getter(target);
-      setter(target, cur.empty() ? line.lyric : (cur + " " + line.lyric));
-    } else {
+    if (best_idx == processed.size() || (!norm_a.empty() && best_dist > 0.6)) {
       leftover.push_back(line);
+      continue;
     }
+    setter(processed[best_idx], line.lyric);
   }
   return leftover;
 }
@@ -465,48 +540,99 @@ void attach_lyric_to_dynamic(const std::vector<LyricPureLine> &pure_lines,
     }
 
     const std::string norm_a = normalize_for_match(line.original_lyric);
-    std::size_t best_idx = target_idx;
-    int best_sim = 1000000000;
-    double min_weight = 1e18;
+    if (!only_if_empty) {
+      std::size_t best_idx = target_idx;
+      double min_weight = 1e18;
+      for (std::size_t idx : seq) {
+        const auto &v = processed[idx];
+        const int dt = std::abs(v.time - line.time);
+        const bool is_empty = getter(v).empty();
+        const std::string norm_b = normalize_for_match(v.original_lyric);
+        const bool has_cmp = !norm_a.empty() && !norm_b.empty();
+        int sim = 0;
+        const double dist =
+            has_cmp ? normalized_distance(norm_a, norm_b, sim) : 0.0;
+        const double zero_dur_pen = (!has_cmp && v.duration == 0) ? 200.0 : 0.0;
+        const double base_weight = (has_cmp ? dist * 6000.0 : 0.0) +
+                                   static_cast<double>(dt) + zero_dur_pen;
+        const double weight = base_weight + (is_empty ? 0.0 : 5000.0);
+        if (weight < min_weight) {
+          min_weight = weight;
+          best_idx = idx;
+        }
+      }
+      auto &target = processed[best_idx];
+      const std::string cur = getter(target);
+      setter(target, cur.empty() ? line.lyric : (cur + " " + line.lyric));
+      continue;
+    }
+
+    const std::string norm_line = normalize_for_match(line.lyric);
+    struct Cand {
+      bool valid = false;
+      std::size_t idx = 0;
+      int dt = 0;
+      double dist = 0.0;
+      bool has_cmp = false;
+      double weight = 1e18;
+    };
+    Cand best_empty{};
+    Cand best_filled{};
+    bool same_text_filled = false;
     for (std::size_t idx : seq) {
       const auto &v = processed[idx];
       const int dt = std::abs(v.time - line.time);
-      const double filled_pen =
-          (only_if_empty || getter(v).empty()) ? 0.0 : 5000.0;
+      const std::string cur = getter(v);
+      const bool is_empty = cur.empty();
+      if (!is_empty && dt <= 1500 && !norm_line.empty() &&
+          normalize_for_match(cur) == norm_line) {
+        same_text_filled = true;
+      }
+      const std::string norm_b = normalize_for_match(v.original_lyric);
+      const bool has_cmp = !norm_a.empty() && !norm_b.empty();
       int sim = 0;
-      double weight = 0.0;
-      if (norm_a.empty()) {
-        weight = static_cast<double>(dt) + filled_pen;
+      const double dist =
+          has_cmp ? normalized_distance(norm_a, norm_b, sim) : 0.0;
+      const double zero_dur_pen = (!has_cmp && v.duration == 0) ? 200.0 : 0.0;
+      const double base_weight = (has_cmp ? dist * 6000.0 : 0.0) +
+                                 static_cast<double>(dt) + zero_dur_pen;
+      if (is_empty) {
+        if (!best_empty.valid || base_weight < best_empty.weight) {
+          best_empty = {true, idx, dt, dist, has_cmp, base_weight};
+        }
       } else {
-        const std::string norm_b = normalize_for_match(v.original_lyric);
-        sim = calc_similarity(norm_a, norm_b);
-        weight = static_cast<double>(sim) * 100000.0 + static_cast<double>(dt) +
-                 filled_pen;
-      }
-      if (weight < min_weight) {
-        min_weight = weight;
-        best_idx = idx;
-        best_sim = sim;
-      }
-    }
-
-    auto &target = processed[best_idx];
-    if (only_if_empty) {
-      if (!getter(target).empty()) {
-        continue;
-      }
-      if (!norm_a.empty()) {
-        const std::string norm_b = normalize_for_match(target.original_lyric);
-        const std::size_t max_len = std::max(utf8_to_codepoints(norm_a).size(),
-                                             utf8_to_codepoints(norm_b).size());
-        if (max_len > 0 && static_cast<std::size_t>(best_sim) * 2 > max_len &&
-            std::abs(target.time - line.time) > 2000) {
-          continue;
+        if (!best_filled.valid || base_weight < best_filled.weight) {
+          best_filled = {true, idx, dt, dist, has_cmp, base_weight};
         }
       }
     }
-    const std::string cur = getter(target);
-    setter(target, cur.empty() ? line.lyric : (cur + " " + line.lyric));
+
+    if (!best_empty.valid || same_text_filled) {
+      continue;
+    }
+    if (best_empty.has_cmp) {
+      if (best_empty.dist > 0.75 ||
+          (best_empty.dist > 0.5 && best_empty.dt > 200)) {
+        continue;
+      }
+    } else if (best_empty.dt > 1500) {
+      continue;
+    }
+    if (best_filled.valid) {
+      if (best_empty.has_cmp && best_filled.has_cmp && best_empty.dist > 0.5 &&
+          best_filled.dist <= 0.35) {
+        continue;
+      }
+      if (best_filled.dt <= 20 && best_empty.dt > 100 &&
+          (!best_empty.has_cmp || !best_filled.has_cmp ||
+           best_filled.dist <= best_empty.dist)) {
+        continue;
+      }
+      if (!best_empty.has_cmp && best_filled.dt <= 50 && best_empty.dt > 300) {
+        continue;
+      }
+    }
+    setter(processed[best_empty.idx], line.lyric);
   }
 }
 
@@ -853,6 +979,75 @@ std::vector<LyricPureLine> parse_roman_lines(std::string_view roman) {
 }
 
 template <typename Getter, typename Setter>
+void attach_lrc_track(const std::vector<LyricPureLine> &pure_track,
+                      std::vector<LyricLine> &result, Getter getter,
+                      Setter setter, int fuzzy_tolerance_ms,
+                      bool allow_append_exact) {
+  std::vector<const LyricPureLine *> unmatched;
+  for (const auto &item : pure_track) {
+    if (trim_str(item.lyric).empty()) {
+      continue;
+    }
+    auto it =
+        std::find_if(result.begin(), result.end(), [&](const LyricLine &l) {
+          return l.time == item.time && !trim_str(l.original_lyric).empty() &&
+                 getter(l).empty();
+        });
+    if (it == result.end() && allow_append_exact) {
+      it = std::find_if(result.begin(), result.end(), [&](const LyricLine &l) {
+        return l.time == item.time;
+      });
+    }
+    if (it != result.end()) {
+      const std::string cur = getter(*it);
+      if (cur.empty()) {
+        setter(*it, item.lyric);
+      } else if (allow_append_exact) {
+        setter(*it, cur + " " + item.lyric);
+      }
+    } else {
+      unmatched.push_back(&item);
+    }
+  }
+  if (fuzzy_tolerance_ms <= 0 || unmatched.empty()) {
+    return;
+  }
+  struct Pair {
+    int diff = 0;
+    std::size_t u_idx = 0;
+    std::size_t r_idx = 0;
+  };
+  std::vector<Pair> pairs;
+  for (std::size_t ui = 0; ui < unmatched.size(); ++ui) {
+    for (std::size_t ri = 0; ri < result.size(); ++ri) {
+      if (trim_str(result[ri].original_lyric).empty() ||
+          !getter(result[ri]).empty()) {
+        continue;
+      }
+      const int diff = std::abs(result[ri].time - unmatched[ui]->time);
+      if (diff <= fuzzy_tolerance_ms) {
+        pairs.push_back({diff, ui, ri});
+      }
+    }
+  }
+  std::stable_sort(pairs.begin(), pairs.end(),
+                   [](const Pair &a, const Pair &b) {
+                     return std::tie(a.diff, a.u_idx, a.r_idx) <
+                            std::tie(b.diff, b.u_idx, b.r_idx);
+                   });
+  std::vector<bool> u_used(unmatched.size(), false);
+  std::vector<bool> r_used(result.size(), false);
+  for (const auto &p : pairs) {
+    if (u_used[p.u_idx] || r_used[p.r_idx]) {
+      continue;
+    }
+    u_used[p.u_idx] = true;
+    r_used[p.r_idx] = true;
+    setter(result[p.r_idx], unmatched[p.u_idx]->lyric);
+  }
+}
+
+template <typename Getter, typename Setter>
 void attach_dynamic_track(std::string_view primary_dynamic,
                           std::string_view fallback_lrc,
                           const std::vector<LyricPureLine> &orig_pure,
@@ -864,34 +1059,32 @@ void attach_dynamic_track(std::string_view primary_dynamic,
                                  : parse_pure_lyric(fallback_lrc);
   bool has_primary = false;
   if (!primary_lines.empty()) {
-    if (is_yrc_aligned(primary_lines, processed)) {
+    auto attached_primary =
+        attach_original_lyric(std::move(primary_lines), orig_pure);
+    if (is_yrc_aligned(attached_primary, processed)) {
       auto leftover =
-          attach_yrc_aligned_lyric(primary_lines, processed, getter, setter);
+          attach_yrc_aligned_lyric(attached_primary, processed, getter, setter);
       if (!leftover.empty()) {
-        attach_lyric_to_dynamic(
-            attach_original_lyric(std::move(leftover), orig_pure), processed,
-            getter, setter, true);
+        attach_lyric_to_dynamic(leftover, processed, getter, setter, true);
       }
     } else {
-      attach_lyric_to_dynamic(
-          attach_original_lyric(std::move(primary_lines), orig_pure), processed,
-          getter, setter, false);
+      attach_lyric_to_dynamic(attached_primary, processed, getter, setter,
+                              false);
     }
     has_primary = true;
   }
   if (!fallback_lines.empty()) {
-    if (!has_primary && is_yrc_aligned(fallback_lines, processed)) {
-      auto leftover =
-          attach_yrc_aligned_lyric(fallback_lines, processed, getter, setter);
+    auto attached_fallback =
+        attach_original_lyric(std::move(fallback_lines), orig_pure);
+    if (!has_primary && is_yrc_aligned(attached_fallback, processed)) {
+      auto leftover = attach_yrc_aligned_lyric(attached_fallback, processed,
+                                               getter, setter);
       if (!leftover.empty()) {
-        attach_lyric_to_dynamic(
-            attach_original_lyric(std::move(leftover), orig_pure), processed,
-            getter, setter, true);
+        attach_lyric_to_dynamic(leftover, processed, getter, setter, true);
       }
     } else {
-      attach_lyric_to_dynamic(
-          attach_original_lyric(std::move(fallback_lines), orig_pure),
-          processed, getter, setter, has_primary);
+      attach_lyric_to_dynamic(attached_fallback, processed, getter, setter,
+                              has_primary);
     }
   }
 }
@@ -914,62 +1107,31 @@ parse_lyric_impl(std::string_view original, std::string_view translated,
       result.push_back(std::move(line));
     }
 
+    const bool fallback_trans =
+        trim_str(translated).empty() && !trim_str(dynamic_translated).empty();
+    const bool fallback_roman =
+        trim_str(roman).empty() && !trim_str(dynamic_roman).empty();
     const std::string_view lrc_trans =
-        !trim_str(translated).empty() ? translated : dynamic_translated;
-    const std::string_view lrc_roman =
-        !trim_str(roman).empty() ? roman : dynamic_roman;
+        fallback_trans ? dynamic_translated : translated;
+    const std::string_view lrc_roman = fallback_roman ? dynamic_roman : roman;
 
     const auto pure_trans = parse_pure_lyric(lrc_trans);
-    for (const auto &t : pure_trans) {
-      if (trim_str(t.lyric).empty()) {
-        continue;
-      }
-      auto it =
-          std::find_if(result.begin(), result.end(), [&](const LyricLine &l) {
-            return l.time == t.time && !trim_str(l.original_lyric).empty() &&
-                   l.translated_lyric.empty();
-          });
-      if (it == result.end()) {
-        it = std::find_if(result.begin(), result.end(),
-                          [&](const LyricLine &l) { return l.time == t.time; });
-      }
-      if (it != result.end()) {
-        if (it->translated_lyric.empty()) {
-          it->translated_lyric = t.lyric;
-        } else {
-          it->translated_lyric += " " + t.lyric;
-        }
-      }
-    }
+    attach_lrc_track(
+        pure_trans, result,
+        [](const LyricLine &l) -> const std::string & {
+          return l.translated_lyric;
+        },
+        [](LyricLine &l, std::string val) {
+          l.translated_lyric = std::move(val);
+        },
+        fallback_trans ? 1500 : 0, true);
 
     const auto pure_roman = parse_roman_lines(lrc_roman);
-    for (const auto &r : pure_roman) {
-      if (r.lyric.empty()) {
-        continue;
-      }
-      auto it =
-          std::find_if(result.begin(), result.end(), [&](const LyricLine &l) {
-            return l.time == r.time && !trim_str(l.original_lyric).empty() &&
-                   l.roman_lyric.empty();
-          });
-      if (it == result.end()) {
-        int best_diff = 301;
-        for (auto cand = result.begin(); cand != result.end(); ++cand) {
-          if (!cand->roman_lyric.empty() ||
-              trim_str(cand->original_lyric).empty()) {
-            continue;
-          }
-          const int diff = std::abs(cand->time - r.time);
-          if (diff < best_diff) {
-            best_diff = diff;
-            it = cand;
-          }
-        }
-      }
-      if (it != result.end()) {
-        it->roman_lyric = r.lyric;
-      }
-    }
+    attach_lrc_track(
+        pure_roman, result,
+        [](const LyricLine &l) -> const std::string & { return l.roman_lyric; },
+        [](LyricLine &l, std::string val) { l.roman_lyric = std::move(val); },
+        fallback_roman ? 1500 : 300, false);
 
     std::stable_sort(
         result.begin(), result.end(),
