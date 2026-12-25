@@ -311,9 +311,14 @@ namespace DownloadsPage {
             float statusW = std::min(260.0f, std::max(140.0f, w * 0.3f));
             float statusX = buttonX - 16.0f - statusW;
             float room = std::max(40.0f, statusX - 16.0f - textX);
-            UiSelection::textLine(UiFont::fitEnd(task.song.name, UiFont::MEDIUM, UiWidgets::TEXT_BODY, room), textX,
-                                  y + 12.0f, 20.0f, active ? UiTheme::accentText() : UiTheme::textPrimary(),
-                                  UiFont::MEDIUM, UiWidgets::TEXT_BODY);
+            std::string title = UiFont::fitEnd(task.song.name, UiFont::MEDIUM, UiWidgets::TEXT_BODY, room);
+            UiSelection::textLine(title, textX, y + 12.0f, 20.0f,
+                                  active ? UiTheme::accentText() : UiTheme::textPrimary(), UiFont::MEDIUM,
+                                  UiWidgets::TEXT_BODY);
+            float titleW = UiFont::width(title, UiFont::MEDIUM, UiWidgets::TEXT_BODY);
+            if (title != task.song.name && titleW > 0.0f && !blocked && NewUi::hit(textX, y + 12.0f, titleW, 20.0f)) {
+                Page::tooltip(task.song.name, textX, y + 12.0f, titleW, 20.0f);
+            }
             UiSelection::textLine(UiFont::fitEnd(task.song.artists, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room), textX,
                                   y + 33.0f, 18.0f, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
             std::string status;

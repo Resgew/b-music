@@ -8,9 +8,11 @@
 #include "app/player/AudioPulse.h"
 #include "app/player/Player.h"
 #include "app/system/Config.h"
+#include "app/system/Notices.h"
 #include "app/system/Platform.h"
 #include "app/system/Text.h"
 #include "ui/imgui/menu/MenuItems.h"
+#include "ui/imgui/overlay/UiOverlays.h"
 #include "ui/imgui/panel/Icon.h"
 #include "ui/imgui/screens/account/LoginDialog.h"
 #include "ui/imgui/screens/lyrics/LyricsAppearance.h"
@@ -27,6 +29,7 @@
 #include "ui/imgui/screens/shell/SvgIcon.h"
 
 #include "ui/imgui/panel/NewUi.h"
+#include "ui/imgui/panel/UiCommon.h"
 #include "ui/imgui/panel/UiCursor.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiInput.h"
@@ -35,6 +38,8 @@
 #include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/panel/UiTheme.h"
+
+#include "imgui.h"
 
 #include <algorithm>
 #include <cmath>
@@ -82,6 +87,69 @@ namespace LyricsPage {
         constexpr float ICON_BOX = 30.0f;
         constexpr float ICON_STEP = 32.0f;
         constexpr float LONG_PRESS = 0.5f;
+        constexpr const char* TITLE_MENU = "menu#lyricsTitle";
+        constexpr float TITLE_DRAG_THRESHOLD = 3.0f;
+        constexpr float TITLE_TOUCH_DRAG_THRESHOLD = 10.0f;
+        constexpr float TITLE_SELECT_RADIUS = 0.3f;
+        constexpr float TITLE_SELECT_PAD_X = 0.2f;
+        constexpr float TITLE_SELECT_PAD_Y = 0.07f;
+        constexpr float TITLE_SELECT_ALPHA = 0.2f;
+        constexpr float TITLE_FADE_BAND = 18.0f;
+        constexpr float TITLE_SCROLL_ZONE = 20.0f;
+        constexpr float TITLE_SCROLL_BASE = 180.0f;
+        constexpr float TITLE_SCROLL_GAIN = 4.0f;
+        constexpr float TITLE_SCROLL_MAX_OVER = 160.0f;
+
+        struct TitleSelection {
+            std::string text;
+            bool pressing = false;
+            bool dragging = false;
+            bool multiClick = false;
+            bool hasRange = false;
+            float pressX = 0.0f;
+            float pressY = 0.0f;
+            float threshold = TITLE_DRAG_THRESHOLD;
+            size_t anchor = 0;
+            size_t caret = 0;
+            float scroll = 0.0f;
+            bool hasBounds = false;
+            float bx0 = 0.0f;
+            float by0 = 0.0f;
+            float bx1 = 0.0f;
+            float by1 = 0.0f;
+
+            void clearSelection() {
+                pressing = false;
+                dragging = false;
+                multiClick = false;
+                hasRange = false;
+                anchor = 0;
+                caret = 0;
+                hasBounds = false;
+            }
+
+            void reset() {
+                clearSelection();
+                text.clear();
+                scroll = 0.0f;
+            }
+
+            std::string selectedText() const {
+                if (!hasRange) {
+                    return {};
+                }
+                size_t from = std::min(anchor, caret);
+                size_t to = std::max(anchor, caret);
+                if (to <= from || to > text.size()) {
+                    return {};
+                }
+                return text.substr(from, to - from);
+            }
+
+            bool hitBounds(float mx, float my) const {
+                return hasBounds && mx >= bx0 && mx <= bx1 && my >= by0 && my <= by1;
+            }
+        };
 
         struct Spring {
             float value = 0.0f;
@@ -121,6 +189,8 @@ namespace LyricsPage {
         int coverPreviousPixels = 0;
         float coverMix = 1.0f;
         float heartHold = -1.0f;
+        TitleSelection detailsTitle;
+        TitleSelection dockTitle;
 
         uint32_t white(float alpha) {
             int a = (int) std::lround(std::clamp(alpha, 0.0f, 1.0f) * 255.0f);
@@ -154,6 +224,261 @@ namespace LyricsPage {
 
         float approach(float value, float target, float speed, float dt) {
             return target + (value - target) * std::exp(-speed * dt);
+        }
+
+        float titlePrefixWidth(const std::string& text, size_t bytes, int family, float size) {
+            if (bytes == 0) {
+                return 0.0f;
+            }
+            if (bytes >= text.size()) {
+                return UiFont::width(text, family, size);
+            }
+            return UiFont::width(text.substr(0, bytes), family, size);
+        }
+
+        size_t titleByteOffsetAt(const std::string& text, float localX, int family, float size, bool onGlyph = false) {
+            size_t lo = 0;
+            size_t hi = text.size();
+            while (lo < hi) {
+                size_t mid = (lo + hi) / 2;
+                while (mid > lo && ((unsigned char) text[mid] & 0xC0) == 0x80) {
+                    --mid;
+                }
+                size_t next = mid + 1;
+                while (next < hi && ((unsigned char) text[next] & 0xC0) == 0x80) {
+                    ++next;
+                }
+                float leftW = titlePrefixWidth(text, mid, family, size);
+                float rightW = titlePrefixWidth(text, next, family, size);
+                float edge = onGlyph ? rightW : (leftW + rightW) * 0.5f;
+                if (localX < edge) {
+                    hi = mid;
+                } else {
+                    lo = next;
+                }
+            }
+            return lo;
+        }
+
+        float drawSelectableTitle(TitleSelection& sel, const std::string& fullTitle, float x, float y, float room,
+                                  float h, uint32_t color, int family, float fontSize, bool blocked, float dt) {
+            if (fullTitle.empty() || room <= 0.0f) {
+                sel.reset();
+                return 0.0f;
+            }
+            if (sel.text != fullTitle) {
+                sel.reset();
+                sel.text = fullTitle;
+            }
+            float fullW = UiFont::width(fullTitle, family, fontSize);
+            float shownW = std::min(fullW, room);
+            float maxScroll = std::max(0.0f, fullW - room);
+            sel.scroll = std::clamp(sel.scroll, 0.0f, maxScroll);
+            float padX = fontSize * TITLE_SELECT_PAD_X;
+            float padY = fontSize * TITLE_SELECT_PAD_Y;
+            float radius = std::max(0.0f, fontSize * TITLE_SELECT_RADIUS);
+
+            if (blocked) {
+                sel.clearSelection();
+                if (sel.scroll > 0.0f) {
+                    sel.scroll = approach(sel.scroll, 0.0f, 10.0f, dt);
+                    if (sel.scroll < 0.25f) {
+                        sel.scroll = 0.0f;
+                    }
+                }
+            } else {
+                bool overlayBlock = UiOverlays::blocks(NewUi::mouseX, NewUi::mouseY) ||
+                        NewUi::overlayBlocks(NewUi::mouseX, NewUi::mouseY);
+                bool hitTitle = !overlayBlock && NewUi::hit(x, y, shownW, h);
+                bool hitSel = !overlayBlock && sel.hasRange && sel.hitBounds(NewUi::mouseX, NewUi::mouseY);
+                if ((sel.pressing && NewUi::touchScrolling()) || !UiInput::focused.empty()) {
+                    sel.clearSelection();
+                } else if (NewUi::pendingClick && !overlayBlock && !hitTitle && !hitSel) {
+                    sel.clearSelection();
+                }
+                if ((hitTitle || hitSel) &&
+                    NewUi::press(x - padX, y - padY, shownW + padX * 2.0f, h + padY * 2.0f)) {
+                    float localX = std::clamp(NewUi::mouseX, x, x + room) - (x - sel.scroll);
+                    if (UiInput::shiftDown() && sel.hasRange) {
+                        sel.caret = titleByteOffsetAt(fullTitle, localX, family, fontSize);
+                        sel.hasRange = sel.anchor != sel.caret;
+                        sel.pressing = true;
+                        sel.dragging = true;
+                        sel.multiClick = false;
+                    } else {
+                        int clicks = ImGui::GetMouseClickedCount(ImGuiMouseButton_Left);
+                        sel.pressing = true;
+                        sel.pressX = NewUi::mouseX;
+                        sel.pressY = NewUi::mouseY;
+                        sel.threshold = NewUi::touchDown() ? TITLE_TOUCH_DRAG_THRESHOLD : TITLE_DRAG_THRESHOLD;
+                        if (clicks >= 3) {
+                            sel.anchor = 0;
+                            sel.caret = fullTitle.size();
+                            sel.hasRange = !fullTitle.empty();
+                            sel.multiClick = true;
+                            sel.dragging = false;
+                        } else if (clicks == 2) {
+                            size_t at = titleByteOffsetAt(fullTitle, localX, family, fontSize, true);
+                            auto [from, to] = UiInput::wordRange(fullTitle, Ui::length(fullTitle.substr(0, at)));
+                            sel.anchor = Ui::byteOffset(fullTitle, from);
+                            sel.caret = Ui::byteOffset(fullTitle, to);
+                            sel.hasRange = sel.anchor != sel.caret;
+                            sel.multiClick = true;
+                            sel.dragging = false;
+                            if (sel.hasRange && maxScroll > 0.0f) {
+                                float wordStart = titlePrefixWidth(fullTitle, sel.anchor, family, fontSize);
+                                float wordEnd = titlePrefixWidth(fullTitle, sel.caret, family, fontSize);
+                                if (wordEnd > sel.scroll + room) {
+                                    sel.scroll = std::min(maxScroll, wordEnd - room);
+                                }
+                                if (wordStart < sel.scroll) {
+                                    sel.scroll = std::max(0.0f, wordStart);
+                                }
+                            }
+                        } else {
+                            size_t at = titleByteOffsetAt(fullTitle, localX, family, fontSize);
+                            sel.anchor = sel.caret = at;
+                            sel.hasRange = false;
+                            sel.multiClick = false;
+                            sel.dragging = false;
+                        }
+                    }
+                }
+                if (sel.pressing && NewUi::mouseDown && !sel.multiClick) {
+                    float dist = std::hypot(NewUi::mouseX - sel.pressX, NewUi::mouseY - sel.pressY);
+                    if (!sel.dragging && dist >= sel.threshold) {
+                        sel.dragging = true;
+                        NewUi::cancelClick();
+                    }
+                    if (sel.dragging) {
+                        if (maxScroll > 0.0f) {
+                            float zone = std::min(TITLE_SCROLL_ZONE, room * 0.25f);
+                            if (NewUi::mouseX > x + room) {
+                                float over = std::min(NewUi::mouseX - (x + room), TITLE_SCROLL_MAX_OVER);
+                                sel.scroll = std::min(
+                                        maxScroll, sel.scroll + (TITLE_SCROLL_BASE + over * TITLE_SCROLL_GAIN) * dt);
+                            } else if (zone > 1.0f && NewUi::mouseX > x + room - zone &&
+                                       NewUi::mouseX > sel.pressX && sel.scroll < maxScroll) {
+                                float t = (NewUi::mouseX - (x + room - zone)) / zone;
+                                sel.scroll = std::min(maxScroll, sel.scroll + TITLE_SCROLL_BASE * t * dt);
+                            }
+                            if (NewUi::mouseX < x) {
+                                float over = std::min(x - NewUi::mouseX, TITLE_SCROLL_MAX_OVER);
+                                sel.scroll = std::max(
+                                        0.0f, sel.scroll - (TITLE_SCROLL_BASE + over * TITLE_SCROLL_GAIN) * dt);
+                            } else if (zone > 1.0f && NewUi::mouseX < x + zone && NewUi::mouseX < sel.pressX &&
+                                       sel.scroll > 0.0f) {
+                                float t = (x + zone - NewUi::mouseX) / zone;
+                                sel.scroll = std::max(0.0f, sel.scroll - TITLE_SCROLL_BASE * t * dt);
+                            }
+                        }
+                        float sampleX = std::clamp(NewUi::mouseX, x, x + room);
+                        sel.caret = titleByteOffsetAt(fullTitle, sampleX - (x - sel.scroll), family, fontSize);
+                        sel.hasRange = sel.anchor != sel.caret;
+                    }
+                }
+                if (sel.pressing && (!NewUi::mouseDown || NewUi::pendingRelease)) {
+                    if (sel.dragging) {
+                        float sampleX = std::clamp(NewUi::mouseX, x, x + room);
+                        sel.caret = titleByteOffsetAt(fullTitle, sampleX - (x - sel.scroll), family, fontSize);
+                        sel.hasRange = sel.anchor != sel.caret;
+                    }
+                    if (!sel.hasRange) {
+                        sel.clearSelection();
+                    }
+                    sel.pressing = false;
+                    sel.dragging = false;
+                    sel.multiClick = false;
+                }
+                if ((sel.hasRange || sel.pressing) && NewUi::takeEscape()) {
+                    sel.clearSelection();
+                }
+                if (sel.hasRange && UiInput::focused.empty() && !NewUi::capturingShortcut() && UiInput::ctrlDown() &&
+                    !ImGui::GetIO().KeyAlt && ImGui::IsKeyPressed(ImGuiKey_C, false)) {
+                    std::string value = sel.selectedText();
+                    if (!value.empty()) {
+                        UiInput::setClipboard(value);
+                        Notices::add(Notices::Kind::Done, "已复制选中曲名", 1500);
+                    }
+                }
+                if (sel.dragging || hitTitle || hitSel) {
+                    UiCursor::text();
+                }
+                if (NewUi::rightClick && !overlayBlock) {
+                    if (sel.hasRange && sel.hitBounds(NewUi::mouseX, NewUi::mouseY)) {
+                        std::string copyText = sel.selectedText();
+                        if (!copyText.empty()) {
+                            NewUi::rightClick = false;
+                            NewUi::closeMenu();
+                            NewUi::openMenu(
+                                    TITLE_MENU,
+                                    [copyText] {
+                                        return MenuItems{ActionMenuItem::make("复制", Icon::COPY, [copyText] {
+                                            UiInput::setClipboard(copyText);
+                                            Notices::add(Notices::Kind::Done, "已复制选中曲名", 1500);
+                                        })->keys("Ctrl+C")};
+                                    },
+                                    NewUi::mouseX, NewUi::mouseY, 140.0f);
+                        }
+                    } else if (sel.hasRange) {
+                        sel.clearSelection();
+                    }
+                }
+                if (!sel.hasRange && !sel.pressing && sel.scroll > 0.0f) {
+                    sel.scroll = approach(sel.scroll, 0.0f, 10.0f, dt);
+                    if (sel.scroll < 0.25f) {
+                        sel.scroll = 0.0f;
+                    }
+                }
+            }
+
+            sel.hasBounds = false;
+            if (sel.hasRange) {
+                size_t from = std::min(sel.anchor, sel.caret);
+                size_t to = std::max(sel.anchor, sel.caret);
+                if (to > from) {
+                    float textX = x - sel.scroll;
+                    float x0 = titlePrefixWidth(fullTitle, from, family, fontSize);
+                    float x1 = titlePrefixWidth(fullTitle, to, family, fontSize);
+                    float sx0 = textX + x0 - (from == 0 ? padX : 1.5f);
+                    float sx1 = textX + x1 + (to == fullTitle.size() ? padX : 1.5f);
+                    float drawX0 = std::max(sx0, x - padX);
+                    float drawX1 = std::min(sx1, x + room + padX);
+                    if (drawX1 > drawX0) {
+                        UiRender::Slab slab{drawX0, y - padY, drawX1, y + h + padY};
+                        UiRender::slabs({slab}, radius, white(TITLE_SELECT_ALPHA));
+                        sel.hasBounds = true;
+                        sel.bx0 = drawX0;
+                        sel.by0 = y - padY;
+                        sel.bx1 = drawX1;
+                        sel.by1 = y + h + padY;
+                    }
+                }
+            }
+
+            if (maxScroll > 0.5f) {
+                float fadeBand = std::min(TITLE_FADE_BAND, room * 0.16f);
+                float leftFade = std::clamp(sel.scroll / std::max(1.0f, fadeBand), 0.0f, 1.0f);
+                float rightOver = std::max(0.0f, maxScroll - sel.scroll);
+                float rightFade = std::clamp(rightOver / std::max(1.0f, fadeBand), 0.0f, 1.0f);
+                UiFont::Fade edges;
+                edges.left = x - fadeBand * (1.0f - leftFade);
+                edges.right = x + room + fadeBand * (1.0f - rightFade);
+                edges.top = -10000.0f;
+                edges.bottom = 10000.0f;
+                edges.band = std::max(1.0f, fadeBand);
+                edges.strength = 1.0f;
+                UiRender::scissor(x, y - padY, room, h + padY * 2.0f);
+                UiFont::setFade(edges);
+                UiFont::setSlide(-sel.scroll);
+                UiRender::textLine(fullTitle, x - sel.scroll, y, h, color, family, fontSize);
+                UiFont::setSlide(0.0f);
+                UiFont::clearFade();
+                UiRender::unscissor();
+            } else {
+                UiRender::textLine(fullTitle, x, y, h, color, family, fontSize);
+            }
+            return shownW;
         }
 
         void background(const std::string& url, float w, float h, float radius, float dt) {
@@ -406,14 +731,15 @@ namespace LyricsPage {
             float textTop = top + size + COVER_GAP;
             float room = size - 36.0f - ICON_STEP;
             auto [missing, locked] = MusicRows::copyrightHint(&song);
-            auto title = MusicRows::songTitle(song.name, missing, UiFont::STRONG, TITLE_SIZE, room);
-            UiSelection::textLine(title, left, textTop, TITLE_H, white(locked ? 0.4f : 0.96f), UiFont::STRONG,
-                                  TITLE_SIZE);
-            heart(song, left + size - 14.0f, textTop + TITLE_H * 0.5f, blocked);
-            download(song, left + size - 14.0f - ICON_STEP, textTop + TITLE_H * 0.5f, blocked);
+            std::string fullTitle = MusicRows::songTitle(song.name, missing);
+            drawSelectableTitle(detailsTitle, fullTitle, left, textTop, room, TITLE_H, white(locked ? 0.4f : 0.96f),
+                                UiFont::STRONG, TITLE_SIZE, blocked, dt);
+            bool titleBlock = blocked || detailsTitle.dragging;
+            heart(song, left + size - 14.0f, textTop + TITLE_H * 0.5f, titleBlock);
+            download(song, left + size - 14.0f - ICON_STEP, textTop + TITLE_H * 0.5f, titleBlock);
             if (MusicRows::linked(song.artistIds)) {
                 if (MusicRows::artistLinks("lyrics#artists", song.artistNames, song.artistIds, left, textTop + TITLE_H,
-                                           ARTIST_H, size, ARTIST_SIZE, white(0.6f), white(0.95f), blocked)) {
+                                           ARTIST_H, size, ARTIST_SIZE, white(0.6f), white(0.95f), titleBlock)) {
                     close();
                 }
             } else {
@@ -421,10 +747,10 @@ namespace LyricsPage {
                 UiSelection::textLine(artist, left, textTop + TITLE_H, ARTIST_H, white(0.6f), UiFont::MEDIUM, ARTIST_SIZE);
             }
             float seekY = textTop + TITLE_H + ARTIST_H + SEEK_GAP;
-            drawSeekBarAndGetTimeX(left, seekY, size, blocked);
+            drawSeekBarAndGetTimeX(left, seekY, size, titleBlock);
             float controlsY = seekY + TRACK + TIME_H + CONTROLS_GAP + CONTROLS_H * 0.5f;
-            PlayerBar::controls("lyrics", cx, controlsY, blocked, white(0.72f), white(1.0f));
-            if (!blocked && NewUi::rightClick &&
+            PlayerBar::controls("lyrics", cx, controlsY, titleBlock, white(0.72f), white(1.0f));
+            if (!titleBlock && NewUi::rightClick &&
                 NewUi::hit(cx - CONTROLS_HALF, controlsY - CONTROLS_H * 0.5f, CONTROLS_HALF * 2.0f, CONTROLS_H)) {
                 NewUi::rightClick = false;
             }
@@ -433,7 +759,7 @@ namespace LyricsPage {
                 float textW = UiFont::width(text, UiFont::MEDIUM, TIME_SIZE);
                 float tx = cx - textW * 0.5f;
                 float ty = controlsY + CONTROLS_H * 0.5f + 12.0f;
-                bool hovered = !blocked && NewUi::hit(tx, ty, textW, 18.0f);
+                bool hovered = !titleBlock && NewUi::hit(tx, ty, textW, 18.0f);
                 UiRender::textLine(text, tx, ty, 18.0f, white(hovered ? 0.85f : 0.5f), UiFont::MEDIUM, TIME_SIZE);
                 if (hovered) {
                     UiCursor::hand();
@@ -441,40 +767,40 @@ namespace LyricsPage {
                         NewUi::rightClick = false;
                     }
                 }
-                if (!blocked && NewUi::click(tx, ty, textW, 18.0f)) {
+                if (!titleBlock && NewUi::click(tx, ty, textW, 18.0f)) {
                     Lyrics::retry();
                 }
             }
         }
 
-        void dock(const MusicSearch::Song& song, float w, float h, bool blocked) {
+        void dock(const MusicSearch::Song& song, float w, float h, bool blocked, float dt) {
             float seekY = h - DOCK_SEEK;
             float timeX = drawSeekBarAndGetTimeX(MARGIN, seekY, w - MARGIN * 2.0f, blocked);
             float cy = h - DOCK_ROW;
             float room = std::max(120.0f, w * 0.5f - MARGIN - 150.0f);
             auto [missing, locked] = MusicRows::copyrightHint(&song);
-            auto title =
-                    MusicRows::songTitle(song.name, missing, UiFont::STRONG, DOCK_TITLE, room - 40.0f - ICON_STEP);
-            float titleW = UiFont::width(title, UiFont::STRONG, DOCK_TITLE);
-            UiSelection::textLine(title, MARGIN, cy - 21.0f, 22.0f, white(locked ? 0.4f : 0.96f), UiFont::STRONG,
-                                  DOCK_TITLE);
-            heart(song, MARGIN + titleW + 22.0f, cy - 10.0f, blocked);
-            download(song, MARGIN + titleW + 22.0f + ICON_STEP, cy - 10.0f, blocked);
+            std::string fullTitle = MusicRows::songTitle(song.name, missing);
+            float titleRoom = std::max(0.0f, room - 40.0f - ICON_STEP);
+            float titleW = drawSelectableTitle(dockTitle, fullTitle, MARGIN, cy - 21.0f, titleRoom, 22.0f,
+                                               white(locked ? 0.4f : 0.96f), UiFont::STRONG, DOCK_TITLE, blocked, dt);
+            bool titleBlock = blocked || dockTitle.dragging;
+            heart(song, MARGIN + titleW + 22.0f, cy - 10.0f, titleBlock);
+            download(song, MARGIN + titleW + 22.0f + ICON_STEP, cy - 10.0f, titleBlock);
             if (MusicRows::linked(song.artistIds)) {
                 if (MusicRows::artistLinks("lyrics#dockArtists", song.artistNames, song.artistIds, MARGIN, cy + 1.0f,
-                                           20.0f, room, DOCK_ARTIST, white(0.6f), white(0.95f), blocked)) {
+                                           20.0f, room, DOCK_ARTIST, white(0.6f), white(0.95f), titleBlock)) {
                     close();
                 }
             } else {
                 std::string artist = UiFont::fitEnd(song.artists, UiFont::MEDIUM, DOCK_ARTIST, room);
                 UiSelection::textLine(artist, MARGIN, cy + 1.0f, 20.0f, white(0.6f), UiFont::MEDIUM, DOCK_ARTIST);
             }
-            PlayerBar::controls("lyrics", w * 0.5f, cy, blocked, white(0.72f), white(1.0f));
-            if (!blocked && NewUi::rightClick &&
+            PlayerBar::controls("lyrics", w * 0.5f, cy, titleBlock, white(0.72f), white(1.0f));
+            if (!titleBlock && NewUi::rightClick &&
                 NewUi::hit(w * 0.5f - CONTROLS_HALF, cy - CONTROLS_H * 0.5f, CONTROLS_HALF * 2.0f, CONTROLS_H)) {
                 NewUi::rightClick = false;
             }
-            LyricsView::railRow(w - MARGIN + 6.0f, cy, timeX, blocked);
+            LyricsView::railRow(w - MARGIN + 6.0f, cy, timeX, titleBlock);
         }
 
         float detailsHeight(float size) {
@@ -500,6 +826,8 @@ namespace LyricsPage {
 
     void close() {
         wanted = false;
+        detailsTitle.reset();
+        dockTitle.reset();
         NewUi::closeMenu();
     }
 
@@ -663,23 +991,28 @@ namespace LyricsPage {
             UiRender::alphaMul = pageAlpha * (1.0f - eased);
             details(*song, cx, top, size, blocked || eased > 0.5f, dt);
             UiRender::alphaMul = pageAlpha;
+        } else {
+            detailsTitle.clearSelection();
         }
         if (eased > 0.001f) {
             UiRender::alphaMul = pageAlpha * eased;
-            dock(*song, w, h, blocked || eased < 0.5f);
+            dock(*song, w, h, blocked || eased < 0.5f, dt);
             UiRender::alphaMul = pageAlpha;
+        } else {
+            dockTitle.clearSelection();
         }
 
+        bool titleDragging = detailsTitle.dragging || dockTitle.dragging;
         float viewY = MainWindow::TITLE_HEIGHT + 6.0f;
         float viewX = (leftW + 28.0f) + (MARGIN - (leftW + 28.0f)) * eased;
         float viewRightMargin = RAIL_MARGIN + (MARGIN - RAIL_MARGIN) * eased;
         float viewW = w - viewX - viewRightMargin;
         float viewH = h - viewY - 26.0f - (DOCK_SEEK - 10.0f) * eased;
         if (split > 0.01f) {
-            LyricsView::draw(viewX, viewY, viewW, viewH, split, blocked);
+            LyricsView::draw(viewX, viewY, viewW, viewH, split, blocked || titleDragging);
         }
-        closeButton(blocked);
-        appearanceButton(blocked);
+        closeButton(blocked || titleDragging);
+        appearanceButton(blocked || titleDragging);
         if (!blocked && !transitioning && !seekDrag.active && NewUi::rightClick &&
             NewUi::hit(0.0f, MainWindow::TITLE_HEIGHT, w, h - MainWindow::TITLE_HEIGHT)) {
             NewUi::rightClick = false;

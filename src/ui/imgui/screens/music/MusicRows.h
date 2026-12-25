@@ -110,7 +110,7 @@ namespace MusicRows {
     std::string songTitle(const std::string& name, bool missing);
     std::string songTitle(const std::string& name, bool missing, int font, float size, float width);
     float queueTitle(const MusicSearch::Song& song, bool missing, float x, float y, float h, float room, int font,
-                     uint32_t ink);
+                     uint32_t ink, bool blocked = false);
     std::string clock(std::int64_t ms);
     std::string amount(std::int64_t value);
     std::string day(std::int64_t ms);
@@ -124,7 +124,7 @@ namespace MusicRows {
     void prefetch(const std::string& url);
     uint32_t coverTint(const std::string& url, float size);
     float marked(const std::string& text, const std::string& highlight, float x, float y, float h, float room,
-                 float size, uint32_t ink, int family, bool selectable = false);
+                 float size, uint32_t ink, int family, bool selectable = false, bool* truncated = nullptr);
     bool heartButton(const std::string& id, bool liked, float cx, float cy, float size, bool blocked,
                      const std::string& note = std::string(), const std::string& count = std::string());
     bool commentButton(const std::string& id, float cx, float cy, float size, bool blocked, const std::string& count);

@@ -273,11 +273,15 @@ namespace MusicRows {
     }
 
     float queueTitle(const MusicSearch::Song& song, bool missing, float x, float y, float h, float room, int font,
-                     uint32_t ink) {
+                     uint32_t ink, bool blocked) {
         float vipW = vipSpace(song, missing, room);
         auto title = songTitle(song.name, missing, font, UiWidgets::TEXT_CONTROL, room - vipW);
         UiRender::textLine(title, x, y, h, ink, font, UiWidgets::TEXT_CONTROL);
         float titleW = UiFont::width(title, font, UiWidgets::TEXT_CONTROL);
+        if (!blocked && !song.name.empty() && titleW > 0.0f && title != songTitle(song.name, missing) &&
+            NewUi::hit(x, y, titleW, h)) {
+            Page::tooltip(song.name, x, y, titleW, h);
+        }
         if (vipW > 0.0f) {
             crown(x + titleW + TAG_GAP, y + h * 0.5f);
         }
@@ -352,11 +356,17 @@ namespace MusicRows {
     }
 
     float marked(const std::string& text, const std::string& highlight, float x, float y, float h, float room,
-                 float size, uint32_t ink, int family, bool selectable) {
+                 float size, uint32_t ink, int family, bool selectable, bool* truncated) {
+        if (truncated != nullptr) {
+            *truncated = false;
+        }
         if (room <= 4.0f || text.empty()) {
             return 0.0f;
         }
         std::string shown = UiFont::fitEnd(text, family, size, room);
+        if (truncated != nullptr) {
+            *truncated = shown != text;
+        }
         if (selectable) {
             UiSelection::span(shown, x, y, h, family, size);
         }
@@ -769,8 +779,12 @@ namespace MusicRows {
                 tagW > 0.0f && limit - textX >= MIN_TITLE + lockW + vipW + TAG_GAP + tagW ? TAG_GAP + tagW : 0.0f;
         float textLimit = limit - vipW - badgeReserve;
         uint32_t titleInk = locked ? UiTheme::textFaint() : active ? UiTheme::accentText() : UiTheme::textPrimary();
+        bool titleTruncated = false;
         float titleW = marked(item.title, highlight, textX, titleY, 20.0f, textLimit - textX - lockW,
-                              UiWidgets::TEXT_BODY, titleInk, UiFont::MEDIUM);
+                              UiWidgets::TEXT_BODY, titleInk, UiFont::MEDIUM, false, &titleTruncated);
+        if (titleTruncated && titleW > 0.0f && !blocked && NewUi::hit(textX, titleY, titleW, 20.0f)) {
+            Page::tooltip(item.title, textX, titleY, titleW, 20.0f);
+        }
         float tagX = textX + titleW + TAG_GAP;
         if (missing && tagX + lockW - TAG_GAP <= textLimit + 0.5f) {
             tagX += Page::tag(lockLabel, tagX, titleY + 10.0f - Page::ROW_H * 0.5f, UiTheme::surfaceRaised(),

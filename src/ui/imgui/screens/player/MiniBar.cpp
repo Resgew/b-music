@@ -427,7 +427,7 @@ namespace MiniBar {
             float room = std::max(0.0f, w - 16.0f - lengthW - 12.0f - textX);
             int font = current ? UiFont::BOLD : UiFont::MEDIUM;
             auto ink = locked ? UiTheme::textFaint() : UiTheme::textPrimary();
-            float nameW = MusicRows::queueTitle(song, missing, textX, y, ROW_H, room, font, ink);
+            float nameW = MusicRows::queueTitle(song, missing, textX, y, ROW_H, room, font, ink, !hovered);
             float artistRoom = room - nameW - 8.0f;
             if (artistRoom > 24.0f && !song.artists.empty()) {
                 UiRender::textLine(UiFont::fitEnd(song.artists, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, artistRoom),

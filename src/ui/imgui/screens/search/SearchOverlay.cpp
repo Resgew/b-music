@@ -182,6 +182,7 @@ namespace SearchOverlay {
         };
 
         bool row(const Row& item, int index, int count, float x, float y, float w, bool blocked) {
+            bool rowBlocked = blocked;
             if (item.copyright.locked && !blocked && NewUi::hit(x, y, w, ROW_H)) {
                 Page::tooltip("无版权", x, y, w, ROW_H);
             }
@@ -207,7 +208,14 @@ namespace SearchOverlay {
                                               UiWidgets::TEXT_CONTROL, room);
             auto ink = item.copyright.locked ? UiTheme::textFaint() : UiTheme::textPrimary();
             UiRender::textLine(title, x + TEXT_X, titleY, titleH, ink, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
-            float noteX = x + TEXT_X + UiFont::width(title, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) + 6.0f;
+            float titleW = UiFont::width(title, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
+            if (!rowBlocked && !item.title.empty() && titleW > 0.0f &&
+                title != MusicRows::songTitle(item.title, item.copyright.missing) &&
+                NewUi::hit(x + TEXT_X, titleY, titleW, titleH)) {
+                Page::tooltip(item.copyright.locked ? MusicRows::songTitle(item.title, true) : item.title, x + TEXT_X,
+                              titleY, titleW, titleH);
+            }
+            float noteX = x + TEXT_X + titleW + 6.0f;
             float textEnd = x + TEXT_X + room;
             if (!item.note.empty() && noteX + 12.0f < textEnd) {
                 UiRender::textLine(UiFont::fitEnd(item.note, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, textEnd - noteX),
