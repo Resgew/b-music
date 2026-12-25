@@ -44,6 +44,10 @@ namespace Lyrics {
             Applied applied = Applied::None;
             bool ncmDone = false;
             bool ncmFailed = false;
+            bool ncmHasRaw = false;
+            bool ncmParsedFallbackMismatch = false;
+            bool ncmParsedPreferLine = false;
+            b_music_base_ncm::LyricResult ncmRaw;
             std::vector<b_music_base_ncm::LyricLine> ncm;
             std::string ncmLyricUser;
             std::string ncmTransUser;
@@ -63,6 +67,7 @@ namespace Lyrics {
         };
 
         struct NcmPayload {
+            b_music_base_ncm::LyricResult raw;
             std::vector<b_music_base_ncm::LyricLine> lines;
             std::string lyricUser;
             std::string transUser;
@@ -84,6 +89,8 @@ namespace Lyrics {
         unsigned revisionCount = 0;
         int priorityState = -1;
         int scriptState = -1;
+        int fallbackMismatchedState = -1;
+        int preferLineState = -1;
         bool translationLangLoaded = false;
         std::string translationLangState;
         constexpr const char* DEFAULT_TRANSLATION_LANG = "zh-Hans";
@@ -997,6 +1004,28 @@ namespace Lyrics {
             }
         }
 
+        b_music_base_ncm::lyric::ParseOptions ncmParseOptions() {
+            b_music_base_ncm::lyric::ParseOptions opts;
+            opts.fallback_mismatched_dynamic_lines = fallbackMismatchedDynamic();
+            opts.prefer_line_lyrics = preferLineLyrics();
+            return opts;
+        }
+
+        void ensureNcmParsed(Sources& found) {
+            if (!found.ncmHasRaw) {
+                return;
+            }
+            const auto opts = ncmParseOptions();
+            if (found.ncmParsedFallbackMismatch == opts.fallback_mismatched_dynamic_lines &&
+                found.ncmParsedPreferLine == opts.prefer_line_lyrics) {
+                return;
+            }
+            found.ncm = b_music_base_ncm::lyric::parse_lyric(found.ncmRaw, opts);
+            found.ncmParsedFallbackMismatch = opts.fallback_mismatched_dynamic_lines;
+            found.ncmParsedPreferLine = opts.prefer_line_lyrics;
+            found.applied = Applied::None;
+        }
+
         void appendMetaLine(Entry& entry, const std::string& label, const std::string& value) {
             std::string text = trim(value);
             if (text.empty()) {
@@ -1032,6 +1061,7 @@ namespace Lyrics {
             }
             Sources& found = source->second;
             ensureTtmlLanguage(id, found);
+            ensureNcmParsed(found);
             unsigned used = target->second.used;
             Applied plan = Applied::None;
             Entry next;
@@ -1274,6 +1304,56 @@ namespace Lyrics {
         return source == sources.end() ? std::vector<std::string>{} : source->second.ttmlLanguages;
     }
 
+    bool fallbackMismatchedDynamic() {
+        if (fallbackMismatchedState < 0) {
+            fallbackMismatchedState = Config::data().value("lyricFallbackMismatchedDynamic", false) ? 1 : 0;
+        }
+        return fallbackMismatchedState != 0;
+    }
+
+    void setFallbackMismatchedDynamic(bool value) {
+        if (fallbackMismatchedDynamic() == value) {
+            return;
+        }
+        fallbackMismatchedState = value ? 1 : 0;
+        Config::data()["lyricFallbackMismatchedDynamic"] = value;
+        Config::save();
+        for (auto& [id, source] : sources) {
+            if (id == current) {
+                ensureNcmParsed(source);
+                source.applied = Applied::None;
+                settle(id);
+            } else {
+                source.applied = Applied::None;
+            }
+        }
+    }
+
+    bool preferLineLyrics() {
+        if (preferLineState < 0) {
+            preferLineState = Config::data().value("lyricPreferLine", false) ? 1 : 0;
+        }
+        return preferLineState != 0;
+    }
+
+    void setPreferLineLyrics(bool value) {
+        if (preferLineLyrics() == value) {
+            return;
+        }
+        preferLineState = value ? 1 : 0;
+        Config::data()["lyricPreferLine"] = value;
+        Config::save();
+        for (auto& [id, source] : sources) {
+            if (id == current) {
+                ensureNcmParsed(source);
+                source.applied = Applied::None;
+                settle(id);
+            } else {
+                source.applied = Applied::None;
+            }
+        }
+    }
+
     std::string translationLanguageLabel(const std::string& code) {
         if (code.empty()) {
             return "简体中文";
@@ -1353,6 +1433,7 @@ namespace Lyrics {
             auto source = sources.find(id);
             if (source != sources.end()) {
                 ensureTtmlLanguage(id, source->second);
+                ensureNcmParsed(source->second);
                 if (source->second.applied == Applied::None &&
                     (source->second.ncmDone || source->second.ttmlDone)) {
                     settle(id);
@@ -1368,19 +1449,21 @@ namespace Lyrics {
         entry.used = ++clock;
         sources[id] = Sources();
         prune();
+        const auto parseOpts = ncmParseOptions();
         MusicApi::request<NcmPayload>(
-                [id](MusicApi::Client& client) -> MusicApi::Result<NcmPayload> {
+                [id, parseOpts](MusicApi::Client& client) -> MusicApi::Result<NcmPayload> {
                     auto raw = client.get_lyric(id);
                     if (!raw) {
                         return raw.error();
                     }
                     NcmPayload payload;
-                    payload.lines = b_music_base_ncm::lyric::parse_lyric(*raw);
-                    payload.lyricUser = std::move(raw->lyric_user);
-                    payload.transUser = std::move(raw->trans_user);
+                    payload.lines = b_music_base_ncm::lyric::parse_lyric(*raw, parseOpts);
+                    payload.lyricUser = raw->lyric_user;
+                    payload.transUser = raw->trans_user;
+                    payload.raw = std::move(*raw);
                     return payload;
                 },
-                [id](MusicApi::Result<NcmPayload> result) {
+                [id, parseOpts](MusicApi::Result<NcmPayload> result) {
                     auto source = sources.find(id);
                     if (source == sources.end()) {
                         return;
@@ -1388,6 +1471,10 @@ namespace Lyrics {
                     source->second.ncmDone = true;
                     source->second.ncmFailed = !result;
                     if (result) {
+                        source->second.ncmRaw = std::move(result->raw);
+                        source->second.ncmHasRaw = true;
+                        source->second.ncmParsedFallbackMismatch = parseOpts.fallback_mismatched_dynamic_lines;
+                        source->second.ncmParsedPreferLine = parseOpts.prefer_line_lyrics;
                         source->second.ncm = std::move(result->lines);
                         source->second.ncmLyricUser = std::move(result->lyricUser);
                         source->second.ncmTransUser = std::move(result->transUser);

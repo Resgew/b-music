@@ -354,6 +354,16 @@ namespace SettingsScreen::detail {
                                                   {Lyrics::Priority::Ncm, "网易云歌词"}});
                                      },
                                      "来源 AMLL TTML 网易云 优先级 priority source"),
+                             Row::toggle(
+                                     "settings#lyricFallbackMismatchedDynamic", "逐字歌词异常时按行回退",
+                                     [] { return Lyrics::fallbackMismatchedDynamic(); },
+                                     [](bool on) { Lyrics::setFallbackMismatchedDynamic(on); },
+                                     "逐字 异常 省略 偏差 回退 校正 纠错 网易云 yrc lrc fallback mismatch"),
+                             Row::toggle(
+                                     "settings#lyricPreferLine", "网易云优先使用逐行歌词",
+                                     [] { return Lyrics::preferLineLyrics(); },
+                                     [](bool on) { Lyrics::setPreferLineLyrics(on); },
+                                     "逐行 逐字 整首 回退 网易云 普通歌词 yrc lrc line prefer"),
                              Row::select(
                                      "settings#lyricScript", "歌词简繁转换",
                                      [] {

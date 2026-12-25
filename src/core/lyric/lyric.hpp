@@ -19,13 +19,18 @@ std::vector<LyricPureLine> parse_unsynced_lyrics(std::string_view lyric_text);
 std::vector<LyricLine> parse_pure_dynamic_lyric(std::string_view lyric_text);
 std::vector<LyricLine> process_lyric(std::vector<LyricLine> lines);
 
-std::vector<LyricLine> parse_lyric(std::string_view original,
-                                   std::string_view translated = {},
-                                   std::string_view roman = {},
-                                   std::string_view dynamic = {},
-                                   int approx_lines = 0);
+struct ParseOptions {
+  bool fallback_mismatched_dynamic_lines = false;
+  bool prefer_line_lyrics = false;
+};
 
-std::vector<LyricLine> parse_lyric(const LyricResult &result);
+std::vector<LyricLine>
+parse_lyric(std::string_view original, std::string_view translated = {},
+            std::string_view roman = {}, std::string_view dynamic = {},
+            int approx_lines = 0, ParseOptions options = {});
+
+std::vector<LyricLine> parse_lyric(const LyricResult &result,
+                                   ParseOptions options = {});
 
 const LyricLine *find_lyric_line_at(std::span<const LyricLine> lines,
                                     double time_ms) noexcept;

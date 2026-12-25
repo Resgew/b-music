@@ -50,6 +50,10 @@ namespace Lyrics {
     void setScript(Script value);
     std::string translationLanguage();
     void setTranslationLanguage(const std::string& value);
+    bool fallbackMismatchedDynamic();
+    void setFallbackMismatchedDynamic(bool value);
+    bool preferLineLyrics();
+    void setPreferLineLyrics(bool value);
     std::vector<std::string> translationLanguages();
     std::string translationLanguageLabel(const std::string& code);
     void poll();

@@ -1089,12 +1089,307 @@ void attach_dynamic_track(std::string_view primary_dynamic,
   }
 }
 
+std::string normalize_for_consistency(std::string_view text) {
+  const std::string replaced = replace_chinese_symbols_to_english(text);
+  std::string out;
+  out.reserve(replaced.size());
+  for (char32_t cp : utf8_to_codepoints(replaced)) {
+    if (cp >= 0xFF01U && cp <= 0xFF5EU) {
+      cp -= 0xFEE0U;
+    }
+    if (cp <= 0x20U || cp == 0x3000U || is_punct_or_symbol_cp(cp)) {
+      continue;
+    }
+    if (cp >= 'A' && cp <= 'Z') {
+      cp = cp - 'A' + 'a';
+    }
+    append_utf8(out, cp);
+  }
+  return out;
+}
+
+std::string strip_parenthetical_notes(std::string_view text) {
+  std::string out;
+  out.reserve(text.size());
+  int depth = 0;
+  for (char32_t cp : utf8_to_codepoints(text)) {
+    if (cp == '(' || cp == 0xFF08U) {
+      ++depth;
+      continue;
+    }
+    if (cp == ')' || cp == 0xFF09U) {
+      if (depth > 0) {
+        --depth;
+      }
+      continue;
+    }
+    if (depth == 0) {
+      append_utf8(out, cp);
+    }
+  }
+  return out;
+}
+
+int count_ellipsis_marks(std::string_view text) {
+  const auto cps = utf8_to_codepoints(text);
+  int count = 0;
+  std::size_t i = 0;
+  while (i < cps.size()) {
+    const char32_t cp = cps[i];
+    if (cp == 0x2026U || cp == 0x22EFU) {
+      ++count;
+      while (i < cps.size() && (cps[i] == 0x2026U || cps[i] == 0x22EFU)) {
+        ++i;
+      }
+      continue;
+    }
+    if (cp == 0x30FBU || cp == 0x00B7U) {
+      std::size_t j = i;
+      while (j < cps.size() && (cps[j] == 0x30FBU || cps[j] == 0x00B7U)) {
+        ++j;
+      }
+      if (j - i >= 2) {
+        ++count;
+      }
+      i = j;
+      continue;
+    }
+    if (cp == '.') {
+      std::size_t j = i;
+      std::size_t dots = 0;
+      while (j < cps.size()) {
+        if (cps[j] == '.') {
+          ++dots;
+          ++j;
+          if (j + 1 < cps.size() && cps[j] == ' ' && cps[j + 1] == '.') {
+            ++j;
+          }
+        } else {
+          break;
+        }
+      }
+      if (dots >= 3) {
+        ++count;
+      }
+      i = j;
+      continue;
+    }
+    ++i;
+  }
+  return count;
+}
+
+std::size_t common_prefix_codepoints(std::string_view a, std::string_view b) {
+  const auto ca = utf8_to_codepoints(a);
+  const auto cb = utf8_to_codepoints(b);
+  const std::size_t limit = std::min(ca.size(), cb.size());
+  std::size_t n = 0;
+  while (n < limit && ca[n] == cb[n]) {
+    ++n;
+  }
+  return n;
+}
+
+bool is_json_credit_line(std::string_view text) {
+  const std::string trimmed = trim_str(text);
+  if (trimmed.empty() || trimmed.front() != '{') {
+    return false;
+  }
+  return trimmed.find("\"tx\"") != std::string::npos || trimmed.back() == '}';
+}
+
+void fallback_mismatched_dynamic_lines(
+    const std::vector<LyricPureLine> &orig_pure,
+    const std::vector<LyricPureLine> &roman_pure,
+    std::vector<LyricLine> &processed) {
+  std::vector<std::size_t> lrc_indices;
+  lrc_indices.reserve(orig_pure.size());
+  for (std::size_t i = 0; i < orig_pure.size(); ++i) {
+    if (!trim_str(orig_pure[i].lyric).empty() &&
+        !is_json_credit_line(orig_pure[i].lyric)) {
+      lrc_indices.push_back(i);
+    }
+  }
+  if (lrc_indices.empty() || processed.empty()) {
+    return;
+  }
+
+  std::vector<std::string> norm_y_vec(processed.size());
+  std::vector<int> ell_y_vec(processed.size(), 0);
+  for (std::size_t yi = 0; yi < processed.size(); ++yi) {
+    if (!trim_str(processed[yi].original_lyric).empty()) {
+      norm_y_vec[yi] = normalize_for_consistency(
+          strip_parenthetical_notes(processed[yi].original_lyric));
+      ell_y_vec[yi] = count_ellipsis_marks(processed[yi].original_lyric);
+    }
+  }
+
+  std::vector<std::string> norm_l_vec(lrc_indices.size());
+  std::vector<int> ell_l_vec(lrc_indices.size(), 0);
+  for (std::size_t lp = 0; lp < lrc_indices.size(); ++lp) {
+    const auto &text = orig_pure[lrc_indices[lp]].lyric;
+    norm_l_vec[lp] = normalize_for_consistency(strip_parenthetical_notes(text));
+    ell_l_vec[lp] = count_ellipsis_marks(text);
+  }
+
+  struct LockPair {
+    double dist = 0.0;
+    int dt = 0;
+    std::size_t y_idx = 0;
+    std::size_t l_pos = 0;
+  };
+  std::vector<LockPair> lock_pairs;
+  for (std::size_t yi = 0; yi < processed.size(); ++yi) {
+    if (trim_str(processed[yi].original_lyric).empty() ||
+        norm_y_vec[yi].empty()) {
+      continue;
+    }
+    for (std::size_t lp = 0; lp < lrc_indices.size(); ++lp) {
+      if (norm_l_vec[lp].empty()) {
+        continue;
+      }
+      const int dt =
+          std::abs(processed[yi].time - orig_pure[lrc_indices[lp]].time);
+      if (dt > 5000) {
+        continue;
+      }
+      if (ell_y_vec[yi] > ell_l_vec[lp]) {
+        continue;
+      }
+      int sim = 0;
+      const double dist =
+          normalized_distance(norm_y_vec[yi], norm_l_vec[lp], sim);
+      if (dist <= 0.15) {
+        lock_pairs.push_back({dist, dt, yi, lp});
+      }
+    }
+  }
+
+  std::stable_sort(lock_pairs.begin(), lock_pairs.end(),
+                   [](const LockPair &a, const LockPair &b) {
+                     return std::tie(a.dist, a.dt, a.y_idx, a.l_pos) <
+                            std::tie(b.dist, b.dt, b.y_idx, b.l_pos);
+                   });
+
+  std::vector<int> y_matched(processed.size(), -1);
+  std::vector<bool> l_used(lrc_indices.size(), false);
+  for (const auto &p : lock_pairs) {
+    if (y_matched[p.y_idx] >= 0 || l_used[p.l_pos]) {
+      continue;
+    }
+    y_matched[p.y_idx] = static_cast<int>(p.l_pos);
+    l_used[p.l_pos] = true;
+  }
+
+  struct FallbackPair {
+    bool ellipsis_anomaly = false;
+    int dt = 0;
+    double dist = 0.0;
+    std::size_t y_idx = 0;
+    std::size_t l_pos = 0;
+  };
+  std::vector<FallbackPair> fb_pairs;
+  for (std::size_t yi = 0; yi < processed.size(); ++yi) {
+    if (y_matched[yi] >= 0 || trim_str(processed[yi].original_lyric).empty()) {
+      continue;
+    }
+    int lo_l = -1;
+    for (std::size_t left = yi; left > 0; --left) {
+      if (y_matched[left - 1] >= 0) {
+        lo_l = y_matched[left - 1];
+        break;
+      }
+    }
+    int hi_l = static_cast<int>(lrc_indices.size());
+    for (std::size_t right = yi + 1; right < processed.size(); ++right) {
+      if (y_matched[right] >= 0) {
+        hi_l = y_matched[right];
+        break;
+      }
+    }
+    for (int lp_i = lo_l + 1; lp_i < hi_l; ++lp_i) {
+      const std::size_t lp = static_cast<std::size_t>(lp_i);
+      if (l_used[lp]) {
+        continue;
+      }
+      const int dt =
+          std::abs(processed[yi].time - orig_pure[lrc_indices[lp]].time);
+      if (dt > 2000) {
+        continue;
+      }
+      const bool ellipsis_anomaly = (ell_y_vec[yi] > ell_l_vec[lp]);
+      const bool has_norm = !norm_y_vec[yi].empty() && !norm_l_vec[lp].empty();
+      double dist = 1.0;
+      std::size_t prefix_cp = 0;
+      if (has_norm) {
+        int sim = 0;
+        dist = normalized_distance(norm_y_vec[yi], norm_l_vec[lp], sim);
+        prefix_cp = common_prefix_codepoints(norm_y_vec[yi], norm_l_vec[lp]);
+      }
+      const bool ellipsis_match =
+          ellipsis_anomaly && (prefix_cp >= 3 || dist <= 0.75);
+      const bool divergence_match = has_norm && dist >= 0.25 && dist <= 0.65 &&
+                                    (prefix_cp >= 4 || dt <= 500);
+      if (ellipsis_match || divergence_match) {
+        fb_pairs.push_back({ellipsis_anomaly, dt, dist, yi, lp});
+      }
+    }
+  }
+
+  std::stable_sort(fb_pairs.begin(), fb_pairs.end(),
+                   [](const FallbackPair &a, const FallbackPair &b) {
+                     const bool a_non_ell = !a.ellipsis_anomaly;
+                     const bool b_non_ell = !b.ellipsis_anomaly;
+                     return std::tie(a_non_ell, a.dt, a.dist, a.y_idx,
+                                     a.l_pos) <
+                            std::tie(b_non_ell, b.dt, b.dist, b.y_idx, b.l_pos);
+                   });
+
+  std::vector<bool> y_done(processed.size(), false);
+  for (const auto &p : fb_pairs) {
+    if (y_done[p.y_idx] || l_used[p.l_pos]) {
+      continue;
+    }
+    y_done[p.y_idx] = true;
+    l_used[p.l_pos] = true;
+    auto &line = processed[p.y_idx];
+    const auto &lrc = orig_pure[lrc_indices[p.l_pos]];
+    line.original_lyric = lrc.lyric;
+    line.raw_lyric = lrc.lyric;
+    line.dynamic_lyric.clear();
+
+    if (!roman_pure.empty()) {
+      const LyricPureLine *best_roman = nullptr;
+      int best_diff = 251;
+      for (const auto &r : roman_pure) {
+        if (trim_str(r.lyric).empty()) {
+          continue;
+        }
+        const int diff = std::abs(r.time - lrc.time);
+        if (diff <= 250 && diff < best_diff) {
+          best_diff = diff;
+          best_roman = &r;
+        }
+      }
+      if (best_roman != nullptr) {
+        if (line.roman_lyric.empty() ||
+            count_ellipsis_marks(line.roman_lyric) >
+                count_ellipsis_marks(best_roman->lyric) ||
+            p.dist >= 0.25) {
+          line.roman_lyric = best_roman->lyric;
+        }
+      }
+    }
+  }
+}
+
 std::vector<LyricLine>
 parse_lyric_impl(std::string_view original, std::string_view translated,
                  std::string_view dynamic_translated, std::string_view roman,
                  std::string_view dynamic_roman, std::string_view dynamic,
-                 int approx_lines) {
-  if (trim_str(dynamic).empty()) {
+                 int approx_lines, ParseOptions options) {
+  if (trim_str(dynamic).empty() ||
+      (options.prefer_line_lyrics && !trim_str(original).empty())) {
     const auto pure_orig = parse_pure_lyric(original);
     std::vector<LyricLine> result;
     result.reserve(pure_orig.size());
@@ -1157,7 +1452,7 @@ parse_lyric_impl(std::string_view original, std::string_view translated,
        static_cast<double>(approx_lines - static_cast<int>(processed.size())) >
            static_cast<double>(approx_lines) * 0.7)) {
     return parse_lyric_impl(original, translated, dynamic_translated, roman,
-                            dynamic_roman, {}, 0);
+                            dynamic_roman, {}, 0, options);
   }
 
   const auto orig_pure = parse_pure_lyric(original);
@@ -1191,6 +1486,11 @@ parse_lyric_impl(std::string_view original, std::string_view translated,
       [](const LyricLine &l) -> const std::string & { return l.raw_lyric; },
       [](LyricLine &l, std::string val) { l.raw_lyric = std::move(val); },
       false);
+
+  if (options.fallback_mismatched_dynamic_lines) {
+    const auto roma_pure = parse_roman_lines(roman);
+    fallback_mismatched_dynamic_lines(orig_pure, roma_pure, processed);
+  }
 
   for (std::size_t i = 0; i + 1 < processed.size(); ++i) {
     auto &cur = processed[i];
@@ -1302,15 +1602,18 @@ parse_lyric_impl(std::string_view original, std::string_view translated,
 std::vector<LyricLine> parse_lyric(std::string_view original,
                                    std::string_view translated,
                                    std::string_view roman,
-                                   std::string_view dynamic, int approx_lines) {
+                                   std::string_view dynamic, int approx_lines,
+                                   ParseOptions options) {
   return parse_lyric_impl(original, translated, {}, roman, {}, dynamic,
-                          approx_lines);
+                          approx_lines, options);
 }
 
-std::vector<LyricLine> parse_lyric(const LyricResult &result) {
-  return parse_lyric_impl(
-      result.original, result.translation, result.dynamic_translation,
-      result.roma, result.dynamic_roma, result.dynamic, result.approx_lines);
+std::vector<LyricLine> parse_lyric(const LyricResult &result,
+                                   ParseOptions options) {
+  return parse_lyric_impl(result.original, result.translation,
+                          result.dynamic_translation, result.roma,
+                          result.dynamic_roma, result.dynamic,
+                          result.approx_lines, options);
 }
 
 const LyricLine *find_lyric_line_at(std::span<const LyricLine> lines,
