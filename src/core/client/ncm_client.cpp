@@ -1270,20 +1270,20 @@ Result<LyricResult> CloudMusicClient::get_lyric(std::int64_t id) {
     out.trans_user = j_str(doc["transUser"], "nickname");
   }
 
-  if (doc.contains("ytlrc") && doc["ytlrc"].is_object() &&
-      !j_str(doc["ytlrc"], "lyric").empty()) {
-    out.translation = j_str(doc["ytlrc"], "lyric");
-  } else if (doc.contains("ttlrc") && doc["ttlrc"].is_object() &&
-             !j_str(doc["ttlrc"], "lyric").empty()) {
+  if (doc.contains("ytlrc") && doc["ytlrc"].is_object()) {
+    out.dynamic_translation = j_str(doc["ytlrc"], "lyric");
+  }
+  if (doc.contains("ttlrc") && doc["ttlrc"].is_object() &&
+      !j_str(doc["ttlrc"], "lyric").empty()) {
     out.translation = j_str(doc["ttlrc"], "lyric");
   } else if (doc.contains("tlyric") && doc["tlyric"].is_object()) {
     out.translation = j_str(doc["tlyric"], "lyric");
   }
 
-  if (doc.contains("yromalrc") && doc["yromalrc"].is_object() &&
-      !j_str(doc["yromalrc"], "lyric").empty()) {
-    out.roma = j_str(doc["yromalrc"], "lyric");
-  } else if (doc.contains("romalrc") && doc["romalrc"].is_object()) {
+  if (doc.contains("yromalrc") && doc["yromalrc"].is_object()) {
+    out.dynamic_roma = j_str(doc["yromalrc"], "lyric");
+  }
+  if (doc.contains("romalrc") && doc["romalrc"].is_object()) {
     out.roma = j_str(doc["romalrc"], "lyric");
   }
 

@@ -224,7 +224,7 @@ bool parse_lrc_prefix_timestamp(std::string_view s, int &out_ms,
     return false;
   }
 
-  out_ms = static_cast<int>(std::floor((minutes * 60.0 + sec) * 1000.0));
+  out_ms = static_cast<int>(std::llround((minutes * 60.0 + sec) * 1000.0));
   out_end = close + 1;
   return true;
 }
@@ -284,6 +284,22 @@ std::vector<std::string> split_ws_tokens(std::string_view text) {
   return tokens;
 }
 
+std::string normalize_for_match(std::string_view text) {
+  const std::string replaced = replace_chinese_symbols_to_english(text);
+  std::string out;
+  out.reserve(replaced.size());
+  for (char32_t cp : utf8_to_codepoints(replaced)) {
+    if (cp <= 0x20U || cp == 0x3000U) {
+      continue;
+    }
+    if (cp >= 'A' && cp <= 'Z') {
+      cp = cp - 'A' + 'a';
+    }
+    append_utf8(out, cp);
+  }
+  return out;
+}
+
 std::vector<LyricPureLine>
 attach_original_lyric(std::vector<LyricPureLine> target_lyric,
                       const std::vector<LyricPureLine> &original_lyrics) {
@@ -293,16 +309,23 @@ attach_original_lyric(std::vector<LyricPureLine> target_lyric,
 
   std::set<int> lyric_times;
   for (const auto &v : target_lyric) {
-    lyric_times.insert(v.time);
+    if (!trim_str(v.lyric).empty()) {
+      lyric_times.insert(v.time);
+    }
   }
   std::set<int> orig_times;
   for (const auto &v : original_lyrics) {
-    orig_times.insert(v.time);
+    if (!trim_str(v.lyric).empty()) {
+      orig_times.insert(v.time);
+    }
   }
   std::size_t inter_count = 0;
   for (int t : orig_times) {
-    if (lyric_times.contains(t)) {
-      ++inter_count;
+    for (int lt : lyric_times) {
+      if (std::abs(lt - t) < 20) {
+        ++inter_count;
+        break;
+      }
     }
   }
 
@@ -311,19 +334,32 @@ attach_original_lyric(std::vector<LyricPureLine> target_lyric,
                                static_cast<double>(lyric_times.size())) >= 0.1;
 
   for (const auto &line : original_lyrics) {
+    if (trim_str(line.lyric).empty()) {
+      continue;
+    }
     LyricPureLine *matched = nullptr;
+    int best_diff = 1000000000;
     if (equal_mode) {
       for (auto &v : target_lyric) {
-        if (std::abs(v.time - line.time) < 20) {
+        const int diff = std::abs(v.time - line.time);
+        if (diff < 20 &&
+            (diff < best_diff ||
+             (diff == best_diff && matched != nullptr &&
+              v.original_lyric.empty() && !matched->original_lyric.empty()))) {
+          best_diff = diff;
           matched = &v;
         }
       }
     } else {
       for (auto &v : target_lyric) {
-        if (matched == nullptr || std::abs(matched->time - line.time) >
-                                      std::abs(v.time - line.time)) {
+        const int diff = std::abs(v.time - line.time);
+        if (matched == nullptr || diff < best_diff) {
+          best_diff = diff;
           matched = &v;
         }
+      }
+      if (best_diff > 2000) {
+        matched = nullptr;
       }
     }
     if (matched != nullptr) {
@@ -336,14 +372,79 @@ attach_original_lyric(std::vector<LyricPureLine> target_lyric,
   return target_lyric;
 }
 
+bool is_yrc_aligned(const std::vector<LyricPureLine> &pure_lines,
+                    const std::vector<LyricLine> &processed) {
+  if (processed.empty()) {
+    return false;
+  }
+  std::size_t non_empty = 0;
+  std::size_t hits = 0;
+  for (const auto &line : pure_lines) {
+    if (trim_str(line.lyric).empty()) {
+      continue;
+    }
+    ++non_empty;
+    for (const auto &v : processed) {
+      if (std::abs(v.time - line.time) <= 20) {
+        ++hits;
+        break;
+      }
+    }
+  }
+  if (non_empty == 0) {
+    return false;
+  }
+  return static_cast<double>(hits) / static_cast<double>(non_empty) >= 0.5;
+}
+
+template <typename Getter, typename Setter>
+std::vector<LyricPureLine>
+attach_yrc_aligned_lyric(const std::vector<LyricPureLine> &pure_lines,
+                         std::vector<LyricLine> &processed, Getter getter,
+                         Setter setter) {
+  std::vector<LyricPureLine> leftover;
+  for (const auto &line : pure_lines) {
+    if (trim_str(line.lyric).empty()) {
+      continue;
+    }
+    std::size_t best_idx = processed.size();
+    int best_diff = 21;
+    bool best_empty = false;
+    for (std::size_t j = 0; j < processed.size(); ++j) {
+      const int diff = std::abs(processed[j].time - line.time);
+      if (diff > 20) {
+        continue;
+      }
+      const bool is_empty = getter(processed[j]).empty();
+      if (best_idx == processed.size() || (is_empty && !best_empty) ||
+          (is_empty == best_empty && diff < best_diff)) {
+        best_idx = j;
+        best_diff = diff;
+        best_empty = is_empty;
+      }
+    }
+    if (best_idx < processed.size()) {
+      auto &target = processed[best_idx];
+      const std::string cur = getter(target);
+      setter(target, cur.empty() ? line.lyric : (cur + " " + line.lyric));
+    } else {
+      leftover.push_back(line);
+    }
+  }
+  return leftover;
+}
+
 template <typename Getter, typename Setter>
 void attach_lyric_to_dynamic(const std::vector<LyricPureLine> &pure_lines,
                              std::vector<LyricLine> &processed, Getter getter,
-                             Setter setter) {
+                             Setter setter, bool only_if_empty = false) {
   if (processed.empty()) {
     return;
   }
   for (const auto &line : pure_lines) {
+    if (trim_str(line.lyric).empty()) {
+      continue;
+    }
     std::size_t target_idx = 0;
     for (std::size_t j = 0; j < processed.size(); ++j) {
       if (std::abs(processed[target_idx].time - line.time) >
@@ -362,21 +463,48 @@ void attach_lyric_to_dynamic(const std::vector<LyricPureLine> &pure_lines,
         seq.push_back(target_idx + offset);
       }
     }
-    std::reverse(seq.begin(), seq.end());
 
-    double min_weight = 1000000000.0;
+    const std::string norm_a = normalize_for_match(line.original_lyric);
+    std::size_t best_idx = target_idx;
+    int best_sim = 1000000000;
+    double min_weight = 1e18;
     for (std::size_t idx : seq) {
       const auto &v = processed[idx];
-      const double sim = static_cast<double>(
-          calc_similarity(line.original_lyric, v.original_lyric));
-      const double weight = sim * 1000.0 + (getter(v).empty() ? 0.0 : 1.0);
+      const int dt = std::abs(v.time - line.time);
+      const double filled_pen =
+          (only_if_empty || getter(v).empty()) ? 0.0 : 5000.0;
+      int sim = 0;
+      double weight = 0.0;
+      if (norm_a.empty()) {
+        weight = static_cast<double>(dt) + filled_pen;
+      } else {
+        const std::string norm_b = normalize_for_match(v.original_lyric);
+        sim = calc_similarity(norm_a, norm_b);
+        weight = static_cast<double>(sim) * 100000.0 + static_cast<double>(dt) +
+                 filled_pen;
+      }
       if (weight < min_weight) {
         min_weight = weight;
-        target_idx = idx;
+        best_idx = idx;
+        best_sim = sim;
       }
     }
 
-    auto &target = processed[target_idx];
+    auto &target = processed[best_idx];
+    if (only_if_empty) {
+      if (!getter(target).empty()) {
+        continue;
+      }
+      if (!norm_a.empty()) {
+        const std::string norm_b = normalize_for_match(target.original_lyric);
+        const std::size_t max_len = std::max(utf8_to_codepoints(norm_a).size(),
+                                             utf8_to_codepoints(norm_b).size());
+        if (max_len > 0 && static_cast<std::size_t>(best_sim) * 2 > max_len &&
+            std::abs(target.time - line.time) > 2000) {
+          continue;
+        }
+      }
+    }
     const std::string cur = getter(target);
     setter(target, cur.empty() ? line.lyric : (cur + " " + line.lyric));
   }
@@ -724,12 +852,55 @@ std::vector<LyricPureLine> parse_roman_lines(std::string_view roman) {
   return out;
 }
 
+template <typename Getter, typename Setter>
+void attach_dynamic_track(std::string_view primary_dynamic,
+                          std::string_view fallback_lrc,
+                          const std::vector<LyricPureLine> &orig_pure,
+                          std::vector<LyricLine> &processed, Getter getter,
+                          Setter setter, bool is_roman) {
+  auto primary_lines = is_roman ? parse_roman_lines(primary_dynamic)
+                                : parse_pure_lyric(primary_dynamic);
+  auto fallback_lines = is_roman ? parse_roman_lines(fallback_lrc)
+                                 : parse_pure_lyric(fallback_lrc);
+  bool has_primary = false;
+  if (!primary_lines.empty()) {
+    if (is_yrc_aligned(primary_lines, processed)) {
+      auto leftover =
+          attach_yrc_aligned_lyric(primary_lines, processed, getter, setter);
+      if (!leftover.empty()) {
+        attach_lyric_to_dynamic(
+            attach_original_lyric(std::move(leftover), orig_pure), processed,
+            getter, setter, true);
+      }
+    } else {
+      attach_lyric_to_dynamic(
+          attach_original_lyric(std::move(primary_lines), orig_pure), processed,
+          getter, setter, false);
+    }
+    has_primary = true;
+  }
+  if (!fallback_lines.empty()) {
+    if (!has_primary && is_yrc_aligned(fallback_lines, processed)) {
+      auto leftover =
+          attach_yrc_aligned_lyric(fallback_lines, processed, getter, setter);
+      if (!leftover.empty()) {
+        attach_lyric_to_dynamic(
+            attach_original_lyric(std::move(leftover), orig_pure), processed,
+            getter, setter, true);
+      }
+    } else {
+      attach_lyric_to_dynamic(
+          attach_original_lyric(std::move(fallback_lines), orig_pure),
+          processed, getter, setter, has_primary);
+    }
+  }
 }
 
-std::vector<LyricLine> parse_lyric(std::string_view original,
-                                   std::string_view translated,
-                                   std::string_view roman,
-                                   std::string_view dynamic, int approx_lines) {
+std::vector<LyricLine>
+parse_lyric_impl(std::string_view original, std::string_view translated,
+                 std::string_view dynamic_translated, std::string_view roman,
+                 std::string_view dynamic_roman, std::string_view dynamic,
+                 int approx_lines) {
   if (trim_str(dynamic).empty()) {
     const auto pure_orig = parse_pure_lyric(original);
     std::vector<LyricLine> result;
@@ -743,17 +914,35 @@ std::vector<LyricLine> parse_lyric(std::string_view original,
       result.push_back(std::move(line));
     }
 
-    const auto pure_trans = parse_pure_lyric(translated);
+    const std::string_view lrc_trans =
+        !trim_str(translated).empty() ? translated : dynamic_translated;
+    const std::string_view lrc_roman =
+        !trim_str(roman).empty() ? roman : dynamic_roman;
+
+    const auto pure_trans = parse_pure_lyric(lrc_trans);
     for (const auto &t : pure_trans) {
+      if (trim_str(t.lyric).empty()) {
+        continue;
+      }
       auto it =
-          std::find_if(result.begin(), result.end(),
-                       [&](const LyricLine &l) { return l.time == t.time; });
+          std::find_if(result.begin(), result.end(), [&](const LyricLine &l) {
+            return l.time == t.time && !trim_str(l.original_lyric).empty() &&
+                   l.translated_lyric.empty();
+          });
+      if (it == result.end()) {
+        it = std::find_if(result.begin(), result.end(),
+                          [&](const LyricLine &l) { return l.time == t.time; });
+      }
       if (it != result.end()) {
-        it->translated_lyric = t.lyric;
+        if (it->translated_lyric.empty()) {
+          it->translated_lyric = t.lyric;
+        } else {
+          it->translated_lyric += " " + t.lyric;
+        }
       }
     }
 
-    const auto pure_roman = parse_roman_lines(roman);
+    const auto pure_roman = parse_roman_lines(lrc_roman);
     for (const auto &r : pure_roman) {
       if (r.lyric.empty()) {
         continue;
@@ -805,33 +994,41 @@ std::vector<LyricLine> parse_lyric(std::string_view original,
       (approx_lines > 0 &&
        static_cast<double>(approx_lines - static_cast<int>(processed.size())) >
            static_cast<double>(approx_lines) * 0.7)) {
-    return parse_lyric(original, translated, roman, {}, 0);
+    return parse_lyric_impl(original, translated, dynamic_translated, roman,
+                            dynamic_roman, {}, 0);
   }
 
   const auto orig_pure = parse_pure_lyric(original);
-  const auto trans_attached =
-      attach_original_lyric(parse_pure_lyric(translated), orig_pure);
-  const auto roman_attached =
-      attach_original_lyric(parse_roman_lines(roman), orig_pure);
-  const auto raw_attached =
-      attach_original_lyric(parse_pure_lyric(original), orig_pure);
-
-  attach_lyric_to_dynamic(
-      trans_attached, processed,
+  attach_dynamic_track(
+      dynamic_translated, translated, orig_pure, processed,
       [](const LyricLine &l) -> const std::string & {
         return l.translated_lyric;
       },
       [](LyricLine &l, std::string val) {
         l.translated_lyric = std::move(val);
-      });
-  attach_lyric_to_dynamic(
-      roman_attached, processed,
+      },
+      false);
+  attach_dynamic_track(
+      dynamic_roman, roman, orig_pure, processed,
       [](const LyricLine &l) -> const std::string & { return l.roman_lyric; },
-      [](LyricLine &l, std::string val) { l.roman_lyric = std::move(val); });
+      [](LyricLine &l, std::string val) { l.roman_lyric = std::move(val); },
+      true);
+
+  std::vector<LyricPureLine> raw_attached;
+  raw_attached.reserve(orig_pure.size());
+  for (const auto &line : orig_pure) {
+    if (trim_str(line.lyric).empty()) {
+      continue;
+    }
+    LyricPureLine item = line;
+    item.original_lyric = item.lyric;
+    raw_attached.push_back(std::move(item));
+  }
   attach_lyric_to_dynamic(
       raw_attached, processed,
       [](const LyricLine &l) -> const std::string & { return l.raw_lyric; },
-      [](LyricLine &l, std::string val) { l.raw_lyric = std::move(val); });
+      [](LyricLine &l, std::string val) { l.raw_lyric = std::move(val); },
+      false);
 
   for (std::size_t i = 0; i + 1 < processed.size(); ++i) {
     auto &cur = processed[i];
@@ -938,9 +1135,20 @@ std::vector<LyricLine> parse_lyric(std::string_view original,
   return post;
 }
 
+}
+
+std::vector<LyricLine> parse_lyric(std::string_view original,
+                                   std::string_view translated,
+                                   std::string_view roman,
+                                   std::string_view dynamic, int approx_lines) {
+  return parse_lyric_impl(original, translated, {}, roman, {}, dynamic,
+                          approx_lines);
+}
+
 std::vector<LyricLine> parse_lyric(const LyricResult &result) {
-  return parse_lyric(result.original, result.translation, result.roma,
-                     result.dynamic, result.approx_lines);
+  return parse_lyric_impl(
+      result.original, result.translation, result.dynamic_translation,
+      result.roma, result.dynamic_roma, result.dynamic, result.approx_lines);
 }
 
 const LyricLine *find_lyric_line_at(std::span<const LyricLine> lines,

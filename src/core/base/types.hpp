@@ -260,7 +260,9 @@ struct LyricResult {
   int code = -1;
   std::string original;
   std::string translation;
+  std::string dynamic_translation;
   std::string roma;
+  std::string dynamic_roma;
   std::string dynamic;
   int approx_lines = 0;
   std::string lyric_user;
