@@ -33,6 +33,7 @@ namespace Lyrics {
             bool dynamic = false;
             bool translated = false;
             bool romanized = false;
+            bool ruby = false;
             unsigned used = 0;
         };
 
@@ -756,6 +757,30 @@ namespace Lyrics {
                 }
                 if (hasRoman) {
                     entry.romanized = true;
+                    break;
+                }
+            }
+            for (const Line& line : entry.lines) {
+                if (line.credit) {
+                    continue;
+                }
+                bool foundRuby = false;
+                for (const Word& w : line.words) {
+                    if (hasVisibleRuby(w.text, w.ruby)) {
+                        foundRuby = true;
+                        break;
+                    }
+                }
+                if (!foundRuby) {
+                    for (const Word& w : line.backgroundWords) {
+                        if (hasVisibleRuby(w.text, w.ruby)) {
+                            foundRuby = true;
+                            break;
+                        }
+                    }
+                }
+                if (foundRuby) {
+                    entry.ruby = true;
                     break;
                 }
             }
@@ -1532,6 +1557,27 @@ namespace Lyrics {
     bool romanized() {
         const Entry* entry = active();
         return entry != nullptr && entry->romanized;
+    }
+
+    bool hasVisibleRuby(std::string_view baseText, const std::vector<RubyTag>& ruby) {
+        if (ruby.empty()) {
+            return false;
+        }
+        std::string joined;
+        for (const RubyTag& tag : ruby) {
+            joined += tag.text;
+        }
+        joined = trim(joined);
+        if (joined.empty()) {
+            return false;
+        }
+        std::string base = trim(std::string(baseText));
+        return joined != base;
+    }
+
+    bool hasRuby() {
+        const Entry* entry = active();
+        return entry != nullptr && entry->ruby;
     }
 
     unsigned revision() {

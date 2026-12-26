@@ -79,7 +79,7 @@ namespace LyricsExport {
         constexpr float MARGIN = 48.0f;
         constexpr float WIDTH = 400.0f;
         constexpr float ROW = 38.0f;
-        constexpr int ROWS = 7;
+        constexpr int ROWS = 8;
         constexpr float HEIGHT = Dialog::HEADER + ROW * ROWS + Dialog::GAP + Dialog::FOOTER;
         constexpr size_t NAME_LIMIT = 120;
         constexpr GLenum FRAMEBUFFER_BINDING = 0x8CA6;
@@ -91,6 +91,7 @@ namespace LyricsExport {
             int fps = 60;
             bool translation = true;
             bool romanization = false;
+            bool ruby = true;
         };
 
         enum class Stage { Resolving, Audio, Assets, Render, Finishing };
@@ -183,6 +184,7 @@ namespace LyricsExport {
             options.portrait = flag("portrait", options.portrait);
             options.translation = flag("translation", options.translation);
             options.romanization = flag("romanization", options.romanization);
+            options.ruby = flag("ruby", options.ruby);
             options.size = std::clamp(number("size", options.size), 0, SIZES - 1);
             options.fps = number("fps", options.fps) == 30 ? 30 : 60;
         }
@@ -192,6 +194,7 @@ namespace LyricsExport {
                                              {"portrait", options.portrait},
                                              {"translation", options.translation},
                                              {"romanization", options.romanization},
+                                             {"ruby", options.ruby},
                                              {"size", options.size},
                                              {"fps", options.fps}};
             Config::save();
@@ -438,6 +441,7 @@ namespace LyricsExport {
             job->feed.synced = true;
             job->feed.translation = options.translation;
             job->feed.romanization = options.romanization;
+            job->feed.ruby = options.ruby;
             job->feed.swapSubLyrics = Config::data().value("lyricSwapTranslationRoman", false);
             job->feed.title = song.name;
             job->feed.pulse = &job->meter;
@@ -813,6 +817,9 @@ namespace LyricsExport {
             options.romanization = segment("export#romanization", "歌词罗马音", options.romanization ? 1 : 0,
                                            {{1, "显示"}, {0, "隐藏"}}, left, right, y) == 1;
             y += ROW;
+            options.ruby = segment("export#ruby", "歌词振假名", options.ruby ? 1 : 0,
+                                   {{1, "显示"}, {0, "隐藏"}}, left, right, y) == 1;
+            y += ROW;
             UiRender::textLine("保存位置", left, y, ROW, UiTheme::textSecondary(), UiFont::MEDIUM,
                                UiWidgets::TEXT_CONTROL);
             const std::string change = "更改";
@@ -834,7 +841,8 @@ namespace LyricsExport {
                                UiWidgets::TEXT_CONTROL);
             if (before.motion != options.motion || before.portrait != options.portrait ||
                 before.size != options.size || before.fps != options.fps ||
-                before.translation != options.translation || before.romanization != options.romanization) {
+                before.translation != options.translation || before.romanization != options.romanization ||
+                before.ruby != options.ruby) {
                 remember();
             }
             return y + ROW;
