@@ -18,7 +18,6 @@
 #include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/panel/UiTheme.h"
 #include "ui/imgui/panel/UiWidgets.h"
-#include "ui/imgui/screens/lyrics/DesktopLyrics.h"
 #include "ui/imgui/screens/lyrics/LyricFonts.h"
 #include "ui/imgui/screens/settings/AboutPage.h"
 #include "ui/imgui/screens/settings/FontPicker.h"
@@ -216,7 +215,6 @@ namespace SettingsScreen {
         enum Section {
             SECTION_PLAYBACK,
             SECTION_LYRICS,
-            SECTION_DESKTOP_LYRICS,
             SECTION_DOWNLOADS,
             SECTION_LOOK,
             SECTION_THEMES,
@@ -235,16 +233,6 @@ namespace SettingsScreen {
                      detail::playbackGroups, {}, {}},
                     {SECTION_LYRICS, "settings#lyrics", "歌词", Icon::LYRICS, GROUP_MUSIC, {}, {}, detail::lyricsGroups,
                      {}, {}},
-                    {SECTION_DESKTOP_LYRICS,
-                     "settings#desktop",
-                     "桌面歌词",
-                     Icon::MONITOR,
-                     GROUP_MUSIC,
-                     [] { return DesktopLyrics::supported(); },
-                     {},
-                     detail::desktopLyricsGroups,
-                     {},
-                     {}},
                     {SECTION_DOWNLOADS, "settings#downloads", "下载", Icon::DOWNLOAD, GROUP_MUSIC, {}, {},
                      detail::downloadsGroups, {}, {}},
                     {SECTION_LOOK, "settings#look", "外观", Icon::PALETTE, GROUP_APP, {}, {}, detail::lookGroups, {},
