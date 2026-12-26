@@ -510,12 +510,13 @@ namespace SettingsScreen::detail {
                                      [](bool on) { DesktopLyrics::setEnabled(on); }, "开关 desktop lyrics"),
                              Row::toggle(
                                      "settings#desktopLocked", "锁定桌面歌词", [] { return DesktopLyrics::locked(); },
-                                     [](bool on) { DesktopLyrics::setLocked(on); }, "锁定 穿透 desktop lyrics lock"),
+                                     [](bool on) { DesktopLyrics::setLocked(on); },
+                                     "显示 锁定 穿透 desktop lyrics lock"),
                              Row::toggle(
                                      "settings#desktopYield", "全屏时隐藏",
                                      [] { return DesktopLyrics::hiddenOnFullscreen(); },
                                      [](bool on) { DesktopLyrics::setHiddenOnFullscreen(on); },
-                                     "全屏 隐藏 desktop lyrics fullscreen hide"),
+                                     "显示 全屏 隐藏 desktop lyrics fullscreen hide"),
                      };
                  }},
         };
