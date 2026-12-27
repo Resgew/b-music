@@ -1252,23 +1252,32 @@ namespace DesktopLyrics {
                     float rBase = UiFont::lineBaseline(rowTop - lift - rubyRise, row.rubyH, UiFont::DESKTOP_LYRIC,
                                                        rubySize) +
                             std::round(item.size * 0.04f);
+                    float rubyAlpha = alpha * (item.tone < 1.0f ? item.tone : 1.0f);
                     for (const Lyrics::RubyTag& tag : token.ruby) {
                         float tw = UiFont::width(tag.text, UiFont::DESKTOP_LYRIC, rubySize);
-                        float rp = tag.duration > 0
-                                ? std::clamp((float) ((ms - tag.start) / (double) tag.duration), 0.0f, 1.0f)
-                                : (tag.start > 0 ? (ms >= tag.start ? 1.0f : 0.0f) : p);
-                        if (!silhouette && item.focus > 0.002f && rp > 0.0f) {
-                            UiFont::Mask rMask;
-                            rMask.edge = rx - rubyFeather * 0.5f + rp * (tw + rubyFeather);
-                            rMask.feather = rubyFeather;
-                            rMask.lit = item.focus;
-                            rMask.dim = 0.0f;
-                            rMask.dimColor = lyricColor(0.0f, alpha * 0.88f);
-                            UiFont::drawOnBaselineMasked(tag.text, rx, rBase, lyricColor(1.0f, alpha * 0.92f),
-                                                         UiFont::DESKTOP_LYRIC, rubySize, rMask);
-                        } else {
-                            UiFont::drawOnBaseline(tag.text, rx, rBase, lyricColor(0.0f, alpha * 0.88f),
+                        if (item.tone < 1.0f || silhouette) {
+                            UiFont::drawOnBaseline(tag.text, rx, rBase, lyricColor(0.0f, rubyAlpha * 0.88f),
                                                    UiFont::DESKTOP_LYRIC, rubySize);
+                        } else if (!item.dynamic) {
+                            UiFont::drawOnBaseline(tag.text, rx, rBase, lyricColor(item.focus, rubyAlpha * 0.90f),
+                                                   UiFont::DESKTOP_LYRIC, rubySize);
+                        } else {
+                            float rp = tag.duration > 0
+                                    ? std::clamp((float) ((ms - tag.start) / (double) tag.duration), 0.0f, 1.0f)
+                                    : (tag.start > 0 ? (ms >= tag.start ? 1.0f : 0.0f) : p);
+                            if (item.focus > 0.002f && rp > 0.0f) {
+                                UiFont::Mask rMask;
+                                rMask.edge = rx - rubyFeather * 0.5f + rp * (tw + rubyFeather);
+                                rMask.feather = rubyFeather;
+                                rMask.lit = item.focus;
+                                rMask.dim = 0.0f;
+                                rMask.dimColor = lyricColor(0.0f, rubyAlpha * 0.88f);
+                                UiFont::drawOnBaselineMasked(tag.text, rx, rBase, lyricColor(1.0f, rubyAlpha * 0.92f),
+                                                             UiFont::DESKTOP_LYRIC, rubySize, rMask);
+                            } else {
+                                UiFont::drawOnBaseline(tag.text, rx, rBase, lyricColor(0.0f, rubyAlpha * 0.88f),
+                                                       UiFont::DESKTOP_LYRIC, rubySize);
+                            }
                         }
                         rx += tw;
                     }
@@ -1331,7 +1340,7 @@ namespace DesktopLyrics {
                     y += item.extraGap;
                     float backRubySize = rubySizeFor(item.extraSize);
                     float backRubyFeather = backRubySize * FEATHER;
-                    float backAlpha = alpha * (0.7f + 0.3f * item.focus);
+                    float backAlpha = alpha * (0.7f + 0.3f * item.focus) * (item.tone < 1.0f ? item.tone : 1.0f);
                     for (const Row& row : item.backing) {
                         float rowTop = y;
                         y += row.rubyH;
@@ -1353,25 +1362,38 @@ namespace DesktopLyrics {
                                             std::round(item.extraSize * 0.04f);
                                     for (const Lyrics::RubyTag& tag : token.ruby) {
                                         float tw = UiFont::width(tag.text, UiFont::DESKTOP_LYRIC, backRubySize);
-                                        float tp = tag.duration > 0
-                                                ? std::clamp((float) ((ms - tag.start) / (double) tag.duration), 0.0f,
-                                                             1.0f)
-                                                : (tag.start > 0 ? (ms >= tag.start ? 1.0f : 0.0f)
-                                                                 : progressOf(token, ms));
-                                        if (!silhouette && item.focus > 0.002f && tp > 0.0f) {
-                                            UiFont::Mask rMask;
-                                            rMask.edge = rx - backRubyFeather * 0.5f + tp * (tw + backRubyFeather);
-                                            rMask.feather = backRubyFeather;
-                                            rMask.lit = item.focus;
-                                            rMask.dim = 0.0f;
-                                            rMask.dimColor = lyricColor(0.0f, backAlpha * 0.85f);
-                                            UiFont::drawOnBaselineMasked(tag.text, rx, rBase,
-                                                                         lyricColor(0.85f, backAlpha * 0.90f),
-                                                                         UiFont::DESKTOP_LYRIC, backRubySize, rMask);
-                                        } else {
+                                        if (item.tone < 1.0f || silhouette) {
                                             UiFont::drawOnBaseline(tag.text, rx, rBase,
-                                                                   lyricColor(0.0f, backAlpha * 0.85f),
+                                                                   lyricColor(0.0f, backAlpha * 0.82f),
                                                                    UiFont::DESKTOP_LYRIC, backRubySize);
+                                        } else if (!item.dynamic) {
+                                            UiFont::drawOnBaseline(tag.text, rx, rBase,
+                                                                   lyricColor(0.35f * item.focus, backAlpha * 0.88f),
+                                                                   UiFont::DESKTOP_LYRIC, backRubySize);
+                                        } else {
+                                            float tp = tag.duration > 0
+                                                    ? std::clamp((float) ((ms - tag.start) / (double) tag.duration),
+                                                                 0.0f, 1.0f)
+                                                    : (tag.start > 0 ? (ms >= tag.start ? 1.0f : 0.0f)
+                                                                     : ((token.duration > 0 || token.start > 0)
+                                                                                ? progressOf(token, ms)
+                                                                                : 0.0f));
+                                            if (item.focus > 0.002f && tp > 0.0f) {
+                                                UiFont::Mask rMask;
+                                                rMask.edge = rx - backRubyFeather * 0.5f + tp * (tw + backRubyFeather);
+                                                rMask.feather = backRubyFeather;
+                                                rMask.lit = item.focus;
+                                                rMask.dim = 0.0f;
+                                                rMask.dimColor = lyricColor(0.0f, backAlpha * 0.82f);
+                                                UiFont::drawOnBaselineMasked(
+                                                        tag.text, rx, rBase,
+                                                        lyricColor(0.55f * item.focus, backAlpha * 0.90f),
+                                                        UiFont::DESKTOP_LYRIC, backRubySize, rMask);
+                                            } else {
+                                                UiFont::drawOnBaseline(tag.text, rx, rBase,
+                                                                       lyricColor(0.0f, backAlpha * 0.82f),
+                                                                       UiFont::DESKTOP_LYRIC, backRubySize);
+                                            }
                                         }
                                         rx += tw;
                                     }

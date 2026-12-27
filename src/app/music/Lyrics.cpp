@@ -1572,6 +1572,9 @@ namespace Lyrics {
             return false;
         }
         std::string base = trim(std::string(baseText));
+        if (base.empty()) {
+            return false;
+        }
         return joined != base;
     }
 

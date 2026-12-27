@@ -418,25 +418,32 @@ namespace LyricsScroll {
             return UiFont::width(text.substr(0, bytes), family, size);
         }
 
-        float rowPrefixWidth(const VisualRow& row, size_t bytes) {
-            if (bytes == 0) {
-                return 0.0f;
-            }
+        float rowPrefixWidth(const VisualRow& row, size_t bytes, bool asStart = false) {
             if (!row.hasRubySpacing || row.tokens == nullptr || row.tokens->empty()) {
                 return prefixWidth(*row.text, bytes, row.family, row.size);
             }
+            if (!asStart && bytes == 0) {
+                return 0.0f;
+            }
             float baseSize = row.scale > 0.0001f ? row.size / row.scale : row.size;
             size_t pos = 0;
+            const Token* lastNonEmpty = nullptr;
             for (const Token& tok : *row.tokens) {
                 size_t len = tok.text.size();
-                if (bytes <= pos + len) {
+                if (len == 0) {
+                    continue;
+                }
+                lastNonEmpty = &tok;
+                if (asStart ? (bytes < pos + len) : (bytes <= pos + len)) {
                     size_t local = std::min(bytes - pos, len);
                     return (tok.x + tok.baseOffset + prefixWidth(tok.text, local, row.family, baseSize)) * row.scale;
                 }
                 pos += len;
             }
-            const Token& last = row.tokens->back();
-            return (last.x + last.baseOffset + last.baseFit) * row.scale;
+            if (lastNonEmpty == nullptr) {
+                return prefixWidth(*row.text, bytes, row.family, row.size);
+            }
+            return (lastNonEmpty->x + lastNonEmpty->baseOffset + lastNonEmpty->baseFit) * row.scale;
         }
 
         size_t byteOffsetAt(const VisualRow& row, float mx) {
@@ -452,8 +459,8 @@ namespace LyricsScroll {
                 while (next < hi && ((unsigned char) text[next] & 0xC0) == 0x80) {
                     ++next;
                 }
-                float leftW = rowPrefixWidth(row, mid);
-                float rightW = rowPrefixWidth(row, next);
+                float leftW = rowPrefixWidth(row, mid, true);
+                float rightW = rowPrefixWidth(row, next, false);
                 if (mx < row.x + (leftW + rightW) * 0.5f) {
                     hi = mid;
                 } else {
@@ -1339,7 +1346,8 @@ namespace LyricsScroll {
                 if (next.fade <= 0.002f) {
                     continue;
                 }
-                next.slab = {row.x + rowPrefixWidth(row, from), row.y, row.x + rowPrefixWidth(row, to), row.y + row.h};
+                next.slab = {row.x + rowPrefixWidth(row, from, true), row.y, row.x + rowPrefixWidth(row, to, false),
+                             row.y + row.h};
                 next.fromStart = from == 0;
                 next.toEnd = to == row.text->size();
                 next.item = row.item;

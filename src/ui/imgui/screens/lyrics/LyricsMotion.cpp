@@ -807,7 +807,7 @@ namespace LyricsMotion {
             bool hasBgNote = !bgRoman.empty() || !bgTranslation.empty();
             float left = last.x + last.fit + last.size * ECHO_GAP;
             bool beside = shot.layout != Layout::Solo && echoes.front().start >= last.start &&
-                    left + total <= room * 0.5f && !hasBgNote;
+                    left + total <= room * 0.5f && !hasBgNote && (!anyEchoRuby || hasRubyIn(shot.words));
             if (beside) {
                 shot.width = std::max(shot.width, (left + total) * 2.0f);
                 for (Echo& echo : echoes) {
@@ -1547,20 +1547,25 @@ namespace LyricsMotion {
             return mix(1.0f, smooth(room / veil.band), veil.strength);
         }
 
-        void drawWordRuby(const Word& word, float wordScreenX, float baseY, float basePixels, float scale, float zoom,
-                          double ms, float alpha) {
+        void drawWordRuby(const Word& word, float centerX, float baseY, float basePixels, float scale,
+                          double ms, float wordGlow, float alpha) {
             if (word.ruby.empty() || alpha <= 0.003f) {
                 return;
             }
             float size = basePixels * scale;
             float rubySize = std::max(9.0f, size * 0.36f);
+            std::vector<float> tagWidths;
+            tagWidths.reserve(word.ruby.size());
             float totalW = 0.0f;
             for (const Lyrics::RubyTag& tag : word.ruby) {
-                totalW += UiFont::width(tag.text, UiFont::MOTION_NOTE, rubySize);
+                float tw = UiFont::width(tag.text, UiFont::MOTION_NOTE, rubySize);
+                tagWidths.push_back(tw);
+                totalW += tw;
             }
-            float rx = wordScreenX + (word.fit * zoom * scale - totalW) * 0.5f;
+            float rx = centerX - totalW * 0.5f;
             float ry = baseY - UiFont::ascent(UiFont::MOTION_LYRIC, size) - rubySize * 0.22f;
-            for (const Lyrics::RubyTag& tag : word.ruby) {
+            for (size_t i = 0; i < word.ruby.size(); i++) {
+                const Lyrics::RubyTag& tag = word.ruby[i];
                 float tagTone = 0.50f;
                 if (tag.start > 0 || tag.duration > 0) {
                     float tagEnd = (float) (tag.start + std::max(tag.duration, 120));
@@ -1569,22 +1574,27 @@ namespace LyricsMotion {
                         float tagGlow = 1.0f - smooth(((float) ms - tagEnd) / AFTERGLOW);
                         tagTone = mix(0.50f, 0.82f + 0.18f * tagGlow, litIn);
                     }
+                } else if (word.start > 0 || word.duration > 0) {
+                    if (ms >= word.start) {
+                        float litIn = smooth((float) (ms - word.start) / 90.0f);
+                        tagTone = mix(0.50f, 0.82f + 0.18f * wordGlow, litIn);
+                    }
                 } else {
                     tagTone = 0.88f;
                 }
                 glyphs(tag.text, rx, ry, rubySize, white(alpha * tagTone * 0.90f), UiFont::MOTION_NOTE, rubySize);
-                rx += UiFont::width(tag.text, UiFont::MOTION_NOTE, rubySize);
+                rx += tagWidths[i];
             }
         }
 
-        void drawWordRoman(const Shot& shot, const Word& word, float wordScreenX, float baseY, float size, float zoom,
-                           float scale, double ms, float glow, float alpha) {
+        void drawWordRoman(const Shot& shot, const Word& word, float centerX, float baseY, float size, double ms,
+                           float glow, float alpha) {
             if (!shot.showWordRoman || word.roman.empty() || alpha <= 0.003f) {
                 return;
             }
             float romanSize = std::max(10.0f, size * 0.28f);
             float romanW = UiFont::width(word.roman, UiFont::MOTION_NOTE, romanSize);
-            float rx = wordScreenX + (word.fit * zoom * scale - romanW) * 0.5f;
+            float rx = centerX - romanW * 0.5f;
             float ry = baseY + romanSize * 1.15f;
             float romanTone = ms >= word.start ? (0.72f + 0.28f * glow) : 0.52f;
             glyphs(word.roman, rx, ry, romanSize, white(alpha * romanTone * 0.86f), UiFont::MOTION_NOTE, romanSize);
@@ -1615,6 +1625,7 @@ namespace LyricsMotion {
                 float span = std::clamp((float) word.duration * 0.7f, 380.0f, 900.0f);
                 float count = (float) word.letters.size();
                 float uLast = 0.0f;
+                float maxLift = 0.0f;
                 for (size_t i = 0; i < word.letters.size(); i++) {
                     const Letter& letter = word.letters[i];
                     float stagger = count > 1.0f ? span * 0.4f * (float) i / (count - 1.0f) : 0.0f;
@@ -1623,6 +1634,7 @@ namespace LyricsMotion {
                         continue;
                     }
                     uLast = std::max(uLast, u);
+                    maxLift = std::max(maxLift, swellFor(word, letter, ms).lift * lens.zoom);
                     float away = 1.0f - easeOut(u);
                     letterOut(word, letter, lens.x(word.x + letter.x + letter.dx * away),
                               lens.y(word.base + letter.dy * away), pixels, lens.zoom, alpha * tone * smooth(u * 1.8f),
@@ -1630,10 +1642,10 @@ namespace LyricsMotion {
                 }
                 if (uLast > 0.0f) {
                     float rubyFade = smooth((uLast - 0.15f) / 0.7f);
-                    drawWordRuby(word, lens.x(word.x), lens.y(word.base), pixels, 1.0f, lens.zoom, ms,
-                                 alpha * rubyFade);
-                    drawWordRoman(shot, word, lens.x(word.x), lens.y(word.base), pixels, lens.zoom, 1.0f, ms, glow,
-                                  alpha * rubyFade);
+                    float centerX = lens.x(word.x + word.fit * 0.5f);
+                    float baseY = lens.y(word.base);
+                    drawWordRuby(word, centerX, baseY - maxLift * 0.85f, pixels, 1.0f, ms, glow, alpha * rubyFade);
+                    drawWordRoman(shot, word, centerX, baseY, pixels, ms, glow, alpha * rubyFade);
                 }
                 return;
             }
@@ -1649,31 +1661,47 @@ namespace LyricsMotion {
             float wordScreenX = lens.x(pivot + pose.dx + (word.x - pivot) * pose.scale);
             if (pose.shown >= 0 || pose.spacing != 0.0f || holdOf(word, ms) > 0.01f) {
                 float maxLift = 0.0f;
+                float minX = 0.0f;
+                float maxX = 0.0f;
+                bool hasBounds = false;
+                float letterZoom = lens.zoom * pose.scale;
                 for (size_t i = 0; i < word.letters.size(); i++) {
-                    if (pose.shown >= 0 && (int) i >= pose.shown) {
-                        break;
-                    }
                     const Letter& letter = word.letters[i];
                     float at = word.x + letter.x + (float) i * pose.spacing;
+                    float baseLetterX = lens.x(pivot + pose.dx + (at - pivot) * pose.scale);
                     Swell swell = swellFor(word, letter, ms);
-                    maxLift = std::max(maxLift, swell.lift * lens.zoom * pose.scale);
-                    letterOut(word, letter, lens.x(pivot + pose.dx + (at - pivot) * pose.scale), y, size,
-                              lens.zoom * pose.scale, shown, alpha * pose.alpha, ms, pixels);
+                    float lx = baseLetterX + swell.shift * letterZoom;
+                    float lw = letter.w * swell.scale * letterZoom;
+                    if (!hasBounds) {
+                        minX = lx;
+                        maxX = lx + lw;
+                        hasBounds = true;
+                    } else {
+                        minX = std::min(minX, lx);
+                        maxX = std::max(maxX, lx + lw);
+                    }
+                    maxLift = std::max(maxLift, swell.lift * letterZoom);
+                    if (pose.shown < 0 || (int) i < pose.shown) {
+                        letterOut(word, letter, baseLetterX, y, size, letterZoom, shown, alpha * pose.alpha, ms,
+                                  pixels);
+                    }
                 }
                 float rubyReveal = pose.shown < 0
                         ? 1.0f
                         : smooth((float) pose.shown / (float) std::max<size_t>(1, word.letters.size()));
-                drawWordRuby(word, wordScreenX, y - maxLift * 0.85f, pixels, pose.scale, lens.zoom, ms,
+                float centerX = hasBounds ? (minX + maxX) * 0.5f
+                                          : wordScreenX + word.fit * lens.zoom * pose.scale * 0.5f;
+                drawWordRuby(word, centerX, y - maxLift * 0.85f, pixels, pose.scale, ms, glow,
                              alpha * pose.alpha * rubyReveal);
-                drawWordRoman(shot, word, wordScreenX, y, size, lens.zoom, pose.scale, ms, glow,
-                              alpha * pose.alpha * rubyReveal);
+                drawWordRoman(shot, word, centerX, y, size, ms, glow, alpha * pose.alpha * rubyReveal);
                 return;
             }
             float baseScreenX = wordScreenX + word.baseOffset * lens.zoom * pose.scale;
+            float centerX = wordScreenX + word.fit * lens.zoom * pose.scale * 0.5f;
             glyphs(LyricsText::trimmedRight(word.text), baseScreenX, y, size, white(shown), UiFont::MOTION_LYRIC,
                    pixels);
-            drawWordRuby(word, wordScreenX, y, pixels, pose.scale, lens.zoom, ms, alpha * pose.alpha);
-            drawWordRoman(shot, word, wordScreenX, y, size, lens.zoom, pose.scale, ms, glow, alpha * pose.alpha);
+            drawWordRuby(word, centerX, y, pixels, pose.scale, ms, glow, alpha * pose.alpha);
+            drawWordRoman(shot, word, centerX, y, size, ms, glow, alpha * pose.alpha);
         }
 
         void drawEcho(const Echo& echo, const Lens& lens, double ms, float alpha, float extras) {
@@ -1694,13 +1722,18 @@ namespace LyricsMotion {
                    echo.size * lens.zoom);
             if (!echo.ruby.empty()) {
                 float rubySize = std::max(8.5f, size * 0.36f);
+                std::vector<float> tagWidths;
+                tagWidths.reserve(echo.ruby.size());
                 float totalW = 0.0f;
                 for (const Lyrics::RubyTag& tag : echo.ruby) {
-                    totalW += UiFont::width(tag.text, UiFont::MOTION_NOTE, rubySize);
+                    float tw = UiFont::width(tag.text, UiFont::MOTION_NOTE, rubySize);
+                    tagWidths.push_back(tw);
+                    totalW += tw;
                 }
                 float rx = x + (echo.width * lens.zoom * scale - totalW) * 0.5f;
                 float ry = y - UiFont::ascent(UiFont::MOTION_LYRIC, size) - rubySize * 0.22f;
-                for (const Lyrics::RubyTag& tag : echo.ruby) {
+                for (size_t i = 0; i < echo.ruby.size(); i++) {
+                    const Lyrics::RubyTag& tag = echo.ruby[i];
                     float tagTone = 0.55f;
                     if (tag.start > 0 || tag.duration > 0) {
                         float tagEnd = (float) (tag.start + std::max(tag.duration, 120));
@@ -1709,13 +1742,18 @@ namespace LyricsMotion {
                             float tagGlow = 1.0f - smooth(((float) ms - tagEnd) / AFTERGLOW);
                             tagTone = mix(0.55f, 0.85f + 0.15f * tagGlow, litIn);
                         }
+                    } else if (echo.start > 0 || echo.duration > 0) {
+                        if (ms >= echo.start) {
+                            float litIn = smooth((float) (ms - echo.start) / 90.0f);
+                            tagTone = mix(0.55f, 0.85f + 0.15f * glow, litIn);
+                        }
                     } else {
                         tagTone = 0.88f;
                     }
                     glyphs(tag.text, rx, ry, rubySize,
                            white(alpha * smooth(t / ECHO_IN) * std::max(extras, live) * tagTone * 0.88f),
                            UiFont::MOTION_NOTE, rubySize);
-                    rx += UiFont::width(tag.text, UiFont::MOTION_NOTE, rubySize);
+                    rx += tagWidths[i];
                 }
             }
         }

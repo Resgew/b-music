@@ -2610,14 +2610,18 @@ private:
             return true;
         };
 
-        auto has_timed_descendant = [&](auto&& self, const xml::Node& node) -> bool {
+        auto has_valid_timed_descendant = [&](auto&& self, const xml::Node& node) -> bool {
             for (const auto& sub : node.children) {
                 if (sub.kind != xml::NodeKind::Element) {
                     continue;
                 }
                 const auto sb = xml::get_attr_compat(sub, NS_TT, "begin", "begin");
                 const auto se = xml::get_attr_compat(sub, NS_TT, "end", "end");
-                if (sb.has_value() && !sb->empty() && se.has_value() && !se->empty()) {
+                int dummy_s = 0;
+                int dummy_e = 0;
+                if (sb.has_value() && !sb->empty() && se.has_value() && !se->empty() &&
+                    try_parse_time_ms(*sb, options_.allow_ms_suffix, dummy_s) &&
+                    try_parse_time_ms(*se, options_.allow_ms_suffix, dummy_e)) {
                     return true;
                 }
                 if (self(self, sub)) {
@@ -2625,6 +2629,18 @@ private:
                 }
             }
             return false;
+        };
+
+        auto validate_nested_times = [&](auto&& self, const xml::Node& node) -> void {
+            for (const auto& sub : node.children) {
+                if (sub.kind != xml::NodeKind::Element) {
+                    continue;
+                }
+                int dummy_s = 0;
+                int dummy_e = 0;
+                try_read_time_range(sub, dummy_s, dummy_e);
+                self(self, sub);
+            }
         };
 
         int container_start = 0;
@@ -2663,15 +2679,11 @@ private:
                 if (sub.kind != xml::NodeKind::Element) {
                     continue;
                 }
-                const auto sb = xml::get_attr_compat(sub, NS_TT, "begin", "begin");
-                const auto se = xml::get_attr_compat(sub, NS_TT, "end", "end");
-                if (sb.has_value() && !sb->empty() && se.has_value() && !se->empty()) {
-                    int bs = 0;
-                    int be = 0;
-                    if (try_read_time_range(sub, bs, be)) {
-                        merge_base_time(bs, be);
-                        found = true;
-                    }
+                int bs = 0;
+                int be = 0;
+                if (try_read_time_range(sub, bs, be)) {
+                    merge_base_time(bs, be);
+                    found = true;
                 } else if (self(self, sub)) {
                     found = true;
                 }
@@ -2717,10 +2729,11 @@ private:
                 const TimingRange sub_fallback = sub_has_time
                                                      ? TimingRange{true, sub_s, sub_e}
                                                      : inherited_fallback;
-                if (has_timed_descendant(has_timed_descendant, sub)) {
+                if (has_valid_timed_descendant(has_valid_timed_descendant, sub)) {
                     self(self, sub, sub_preserve, sub_fallback);
                     continue;
                 }
+                validate_nested_times(validate_nested_times, sub);
                 std::string raw;
                 collect_inline_text(sub, sub_preserve, raw);
                 const std::string text = trim_both(raw);
@@ -2750,7 +2763,8 @@ private:
             const TimingRange node_fallback = t_has_time ? TimingRange{true, t_start, t_end}
                                                          : text_container_timing;
 
-            if (!has_timed_descendant(has_timed_descendant, t_node)) {
+            if (!has_valid_timed_descendant(has_valid_timed_descendant, t_node)) {
+                validate_nested_times(validate_nested_times, t_node);
                 std::string raw;
                 collect_inline_text(t_node, t_preserve, raw);
                 const std::string text = trim_both(raw);
