@@ -804,7 +804,7 @@ namespace LyricsPage {
             float seekY = textTop + TITLE_H + ARTIST_H + SEEK_GAP;
             drawSeekBarAndGetTimeX(left, seekY, size, titleBlock);
             float controlsY = seekY + TRACK + TIME_H + CONTROLS_GAP + CONTROLS_H * 0.5f;
-            PlayerBar::controls("lyrics", cx, controlsY, titleBlock, white(0.72f), white(1.0f));
+            PlayerBar::controls("lyrics", cx, controlsY, titleBlock, white(0.72f), white(1.0f), size);
             if (!titleBlock && NewUi::rightClick &&
                 NewUi::hit(cx - CONTROLS_HALF, controlsY - CONTROLS_H * 0.5f, CONTROLS_HALF * 2.0f, CONTROLS_H)) {
                 NewUi::rightClick = false;
@@ -831,7 +831,8 @@ namespace LyricsPage {
         void dock(const MusicSearch::Song& song, float w, float h, bool blocked, float dt, bool* shortcutHandled) {
             float seekY = h - DOCK_SEEK;
             bool rightBeforeSeek = NewUi::rightClick;
-            float timeX = drawSeekBarAndGetTimeX(MARGIN, seekY, w - MARGIN * 2.0f, blocked || dockTitle.dragging);
+            float seekWidth = w - MARGIN * 2.0f;
+            float timeX = drawSeekBarAndGetTimeX(MARGIN, seekY, seekWidth, blocked || dockTitle.dragging);
             if (rightBeforeSeek && !NewUi::rightClick) {
                 dockTitle.clearSelection();
             }
@@ -854,7 +855,7 @@ namespace LyricsPage {
                 std::string artist = UiFont::fitEnd(song.artists, UiFont::MEDIUM, DOCK_ARTIST, room);
                 UiSelection::textLine(artist, MARGIN, cy + 1.0f, 20.0f, white(0.6f), UiFont::MEDIUM, DOCK_ARTIST);
             }
-            PlayerBar::controls("lyrics", w * 0.5f, cy, titleBlock, white(0.72f), white(1.0f));
+            PlayerBar::controls("lyrics", w * 0.5f, cy, titleBlock, white(0.72f), white(1.0f), seekWidth);
             if (!titleBlock && NewUi::rightClick &&
                 NewUi::hit(w * 0.5f - CONTROLS_HALF, cy - CONTROLS_H * 0.5f, CONTROLS_HALF * 2.0f, CONTROLS_H)) {
                 NewUi::rightClick = false;
