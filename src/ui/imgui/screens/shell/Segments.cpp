@@ -47,6 +47,10 @@ namespace Segments {
         void icon(const Item& item, float cx, float cy, uint32_t rest, float focus) {
             UiWidgets::icon(Ui::glyph(item.glyph), cx, cy, UiRender::mix(rest, UiTheme::accentText(), focus), 11.0f);
         }
+
+        std::string slideId(const std::string& owner) {
+            return "segments#" + owner + "#slide";
+        }
     }
 
     float width(const std::vector<Item>& items) {
@@ -57,13 +61,20 @@ namespace Segments {
         return total;
     }
 
+    void reset(const std::string& owner) {
+        UiState::remove(slideId(owner));
+    }
+
     int draw(const std::string& owner, int current, const std::vector<Item>& items, float x, float y, bool covered,
-             float maxWidth, float* drawnWidth) {
+             float maxWidth, float* drawnWidth, float trailingWidth) {
         if (items.empty()) {
             if (drawnWidth != nullptr) {
                 *drawnWidth = 0.0f;
             }
             return current;
+        }
+        if (trailingWidth > 0.0f && maxWidth > 0.0f) {
+            maxWidth = std::max(4.0f, maxWidth - trailingWidth);
         }
         bool compact = maxWidth > 0.0f && width(items) > maxWidth;
         float padX = PAD_X;
@@ -114,14 +125,13 @@ namespace Segments {
                 index = (int) i;
             }
         }
-        std::string base = "segments#" + owner;
         int count = (int) items.size();
-        float totalW = cursor + 2.0f - x;
+        float totalW = cursor + 2.0f - x + trailingWidth;
         if (drawnWidth != nullptr) {
             *drawnWidth = totalW;
         }
         UiRender::roundRect(x, y, totalW, HEIGHT, 8.0f, UiTheme::surfaceRaised());
-        float slide = std::clamp(UiState::motion(base + "#slide", (float) index, 16.0f), 0.0f, (float) (count - 1));
+        float slide = std::clamp(UiState::motion(slideId(owner), (float) index, 16.0f), 0.0f, (float) (count - 1));
         int lower = std::min((int) slide, count - 1);
         int upper = std::min(lower + 1, count - 1);
         float blend = slide - (float) lower;
