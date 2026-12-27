@@ -123,6 +123,7 @@ namespace PlayerBar {
             static constexpr float GAP = 6.0f;
             static constexpr float HEIGHT = 32.0f;
             static constexpr float DRAG_THRESHOLD = 6.0f;
+            static constexpr float OFFSET = HIT * 0.5f + GAP;
 
             long long frame = -1;
             float cx = 0.0f;
@@ -132,12 +133,26 @@ namespace PlayerBar {
             float scale = 1.0f;
             int count = 0;
             double hideAt = 0.0;
+            bool below = false;
             bool hovered = false;
             bool dismissed = false;
             int pressed = -1;
             float pressX = 0.0f;
             bool dragging = false;
             float alpha = 0.0f;
+
+            bool active() const {
+                return pressed >= 0 || ImGui::GetTime() < hideAt;
+            }
+
+            bool overBridge(float y, float height) const {
+                float radius = height * 0.5f;
+                float nearest = std::clamp(cx, panelX + radius, panelX + panelW - radius);
+                float left = std::min(cx - HIT * 0.5f, nearest);
+                float right = std::max(cx + HIT * 0.5f, nearest);
+                float top = below ? cy + HIT * 0.5f : y + radius;
+                return NewUi::rawHit(left, top, right - left, GAP + radius);
+            }
 
             bool overPanel(float y, float height) const {
                 if (alpha == 0.0f || !NewUi::hit(panelX, y, panelW, height)) {
@@ -211,13 +226,18 @@ namespace PlayerBar {
                 alpha = 0.0f;
             }
 
-            void anchor(float x, float y, float seekX, float seekWidth) {
-                if (seekWidth < HEIGHT) {
+            void anchor(float x, float y, float center, ModeArea area) {
+                int modes = Account::signedIn() ? Player::MODE_COUNT : (int) Player::Mode::Heart;
+                float width = CELL * modes + PAD * 2.0f;
+                bool showBelow = area.belowWidth > 0.0f && y + OFFSET + HEIGHT + PAD <= MainWindow::height();
+                float left = showBelow ? center - area.belowWidth * 0.5f : area.left + GAP;
+                float room = showBelow ? area.belowWidth : area.right - GAP - left;
+                float height = showBelow ? HEIGHT : std::min(HEIGHT, y - OFFSET - area.top - 0.5f);
+                if (room < HEIGHT || height <= 0.0f) {
                     return;
                 }
-                int modes = Account::signedIn() ? Player::MODE_COUNT : (int) Player::Mode::Heart;
-                if (frame != NewUi::frameCounter - 1 || modes != count || std::abs(cx - x) > HIT ||
-                    std::abs(cy - y) > HIT) {
+                if (frame != NewUi::frameCounter - 1 || modes != count || showBelow != below ||
+                    std::abs(cx - x) > HIT || std::abs(cy - y) > HIT) {
                     release();
                     dismissed = false;
                 }
@@ -225,16 +245,15 @@ namespace PlayerBar {
                 cx = x;
                 cy = y;
                 count = modes;
-                float width = CELL * count + PAD * 2.0f;
-                panelW = std::min(seekWidth, width);
+                below = showBelow;
+                panelW = std::min(room, width * height / HEIGHT);
                 scale = panelW / width;
-                panelX = std::clamp(cx - panelW * 0.5f, seekX, seekX + (seekWidth - panelW));
+                panelX = std::clamp(cx - panelW * 0.5f, left, left + (room - panelW));
                 hovered = NewUi::hit(x - HIT * 0.5f, y - HIT * 0.5f, HIT, HIT);
                 if (!hovered) {
                     dismissed = false;
                 }
-                if (hideAt > 0.0 && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-                    NewUi::escapePending = false;
+                if (active() && NewUi::takeEscape()) {
                     release();
                     dismissed = true;
                 }
@@ -250,25 +269,21 @@ namespace PlayerBar {
                     return;
                 }
                 float height = HEIGHT * scale;
-                float y = cy - HIT * 0.5f - GAP - height;
+                float y = below ? cy + OFFSET : cy - OFFSET - height;
                 bool over = overPanel(y, height);
-                bool bridge = NewUi::rawHit(cx - HIT * 0.5f, y + height, HIT, GAP);
-                double now = ImGui::GetTime();
-                if (hovered || over || bridge) {
-                    hideAt = now + 0.2;
+                if (hovered || over || overBridge(y, height)) {
+                    hideAt = ImGui::GetTime() + 0.2;
                 }
-                bool open = pressed >= 0 || now < hideAt;
                 if (alpha == 0.0f) {
                     UiState::put("lyrics#modeOpen", 0.0f);
                     UiState::put("lyrics#modeSlide", (float) Player::mode());
                 }
-                alpha = UiState::motion("lyrics#modeOpen", open ? 1.0f : 0.0f, 22.0f);
+                alpha = UiState::motion("lyrics#modeOpen", active() ? 1.0f : 0.0f, 22.0f);
                 if (alpha < 0.01f) {
                     release();
                     return;
                 }
                 NewUi::markOverlayUnion(panelX, y, panelW, height);
-                NewUi::markOverlayUnion(cx - HIT * 0.5f, y + height, HIT, GAP);
                 float saved = UiRender::alphaMul;
                 UiRender::alphaMul *= alpha;
                 UiWidgets::glassPanel(panelX, y, panelW, height, height * 0.5f);
@@ -1343,14 +1358,14 @@ namespace PlayerBar {
     }
 
     void controls(const std::string& scope, float cx, float cy, bool blocked, uint32_t rest, uint32_t hover,
-                  float seekWidth) {
+                  ModeArea modeArea) {
         Player::Mode mode = Player::mode();
         float modeX = cx - STEP * 2.0f;
         bool lyrics = scope == "lyrics" && ImGui::GetIO().MouseSource != ImGuiMouseSource_TouchScreen;
         bool temporary = Player::temporary();
         if (lyrics && !blocked && !temporary) {
             static ModePicker picker;
-            picker.anchor(modeX, cy, cx - seekWidth * 0.5f, seekWidth);
+            picker.anchor(modeX, cy, cx, modeArea);
         }
         if (temporary) {
             SvgIcon::draw(modeShape(mode), modeX, cy, ICON_SIZE * 1.15f, UiTheme::textFaint());
