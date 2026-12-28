@@ -131,6 +131,14 @@ namespace MusicMenus {
         NewUi::openMenu("song#collect", collectItems(ids), x, y, WIDTH);
     }
 
+    void collectAbove(std::int64_t song, float right, float bottom) {
+        if (song <= 0) {
+            return;
+        }
+        auto ids = std::make_shared<const std::vector<std::int64_t>>(std::vector<std::int64_t>{song});
+        NewUi::openMenuAbove("song#collect", collectItems(ids), right, bottom, WIDTH);
+    }
+
     void batch(std::shared_ptr<const Batch> data, Operation action, float x, float y, float width) {
         using Op = Operation;
         auto ids = std::shared_ptr<const std::vector<std::int64_t>>(data, &data->ids);

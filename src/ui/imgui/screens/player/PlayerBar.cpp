@@ -72,6 +72,7 @@ namespace PlayerBar {
         constexpr float OVERFLOW_CELL_RADIUS = 8.0f;
         constexpr float OVERFLOW_EDGE = 8.0f;
         constexpr double OVERFLOW_REOPEN_DELAY = 0.2;
+        constexpr double LONG_PRESS = 0.5;
         constexpr int GLASS_ALPHA = 158;
         constexpr float BAND = 3.0f;
         constexpr float BAND_HOVER = 5.0f;
@@ -697,6 +698,81 @@ namespace PlayerBar {
         RectBox overflowVolumeCell{};
         bool overflowVolumeScrolled = false;
 
+        struct LikeHold {
+            double startedAt = -1.0;
+            std::int64_t songId = 0;
+
+            void reset() {
+                startedAt = -1.0;
+                songId = 0;
+            }
+        };
+
+        LikeHold inlineLikeHold;
+        LikeHold overflowLikeHold;
+
+        bool updateLikeHold(LikeHold& hold, std::int64_t songId, bool holding, float& squeeze) {
+            squeeze = 0.0f;
+            if (!holding || songId <= 0) {
+                hold.reset();
+                return false;
+            }
+            double now = ImGui::GetTime();
+            if (hold.startedAt < 0.0 || hold.songId != songId) {
+                hold.startedAt = now;
+                hold.songId = songId;
+            }
+            UiState::keepAnimating();
+            double elapsed = now - hold.startedAt;
+            squeeze = (float) std::clamp(elapsed / LONG_PRESS, 0.0, 1.0);
+            if (elapsed >= LONG_PRESS) {
+                NewUi::cancelClick();
+                hold.reset();
+                return true;
+            }
+            return false;
+        }
+
+        void drawLikeButton(const MusicSearch::Song& song, float x, float cy, bool blocked) {
+            float hitX = x - HIT * 0.5f;
+            float hitY = cy - HIT * 0.5f;
+            bool liked = Library::likes(song.id);
+            std::string likes = Player::likes();
+            bool hovered = !blocked && NewUi::hit(hitX, hitY, HIT, HIT);
+            bool clicked = !blocked && NewUi::click(hitX, hitY, HIT, HIT);
+            bool holding = hovered && NewUi::mouseDown && NewUi::pressedIn(hitX, hitY, HIT, HIT);
+            float squeeze = 0.0f;
+            bool collect = updateLikeHold(inlineLikeHold, song.id, holding, squeeze);
+            float lit = UiState::motion("player#like#hover", hovered ? 1.0f : 0.0f, 20.0f);
+            uint32_t ink = liked ? UiRender::mix(UiTheme::danger(), 0xFFFFFFFFu, 0.12f * lit)
+                                 : UiRender::mix(UiTheme::textFaint(), UiTheme::textPrimary(), lit);
+            uint32_t labelRest = UiTheme::isLight() ? UiTheme::textMuted() : UiTheme::textSecondary();
+            uint32_t label = liked ? ink : UiRender::mix(labelRest, UiTheme::textPrimary(), lit);
+            MusicRows::badgeIcon((int) SvgIcon::Shape::Heart, x, cy, ICON_SIZE * (1.0f - 0.12f * squeeze), ink, liked,
+                                 likes, label);
+            if (hovered) {
+                UiCursor::hand();
+                if (NewUi::menuOwner != "song#collect") {
+                    Page::tooltip(liked ? "取消喜欢，长按收藏到歌单" : "喜欢，长按收藏到歌单", hitX, hitY, HIT, HIT);
+                }
+            }
+            if (collect) {
+                UiSound::request(UiSound::TICK);
+                if (!Account::signedIn()) {
+                    LoginDialog::open();
+                } else {
+                    MusicMenus::collectAbove(song.id, x + HIT * 0.5f, cy - HIT * 0.5f - 4.0f);
+                }
+            } else if (clicked) {
+                UiSound::request(UiSound::TICK);
+                if (!Account::signedIn()) {
+                    LoginDialog::open();
+                } else {
+                    Library::like(song.id, !liked, song.name);
+                }
+            }
+        }
+
         std::string qualityLabel() {
             return Player::level().empty() ? Player::qualityName(Player::quality()) : Player::level();
         }
@@ -830,18 +906,7 @@ namespace PlayerBar {
                     }
                     break;
                 }
-                case Tool::Like: {
-                    bool liked = Library::likes(song.id);
-                    std::string likes = Player::likes();
-                    if (MusicRows::heartButton("player#like", liked, x, cy, ICON_SIZE, blocked, std::string(), likes)) {
-                        if (!Account::signedIn()) {
-                            LoginDialog::open();
-                        } else {
-                            Library::like(song.id, !liked, song.name);
-                        }
-                    }
-                    break;
-                }
+                case Tool::Like: drawLikeButton(song, x, cy, blocked); break;
                 case Tool::Dislike: {
                     if (MusicRows::shapeButton("player#dislike", (int) SvgIcon::Shape::ThumbsDown, "不喜欢这首", x, cy,
                                                ICON_SIZE, UiTheme::textMuted(), UiTheme::textPrimary(), blocked)) {
@@ -863,6 +928,7 @@ namespace PlayerBar {
             void release() override {
                 overflowOpened = false;
                 overflowVolumeScrolled = false;
+                overflowLikeHold.reset();
                 overflowClosedAt = ImGui::GetTime();
             }
 
@@ -924,7 +990,8 @@ namespace PlayerBar {
                 case Tool::Together: return Together::active() ? "一起听中" : "一起听";
                 case Tool::DesktopLyrics: return DesktopLyrics::enabled() ? "关闭桌面歌词" : "打开桌面歌词";
                 case Tool::Comment: return "评论";
-                case Tool::Like: return Library::likes(song.id) ? "取消喜欢" : "喜欢";
+                case Tool::Like:
+                    return Library::likes(song.id) ? "取消喜欢，长按收藏到歌单" : "喜欢，长按收藏到歌单";
                 case Tool::Dislike: return "不喜欢这首";
             }
             return std::string();
@@ -956,6 +1023,13 @@ namespace PlayerBar {
                 case Tool::Equalizer: id += "eq"; break;
             }
             bool hovered = !blocked && NewUi::hit(cellX, cellY, cellW, cellH);
+            bool clicked = !blocked && NewUi::click(cellX, cellY, cellW, cellH);
+            float squeeze = 0.0f;
+            bool collect = false;
+            if (tool == Tool::Like) {
+                bool holding = hovered && NewUi::mouseDown && NewUi::pressedIn(cellX, cellY, cellW, cellH);
+                collect = updateLikeHold(overflowLikeHold, overflowSong.id, holding, squeeze);
+            }
             float lit = UiState::motion(id + "#hover", hovered ? 1.0f : 0.0f, 20.0f);
             bool active = toolActive(tool);
             if (active) {
@@ -975,7 +1049,8 @@ namespace PlayerBar {
             uint32_t ink = liked ? UiRender::mix(UiTheme::danger(), 0xFFFFFFFFu, 0.12f * lit)
                                  : UiRender::mix(rest, UiTheme::textPrimary(), lit);
             uint32_t label = liked ? ink : UiRender::mix(UiTheme::textSecondary(), UiTheme::textPrimary(), lit);
-            MusicRows::badgeIcon((int) toolShape(tool), cx, cy, ICON_SIZE, ink, liked, badge, label);
+            MusicRows::badgeIcon((int) toolShape(tool), cx, cy, ICON_SIZE * (1.0f - 0.12f * squeeze), ink, liked, badge,
+                                 label);
             if (tool == Tool::Together && Together::room().stage == Together::Stage::Live) {
                 UiRender::circle(cx + ICON_SIZE * 0.55f, cy - ICON_SIZE * 0.55f, 3.0f, UiTheme::textPrimary());
             }
@@ -993,7 +1068,18 @@ namespace PlayerBar {
                     }
                 }
             }
-            if (blocked || !NewUi::click(cellX, cellY, cellW, cellH)) {
+            if (collect) {
+                UiSound::request(UiSound::TICK);
+                std::int64_t songId = overflowSong.id;
+                closeOverflow();
+                if (!Account::signedIn()) {
+                    LoginDialog::open();
+                } else {
+                    MusicMenus::collectAbove(songId, overflowAnchorX + HIT * 0.5f, overflowAnchorBottom + 2.0f);
+                }
+                return;
+            }
+            if (blocked || !clicked) {
                 return;
             }
             UiSound::request(UiSound::TICK);
@@ -1478,6 +1564,8 @@ namespace PlayerBar {
     void draw() {
         const MusicSearch::Song* song = Player::current();
         if (song == nullptr) {
+            inlineLikeHold.reset();
+            overflowLikeHold.reset();
             closeOverflow();
         }
         bool blocked = false;
