@@ -62,7 +62,6 @@ namespace PlaylistPage {
         constexpr float BUTTON_H = 30.0f;
         constexpr float BUTTON_GAP = 10.0f;
         constexpr float BUTTON_ROW_GAP = 8.0f;
-        constexpr float MULTI_W = 68.0f;
         constexpr float ACTION_SPEED = 18.0f;
         constexpr float PLAYS_H = 20.0f;
         constexpr float PLAYS_INSET = 8.0f;
@@ -96,7 +95,7 @@ namespace PlaylistPage {
             bool held = false;
         };
 
-        enum ActionId { ACT_PLAY, ACT_SUBSCRIBE, ACT_DOWNLOAD, ACT_SHARE, ACT_MULTI, ACT_COUNT };
+        enum ActionId { ACT_PLAY, ACT_SUBSCRIBE, ACT_DOWNLOAD, ACT_SHARE, ACT_COUNT };
 
         struct ActionButton {
             ActionId id = ACT_PLAY;
@@ -298,7 +297,7 @@ namespace PlaylistPage {
                 item.id = id;
                 item.label = label;
                 item.glyph = glyph;
-                item.width = id == ACT_MULTI ? MULTI_W : Page::buttonWidth(item.label, glyph);
+                item.width = Page::buttonWidth(item.label, glyph);
                 return item;
             };
             add(ACT_PLAY, "播放全部", Icon::PLAY).disabled = detail.tracks.empty();
@@ -310,9 +309,6 @@ namespace PlaylistPage {
             }
             add(ACT_DOWNLOAD, "下载全部", Icon::DOWNLOAD).disabled = detail.tracks.empty();
             add(ACT_SHARE, "分享", Icon::SHARE);
-            if (tab == TAB_SONGS && !detail.tracks.empty()) {
-                add(ACT_MULTI, "多选", Icon::CHECK);
-            }
 
             float cursorX = 0.0f;
             int row = 0;
@@ -364,7 +360,6 @@ namespace PlaylistPage {
                                               detail.cover, bx, by + BUTTON_H + 4.0f);
                         }
                         break;
-                    case ACT_MULTI: SongSelection::entry("playlist", bx, by, blocked, BUTTON_H); break;
                     default: break;
                 }
             }
@@ -473,6 +468,63 @@ namespace PlaylistPage {
             }
             return items;
         }
+
+        struct MultiButton {
+            static constexpr float PAD = 12.0f;
+            static constexpr float ICON_W = 20.0f;
+
+            float x = 0.0f;
+            float y = 0.0f;
+            float width = 0.0f;
+            bool compact = false;
+            bool hovered = false;
+
+            void measure(float room) {
+                float label = std::max(UiFont::width("多选", UiFont::MEDIUM, UiWidgets::TEXT_CONTROL),
+                                       UiFont::width("取消", UiFont::MEDIUM, UiWidgets::TEXT_CONTROL));
+                float full = PAD * 2.0f + ICON_W + label;
+                compact = full > room;
+                width = compact ? 40.0f : full;
+            }
+
+            void input(float right, float top, bool blocked) {
+                x = right - width - 2.0f;
+                y = top;
+                hovered = !blocked && NewUi::hit(x, y, width, Segments::HEIGHT);
+                if (hovered && NewUi::click(x, y, width, Segments::HEIGHT)) {
+                    UiSound::request(UiSound::TICK);
+                    SongSelection::toggle(SongSelection::Surface::Page);
+                }
+            }
+
+            void draw(bool selecting) const {
+                if (width <= 0.0f) {
+                    return;
+                }
+                float cx = x + (compact ? width * 0.5f : PAD + 7.0f);
+                float cy = y + Segments::HEIGHT * 0.5f;
+                uint32_t color = selecting ? UiTheme::accentText()
+                                           : hovered ? UiTheme::textSecondary() : UiTheme::textMuted();
+                if (selecting) {
+                    UiWidgets::icon(Ui::glyph(Icon::CLOSE), cx, cy, color, 11.0f);
+                } else {
+                    for (float line : {cy - 3.0f, cy + 3.0f}) {
+                        UiRender::checkMark(cx - 3.5f, line, 5.0f, 1.2f, color);
+                        UiRender::roundRect(cx, line - 0.6f, 6.0f, 1.2f, 0.6f, color);
+                    }
+                }
+                if (!compact) {
+                    UiRender::textLine(selecting ? "取消" : "多选", x + PAD + ICON_W, y, Segments::HEIGHT, color,
+                                       UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
+                }
+                if (hovered) {
+                    UiCursor::hand();
+                    if (compact) {
+                        Page::tooltip(selecting ? "取消多选" : "多选", x, y, width, Segments::HEIGHT);
+                    }
+                }
+            }
+        };
 
         std::string folded(const std::string& text) {
             std::string out = text;
@@ -589,7 +641,7 @@ namespace PlaylistPage {
         }
 
         void songs(const Playlists::Detail& detail, const std::vector<int>* hits, const std::string& query, float left,
-                   float right, float y, float top, float bottom, bool blocked) {
+                   float right, float y, float top, float bottom, bool blocked, const MultiButton& multi) {
             float width = right - left;
             int count = hits != nullptr ? (int) hits->size() : (int) detail.tracks.size();
             auto at = [&](int i) { return hits != nullptr ? (size_t) (*hits)[(size_t) i] : (size_t) i; };
@@ -631,6 +683,7 @@ namespace PlaylistPage {
             } else if (count == 0) {
                 message(hits != nullptr ? "没有找到相关歌曲" : "歌单里还没有歌曲", left, right, footY, STATUS_H);
             }
+            multi.draw(selection.active());
         }
 
         float subscribersHeight(const Playlists::Subscribers& list, float width) {
@@ -961,6 +1014,7 @@ namespace PlaylistPage {
 
     void open(std::int64_t id) {
         tab = TAB_SONGS;
+        Segments::reset("playlist");
         draft.id = 0;
         actionAnim = {};
         locatingPlaylist = 0;
@@ -1006,6 +1060,7 @@ namespace PlaylistPage {
         float tabsOffset = headerH + TABS_GAP;
         float bodyOffset = tabsOffset + Segments::HEIGHT + LIST_GAP;
         if (finder.id != id) {
+            Segments::reset("playlist");
             bool wanted = finder.wanted;
             finder = Finder();
             finder.id = id;
@@ -1087,18 +1142,22 @@ namespace PlaylistPage {
             drawHeader(detail, headerLayout, left, right, y, blocked);
         }
         float tabsY = y + tabsOffset;
+        MultiButton multi;
         if (tabsY + Segments::HEIGHT > top && tabsY < bottom) {
             std::vector<Segments::Item> items = tabItems(detail);
             bool searchable = tab == TAB_SONGS && (!detail.tracks.empty() || !query.empty());
-            float findW = 0.0f;
-            if (searchable) {
-                findW = std::clamp(width - Segments::width(items) - FIND_GAP, std::min(FIND_MIN, width * 0.4f), FIND_W);
-                findField(right - findW, tabsY, findW, blocked);
+            float room = searchable ? width - std::min(FIND_MIN, width * 0.4f) - FIND_GAP : width;
+            if (searchable && !detail.tracks.empty() && (hits == nullptr || !hits->empty())) {
+                multi.measure(room - Segments::width(items));
             }
-            int next = Segments::draw("playlist", tab, items, left, tabsY, blocked,
-                                      searchable ? width - findW - FIND_GAP : width);
-            if (next != tab) {
-                tab = next;
+            float drawn = 0.0f;
+            tab = Segments::draw("playlist", tab, items, left, tabsY, blocked, room, &drawn, multi.width);
+            if (multi.width > 0.0f) {
+                multi.input(left + drawn, tabsY, blocked);
+            }
+            if (searchable) {
+                float findW = std::min(FIND_W, width - drawn - FIND_GAP);
+                findField(right - findW, tabsY, findW, blocked);
             }
         }
         float bodyY = y + bodyOffset;
@@ -1109,7 +1168,7 @@ namespace PlaylistPage {
         } else if (subscriberList != nullptr) {
             subscribers(id, *subscriberList, left, right, bodyY, top, bottom, blocked);
         } else {
-            songs(detail, hits, query, left, right, bodyY, top, bottom, blocked || locate.hovered);
+            songs(detail, hits, query, left, right, bodyY, top, bottom, blocked || locate.hovered, multi);
         }
         scroll.end();
         if (MusicRows::drawLocate(locate, Page::occluded())) {
