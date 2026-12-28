@@ -551,7 +551,7 @@ namespace LyricsPage {
             LyricsBackdrop::draw(backdrop, source, options, w, h, radius, TOP_CORNERS);
         }
 
-        float drawSeekBarAndGetTimeX(float x, float y, float w, bool blocked) {
+        PlayerBar::ModeArea drawSeekBar(float x, float y, float w, bool blocked) {
             double duration = Player::duration();
             bool usable = duration > 0.0 && !blocked;
             float hitY = y - TRACK_HIT * 0.5f + TRACK * 0.5f;
@@ -600,7 +600,7 @@ namespace LyricsPage {
             if (released) {
                 Player::seek(seekDrag.value * duration);
             }
-            return x + w - totalW;
+            return {x + UiFont::width(elapsed, UiFont::MEDIUM, TIME_SIZE), x + w - totalW, hitY + TRACK_HIT};
         }
 
         void heart(const MusicSearch::Song& song, float cx, float cy, bool blocked) {
@@ -802,14 +802,18 @@ namespace LyricsPage {
                 UiSelection::textLine(artist, left, textTop + TITLE_H, ARTIST_H, white(0.6f), UiFont::MEDIUM, ARTIST_SIZE);
             }
             float seekY = textTop + TITLE_H + ARTIST_H + SEEK_GAP;
-            drawSeekBarAndGetTimeX(left, seekY, size, titleBlock);
+            auto modeArea = drawSeekBar(left, seekY, size, titleBlock);
+            bool failed = Lyrics::state() == Lyrics::State::Failed;
+            if (!failed) {
+                modeArea.belowWidth = size;
+            }
             float controlsY = seekY + TRACK + TIME_H + CONTROLS_GAP + CONTROLS_H * 0.5f;
-            PlayerBar::controls("lyrics", cx, controlsY, titleBlock, white(0.72f), white(1.0f));
+            PlayerBar::controls("lyrics", cx, controlsY, titleBlock, white(0.72f), white(1.0f), modeArea);
             if (!titleBlock && NewUi::rightClick &&
                 NewUi::hit(cx - CONTROLS_HALF, controlsY - CONTROLS_H * 0.5f, CONTROLS_HALF * 2.0f, CONTROLS_H)) {
                 NewUi::rightClick = false;
             }
-            if (Lyrics::state() == Lyrics::State::Failed) {
+            if (failed) {
                 const std::string text = "歌词加载失败 点此重试";
                 float textW = UiFont::width(text, UiFont::MEDIUM, TIME_SIZE);
                 float tx = cx - textW * 0.5f;
@@ -831,7 +835,7 @@ namespace LyricsPage {
         void dock(const MusicSearch::Song& song, float w, float h, bool blocked, float dt, bool* shortcutHandled) {
             float seekY = h - DOCK_SEEK;
             bool rightBeforeSeek = NewUi::rightClick;
-            float timeX = drawSeekBarAndGetTimeX(MARGIN, seekY, w - MARGIN * 2.0f, blocked || dockTitle.dragging);
+            auto modeArea = drawSeekBar(MARGIN, seekY, w - MARGIN * 2.0f, blocked || dockTitle.dragging);
             if (rightBeforeSeek && !NewUi::rightClick) {
                 dockTitle.clearSelection();
             }
@@ -854,12 +858,12 @@ namespace LyricsPage {
                 std::string artist = UiFont::fitEnd(song.artists, UiFont::MEDIUM, DOCK_ARTIST, room);
                 UiSelection::textLine(artist, MARGIN, cy + 1.0f, 20.0f, white(0.6f), UiFont::MEDIUM, DOCK_ARTIST);
             }
-            PlayerBar::controls("lyrics", w * 0.5f, cy, titleBlock, white(0.72f), white(1.0f));
+            PlayerBar::controls("lyrics", w * 0.5f, cy, titleBlock, white(0.72f), white(1.0f), modeArea);
             if (!titleBlock && NewUi::rightClick &&
                 NewUi::hit(w * 0.5f - CONTROLS_HALF, cy - CONTROLS_H * 0.5f, CONTROLS_HALF * 2.0f, CONTROLS_H)) {
                 NewUi::rightClick = false;
             }
-            LyricsView::railRow(w - MARGIN + 6.0f, cy, timeX, titleBlock);
+            LyricsView::railRow(w - MARGIN + 6.0f, cy, modeArea.right, titleBlock);
         }
 
         float detailsHeight(float size) {

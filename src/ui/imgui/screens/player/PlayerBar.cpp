@@ -117,6 +117,181 @@ namespace PlayerBar {
             }
         }
 
+        class ModePicker final : public Overlay {
+            static constexpr float CELL = 32.0f;
+            static constexpr float PAD = 4.0f;
+            static constexpr float GAP = 6.0f;
+            static constexpr float HEIGHT = 32.0f;
+            static constexpr float DRAG_THRESHOLD = 6.0f;
+            static constexpr float OFFSET = HIT * 0.5f + GAP;
+
+            long long frame = -1;
+            float cx = 0.0f;
+            float cy = 0.0f;
+            float panelX = 0.0f;
+            float panelW = 0.0f;
+            float scale = 1.0f;
+            int count = 0;
+            double hideAt = 0.0;
+            bool below = false;
+            bool hovered = false;
+            bool dismissed = false;
+            int pressed = -1;
+            float pressX = 0.0f;
+            bool dragging = false;
+            float alpha = 0.0f;
+
+            bool active() const {
+                return pressed >= 0 || ImGui::GetTime() < hideAt;
+            }
+
+            bool overBridge(float y, float height) const {
+                float radius = height * 0.5f;
+                float nearest = std::clamp(cx, panelX + radius, panelX + panelW - radius);
+                float left = std::min(cx - HIT * 0.5f, nearest);
+                float right = std::max(cx + HIT * 0.5f, nearest);
+                float top = below ? cy + HIT * 0.5f : y + radius;
+                return NewUi::rawHit(left, top, right - left, GAP + radius);
+            }
+
+            bool overPanel(float y, float height) const {
+                if (alpha == 0.0f || !NewUi::hit(panelX, y, panelW, height)) {
+                    return false;
+                }
+                float radius = height * 0.5f;
+                float nearest = std::clamp(NewUi::mouseX, panelX + radius, panelX + panelW - radius);
+                return std::hypot(NewUi::mouseX - nearest, NewUi::mouseY - y - radius) <= radius;
+            }
+
+            void choices(float y, float height, bool over) {
+                float cell = CELL * scale;
+                float pad = PAD * scale;
+                float pos = (NewUi::mouseX - panelX - pad) / cell - 0.5f;
+                float last = (float) (count - 1);
+                int slot = (int) std::round(std::clamp(pos, 0.0f, last));
+                if (over && NewUi::press(panelX, y, panelW, height)) {
+                    pressed = slot;
+                    pressX = NewUi::mouseX;
+                }
+                if (over || pressed >= 0) {
+                    UiCursor::hand();
+                    NewUi::rightClick = false;
+                }
+                float slide = (float) Player::mode();
+                if (pressed >= 0) {
+                    float dx = NewUi::mouseX - pressX;
+                    dragging = dragging || std::abs(dx) >= DRAG_THRESHOLD;
+                    slide = dragging ? std::clamp(pressed + dx / cell, 0.0f, last) : (float) pressed;
+                    if (!NewUi::mouseDown) {
+                        auto target = (Player::Mode) std::round(slide);
+                        if (NewUi::pendingRelease && over && target != Player::mode()) {
+                            Player::setMode(target);
+                            UiSound::request(UiSound::TICK);
+                        }
+                        pressed = -1;
+                        dragging = false;
+                        slide = (float) Player::mode();
+                    }
+                }
+                if (dragging) {
+                    UiState::put("lyrics#modeSlide", slide);
+                } else {
+                    slide = UiState::motion("lyrics#modeSlide", slide, 24.0f);
+                }
+                bool selected = pressed >= 0 || (int) Player::mode() < count;
+                if (selected) {
+                    float left = panelX + pad + std::min(slide, last) * cell;
+                    float pill = height - pad * 2.0f;
+                    float top = y + pad;
+                    UiRender::roundRect(left, top, cell, pill, pill * 0.5f, UiRender::color(255, 255, 255, 42));
+                    UiRender::outline(left, top, cell, pill, pill * 0.5f, UiRender::color(255, 255, 255, 52));
+                }
+                int active = selected ? (int) std::round(slide) : -1;
+                for (int i = 0; i < count; i++) {
+                    bool lit = i == active || (over && pressed < 0 && i == slot);
+                    SvgIcon::draw(modeShape((Player::Mode) i), panelX + pad + (i + 0.5f) * cell, y + height * 0.5f,
+                                  ICON_SIZE * scale, UiRender::color(255, 255, 255, lit ? 255 : 190));
+                }
+            }
+
+        public:
+            ModePicker() {
+                UiOverlays::addLayerBefore(this, UiOverlays::sub);
+            }
+
+            void release() override {
+                hideAt = 0.0;
+                pressed = -1;
+                dragging = false;
+                alpha = 0.0f;
+            }
+
+            void anchor(float x, float y, float center, ModeArea area) {
+                int modes = Account::signedIn() ? Player::MODE_COUNT : (int) Player::Mode::Heart;
+                float width = CELL * modes + PAD * 2.0f;
+                bool showBelow = area.belowWidth > 0.0f && y + OFFSET + HEIGHT + PAD <= MainWindow::height();
+                float left = showBelow ? center - area.belowWidth * 0.5f : area.left + GAP;
+                float room = showBelow ? area.belowWidth : area.right - GAP - left;
+                float height = showBelow ? HEIGHT : std::min(HEIGHT, y - OFFSET - area.top - 0.5f);
+                if (room < HEIGHT || height <= 0.0f) {
+                    return;
+                }
+                if (frame != NewUi::frameCounter - 1 || modes != count || showBelow != below ||
+                    std::abs(cx - x) > HIT || std::abs(cy - y) > HIT) {
+                    release();
+                    dismissed = false;
+                }
+                frame = NewUi::frameCounter;
+                cx = x;
+                cy = y;
+                count = modes;
+                below = showBelow;
+                panelW = std::min(room, width * height / HEIGHT);
+                scale = panelW / width;
+                panelX = std::clamp(cx - panelW * 0.5f, left, left + (room - panelW));
+                hovered = NewUi::hit(x - HIT * 0.5f, y - HIT * 0.5f, HIT, HIT);
+                if (!hovered) {
+                    dismissed = false;
+                }
+                if (active() && NewUi::takeEscape()) {
+                    release();
+                    dismissed = true;
+                }
+            }
+
+            void draw() override {
+                if (frame != NewUi::frameCounter || !LyricsPage::isOpen() || !UiOverlays::isEmpty() ||
+                    ImGui::GetIO().AppFocusLost || !ImGui::IsMousePosValid()) {
+                    release();
+                    return;
+                }
+                if (alpha == 0.0f && (!hovered || dismissed || ImGui::IsMouseDown(ImGuiMouseButton_Left))) {
+                    return;
+                }
+                float height = HEIGHT * scale;
+                float y = below ? cy + OFFSET : cy - OFFSET - height;
+                bool over = overPanel(y, height);
+                if (hovered || over || overBridge(y, height)) {
+                    hideAt = ImGui::GetTime() + 0.2;
+                }
+                if (alpha == 0.0f) {
+                    UiState::put("lyrics#modeOpen", 0.0f);
+                    UiState::put("lyrics#modeSlide", (float) Player::mode());
+                }
+                alpha = UiState::motion("lyrics#modeOpen", active() ? 1.0f : 0.0f, 22.0f);
+                if (alpha < 0.01f) {
+                    release();
+                    return;
+                }
+                NewUi::markOverlayUnion(panelX, y, panelW, height);
+                float saved = UiRender::alphaMul;
+                UiRender::alphaMul *= alpha;
+                UiWidgets::glassPanel(panelX, y, panelW, height, height * 0.5f);
+                choices(y, height, over);
+                UiRender::alphaMul = saved;
+            }
+        };
+
         SvgIcon::Shape volumeShape(bool silent) {
             if (silent) {
                 return SvgIcon::Shape::VolumeMute;
@@ -1182,16 +1357,24 @@ namespace PlayerBar {
         volumeControls(id, right, centerY, VOLUME_W, blocked);
     }
 
-    void controls(const std::string& scope, float cx, float cy, bool blocked, uint32_t rest, uint32_t hover) {
+    void controls(const std::string& scope, float cx, float cy, bool blocked, uint32_t rest, uint32_t hover,
+                  ModeArea modeArea) {
         Player::Mode mode = Player::mode();
         float modeX = cx - STEP * 2.0f;
-        if (Player::temporary()) {
+        bool lyrics = scope == "lyrics" && ImGui::GetIO().MouseSource != ImGuiMouseSource_TouchScreen;
+        bool temporary = Player::temporary();
+        if (lyrics && !blocked && !temporary) {
+            static ModePicker picker;
+            picker.anchor(modeX, cy, cx, modeArea);
+        }
+        if (temporary) {
             SvgIcon::draw(modeShape(mode), modeX, cy, ICON_SIZE * 1.15f, UiTheme::textFaint());
             if (!blocked && NewUi::hit(modeX - HIT * 0.5f, cy - HIT * 0.5f, HIT, HIT)) {
                 Page::tooltip("临时播放期间按顺序播放", modeX - HIT * 0.5f, cy - HIT * 0.5f, HIT, HIT);
             }
-        } else if (MusicRows::shapeButton(scope + "#mode", (int) modeShape(mode), Player::modeName(mode), modeX, cy,
-                                          ICON_SIZE, rest, hover, blocked)) {
+        } else if (MusicRows::shapeButton(scope + "#mode", (int) modeShape(mode),
+                                          lyrics ? std::string() : Player::modeName(mode), modeX, cy, ICON_SIZE, rest,
+                                          hover, blocked)) {
             Player::setMode(Player::nextMode());
         } else if (!blocked && NewUi::rightClick && NewUi::hit(modeX - HIT * 0.5f, cy - HIT * 0.5f, HIT, HIT)) {
             NewUi::rightClick = false;
