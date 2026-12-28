@@ -307,6 +307,9 @@ namespace AnthologyView {
                         out.lines.push_back(makeTextLine(row, y, bodyLineH, bodySize, UiFont::SERIF, 0.86f, false));
                         y += bodyLineH;
                     }
+                    if (i + 1 < entry.lines.size() && !entry.lines[i + 1].empty()) {
+                        y += std::round(6.0f * scaleMul);
+                    }
                 }
             }
 

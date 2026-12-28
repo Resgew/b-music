@@ -215,9 +215,12 @@ namespace Anthology {
             entry.author = trim(Json::text(item, "author"));
             entry.custom = custom;
 
-            auto linesIt = item.find("lines");
-            if (linesIt != item.end() && linesIt->is_array()) {
-                for (const auto& elem : *linesIt) {
+            auto readLineArray = [&](const char* key) {
+                auto it = item.find(key);
+                if (it == item.end() || !it->is_array()) {
+                    return;
+                }
+                for (const auto& elem : *it) {
                     if (elem.is_string()) {
                         std::string normalized = normalizeText(elem.get<std::string>());
                         for (auto& line : splitLines(normalized)) {
@@ -226,6 +229,10 @@ namespace Anthology {
                     }
                 }
                 trimEmptyLines(entry.lines);
+            };
+            readLineArray("lines");
+            if (entry.lines.empty()) {
+                readLineArray("paragraphs");
             }
             if (entry.lines.empty()) {
                 std::string body = Json::text(item, "content");

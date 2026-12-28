@@ -1438,15 +1438,64 @@ namespace UiFont {
         return fitCut(text, family, size, available, true);
     }
 
+    static bool noLineStart(char32_t c) {
+        switch (c) {
+            case 0xFF0C:
+            case 0x3002:
+            case 0xFF1F:
+            case 0xFF01:
+            case 0xFF1B:
+            case 0xFF1A:
+            case 0x3001:
+            case 0x201D:
+            case 0x2019:
+            case 0xFF09:
+            case 0x3015:
+            case 0x3011:
+            case 0x300B:
+            case 0x300D:
+            case 0x300F:
+            case 0x3009:
+            case 0x2026:
+            case 0x2014:
+            case 0x00B7:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    static bool noLineEnd(char32_t c) {
+        switch (c) {
+            case 0x201C:
+            case 0x2018:
+            case 0xFF08:
+            case 0x3014:
+            case 0x3010:
+            case 0x300A:
+            case 0x300C:
+            case 0x300E:
+            case 0x3008:
+                return true;
+            default:
+                return false;
+        }
+    }
+
     static bool breaksAnywhere(char32_t c) {
         return (c >= 0x2E80 && c <= 0x9FFF) || (c >= 0xAC00 && c <= 0xD7AF) || (c >= 0xF900 && c <= 0xFAFF) ||
-                (c >= 0xFF00 && c <= 0xFFEF);
+                (c >= 0xFF00 && c <= 0xFFEF) || noLineStart(c) || noLineEnd(c);
     }
 
     std::vector<std::string> wrap(const std::string& text, int family, float size, float maxWidth) {
         family = resolved(family);
         std::vector<std::string> lines;
         auto fits = [&](const std::u32string& value) { return width(Ui::encode(value), family, size) <= maxWidth; };
+        auto trimTrailingSpaces = [](std::u32string& value) {
+            while (!value.empty() && value.back() == U' ') {
+                value.pop_back();
+            }
+        };
         std::u32string all = Ui::decode(text);
         size_t start = 0;
         while (true) {
@@ -1469,45 +1518,100 @@ namespace UiFont {
                 tokens.push_back(paragraph.substr(i, j - i));
                 i = j;
             }
-            std::u32string line;
-            auto splitLong = [&]() {
-                if (fits(line)) {
-                    return;
-                }
-                std::u32string piece;
-                for (char32_t c : line) {
-                    if (!piece.empty() && !fits(piece + c)) {
-                        lines.push_back(Ui::encode(piece));
-                        piece.clear();
+            auto lastCharBefore = [&](size_t idx) -> char32_t {
+                while (idx > 0) {
+                    --idx;
+                    const std::u32string& tok = tokens[idx];
+                    if (!tok.empty() && tok[0] != U' ') {
+                        return tok.back();
                     }
-                    piece.push_back(c);
                 }
-                line = piece;
+                return 0;
             };
-            for (const std::u32string& token : tokens) {
-                bool space = token[0] == U' ';
-                if (line.empty()) {
-                    if (!space) {
-                        line = token;
-                        splitLong();
+            auto firstCharAtOrAfter = [&](size_t idx) -> char32_t {
+                while (idx < tokens.size()) {
+                    const std::u32string& tok = tokens[idx];
+                    if (!tok.empty() && tok[0] != U' ') {
+                        return tok.front();
+                    }
+                    ++idx;
+                }
+                return 0;
+            };
+            size_t pos = 0;
+            bool emitted = false;
+            while (pos < tokens.size()) {
+                while (pos < tokens.size() && tokens[pos][0] == U' ') {
+                    ++pos;
+                }
+                if (pos >= tokens.size()) {
+                    break;
+                }
+                if (!fits(tokens[pos])) {
+                    const std::u32string& tok = tokens[pos];
+                    std::u32string piece;
+                    size_t taken = 0;
+                    for (char32_t c : tok) {
+                        if (!piece.empty() && !fits(piece + c)) {
+                            break;
+                        }
+                        piece.push_back(c);
+                        ++taken;
+                    }
+                    lines.push_back(Ui::encode(piece));
+                    emitted = true;
+                    if (taken < tok.size()) {
+                        tokens[pos] = tok.substr(taken);
+                    } else {
+                        ++pos;
                     }
                     continue;
                 }
-                if (fits(line + token)) {
-                    line += token;
-                    continue;
+                std::u32string line = tokens[pos];
+                size_t lineEnd = pos + 1;
+                while (lineEnd < tokens.size() && fits(line + tokens[lineEnd])) {
+                    line += tokens[lineEnd];
+                    ++lineEnd;
                 }
-                while (!line.empty() && line.back() == U' ') {
-                    line.pop_back();
+                size_t nextNonSpace = lineEnd;
+                while (nextNonSpace < tokens.size() && tokens[nextNonSpace][0] == U' ') {
+                    ++nextNonSpace;
                 }
-                lines.push_back(Ui::encode(line));
-                line = space ? std::u32string() : token;
-                splitLong();
+                if (nextNonSpace >= tokens.size()) {
+                    trimTrailingSpaces(line);
+                    lines.push_back(Ui::encode(line));
+                    emitted = true;
+                    break;
+                }
+                size_t cut = lineEnd;
+                char32_t prev = lastCharBefore(cut);
+                char32_t next = firstCharAtOrAfter(cut);
+                if (noLineEnd(prev) || noLineStart(next)) {
+                    for (size_t k = lineEnd; k > pos + 1; --k) {
+                        size_t candidate = k - 1;
+                        if (tokens[candidate][0] == U' ') {
+                            continue;
+                        }
+                        char32_t candPrev = lastCharBefore(candidate);
+                        char32_t candNext = tokens[candidate].front();
+                        if (candPrev != 0 && !noLineEnd(candPrev) && !noLineStart(candNext)) {
+                            cut = candidate;
+                            break;
+                        }
+                    }
+                }
+                std::u32string out;
+                for (size_t k = pos; k < cut; ++k) {
+                    out += tokens[k];
+                }
+                trimTrailingSpaces(out);
+                lines.push_back(Ui::encode(out));
+                emitted = true;
+                pos = cut;
             }
-            while (!line.empty() && line.back() == U' ') {
-                line.pop_back();
+            if (!emitted) {
+                lines.push_back({});
             }
-            lines.push_back(Ui::encode(line));
             if (end == std::u32string::npos) {
                 break;
             }
