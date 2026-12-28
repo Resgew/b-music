@@ -1340,7 +1340,6 @@ namespace Player {
                 fresh = false;
                 failures = 0;
                 reshuffle();
-                Notices::add(Notices::Kind::Info, playMode == Mode::Heart ? "已开启心动模式" : "已开启漫游模式", 2500);
                 if (keep) {
                     saveQueue();
                 } else {
