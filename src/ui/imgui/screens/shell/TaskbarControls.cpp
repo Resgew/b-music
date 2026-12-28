@@ -5,8 +5,8 @@
 #include "ui/imgui/screens/shell/SvgIcon.h"
 #include "app/music/Account.h"
 #include "app/music/Library.h"
+#include "app/music/MusicSearch.h"
 #include "app/player/MediaControls.h"
-#include "app/player/Player.h"
 #include "app/system/Pixels.h"
 #include "app/system/SystemColors.h"
 #include "app/system/Text.h"
@@ -37,7 +37,8 @@ namespace TaskbarControls {
         using Clock = std::chrono::steady_clock;
 
         struct Snapshot {
-            bool loaded = false;
+            bool video = false;
+            bool hasSong = false;
             bool playing = false;
             bool liked = false;
             bool canLike = false;
@@ -314,13 +315,14 @@ namespace TaskbarControls {
         Snapshot snapshot() {
             Snapshot now;
             now.dark = dark;
-            const MusicSearch::Song* song = Player::current();
-            if (song != nullptr) {
-                now.loaded = true;
+            auto current = MediaControls::playback();
+            now.video = current.video;
+            now.playing = current.playing;
+            if (const auto* song = current.song) {
+                now.hasSong = true;
                 now.canLike = song->id > 0 && Account::signedIn();
                 now.liked = now.canLike && Library::likes(song->id);
             }
-            now.playing = Player::state() == Player::State::Playing || Player::state() == Player::State::Loading;
             return now;
         }
 
@@ -335,10 +337,10 @@ namespace TaskbarControls {
         }
 
         void build(const Snapshot& now, THUMBBUTTON* buttons) {
-            fill(buttons[0], ID_PREVIOUS, iconOf(SvgIcon::Shape::Previous, false), "上一首", now.loaded);
+            fill(buttons[0], ID_PREVIOUS, iconOf(SvgIcon::Shape::Previous, false), "上一首", now.hasSong);
             fill(buttons[1], ID_TOGGLE, iconOf(now.playing ? SvgIcon::Shape::Pause : SvgIcon::Shape::Play, false),
-                 now.playing ? "暂停" : "播放", now.loaded);
-            fill(buttons[2], ID_NEXT, iconOf(SvgIcon::Shape::Next, false), "下一首", now.loaded);
+                 now.playing ? "暂停" : "播放", now.video || now.hasSong);
+            fill(buttons[2], ID_NEXT, iconOf(SvgIcon::Shape::Next, false), "下一首", now.hasSong);
             fill(buttons[3], ID_LIKE, iconOf(SvgIcon::Shape::Heart, now.liked), now.liked ? "取消喜欢" : "喜欢",
                  now.canLike);
         }
@@ -396,15 +398,15 @@ namespace TaskbarControls {
         if (!proxy && !added) {
             proxy = createProxy();
         }
-        if (proxy && !MediaControls::artworkPending()) {
-            setCover(MediaControls::artwork());
-        }
         HWND target = proxy ? proxy : host;
         if (sinceMs(themeAt) >= THEME_POLL_MS) {
             themeAt = Clock::now();
             dark = systemDark();
         }
         Snapshot now = snapshot();
+        if (proxy && (now.video || sent.video || !MediaControls::artworkPending())) {
+            setCover(MediaControls::artwork());
+        }
         if (added && sentValid && now == sent) {
             return;
         }
@@ -443,28 +445,17 @@ namespace TaskbarControls {
         if (msg != WM_COMMAND || HIWORD(wParam) != THBN_CLICKED) {
             return false;
         }
-        const MusicSearch::Song* song = Player::current();
         switch (LOWORD(wParam)) {
-            case ID_PREVIOUS:
-                if (song != nullptr) {
-                    Player::previous();
-                }
-                break;
-            case ID_TOGGLE:
-                if (song != nullptr) {
-                    Player::toggle();
-                }
-                break;
-            case ID_NEXT:
-                if (song != nullptr) {
-                    Player::next();
-                }
-                break;
-            case ID_LIKE:
+            case ID_PREVIOUS: MediaControls::dispatch(MediaControls::Command::Previous); break;
+            case ID_TOGGLE: MediaControls::dispatch(MediaControls::Command::Toggle); break;
+            case ID_NEXT: MediaControls::dispatch(MediaControls::Command::Next); break;
+            case ID_LIKE: {
+                const auto* song = MediaControls::playback().song;
                 if (song != nullptr && song->id > 0 && Account::signedIn()) {
                     Library::like(song->id, !Library::likes(song->id), song->name);
                 }
                 break;
+            }
             default: return false;
         }
         return true;

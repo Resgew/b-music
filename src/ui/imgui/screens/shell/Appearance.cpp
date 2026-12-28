@@ -1,5 +1,5 @@
 #include "ui/imgui/screens/shell/Appearance.h"
-#include "app/player/Player.h"
+#include "app/player/MediaControls.h"
 #include "app/system/AppInfo.h"
 #include "app/system/Config.h"
 #include "app/system/Json.h"
@@ -251,18 +251,19 @@ namespace Appearance {
     }
 
     bool updateWindowTitle(std::string& title) {
-        const auto* song = Player::current();
-        if (!song || song->name.empty()) {
+        auto name = MediaControls::playback().title;
+        if (name.empty()) {
             if (title == AppInfo::NAME) {
                 return false;
             }
             title = AppInfo::NAME;
         } else {
             static const std::string suffix = std::string(" | ") + AppInfo::NAME;
-            if (title.size() == song->name.size() + suffix.size() && title.starts_with(song->name)) {
+            if (title.size() == name.size() + suffix.size() && title.starts_with(name)) {
                 return false;
             }
-            title = song->name + suffix;
+            title = name;
+            title += suffix;
         }
         return true;
     }

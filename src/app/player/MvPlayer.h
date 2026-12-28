@@ -28,8 +28,12 @@ namespace MvPlayer {
     void poll();
     bool active();
 
+    bool willPause();
     void toggle();
     void seek(double seconds);
+    std::uint64_t seeks();
+    double speed();
+    void setSpeed(double value);
     void setResolution(int resolution);
 
     State state();

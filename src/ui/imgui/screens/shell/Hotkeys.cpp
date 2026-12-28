@@ -180,7 +180,7 @@ namespace Hotkeys {
         }
 
         void like(bool inWindow) {
-            const MusicSearch::Song* song = Player::current();
+            const auto* song = MediaControls::playback().song;
             if (song == nullptr || song->id <= 0) {
                 return;
             }

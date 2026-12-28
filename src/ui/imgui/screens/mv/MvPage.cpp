@@ -274,7 +274,7 @@ namespace MvPage {
             seekBar(x + SEEK_PAD, y + h - SEEK_FROM_BOTTOM, w - SEEK_PAD * 2.0f, shown, inactive || volumeDrag);
             float cy = y + h - ROW_FROM_BOTTOM;
             MvPlayer::State state = MvPlayer::state();
-            bool playing = state == MvPlayer::State::Playing;
+            bool playing = MvPlayer::willPause();
             float toggleX = x + SEEK_PAD + ICON_HIT * 0.5f;
             bool toggled = state == MvPlayer::State::Ended
                     ? MusicRows::glyphButton("mv#toggle", Icon::REPLAY, "重播", toggleX, cy, 15.0f, white(0.9f),

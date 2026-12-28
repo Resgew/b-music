@@ -25,6 +25,10 @@ namespace MvPlayer {
         std::vector<int> available;
         int chosen = 0;
         double total = 0.0;
+        bool autoplay = true;
+        double pendingPosition = 0.0;
+        std::uint64_t seekSerial = 0;
+        double playbackSpeed = 1.0;
         Info details;
         std::vector<MusicSearch::Mv> similar;
 
@@ -69,7 +73,7 @@ namespace MvPlayer {
             return best;
         }
 
-        void stream(int resolution, double startAt, bool play) {
+        void stream(int resolution) {
             release();
             int serial = ++ticket;
             status = State::Loading;
@@ -77,7 +81,7 @@ namespace MvPlayer {
             std::int64_t id = current;
             MusicApi::request<MvPlayUrl>(
                     [id, resolution](MusicApi::Client& client) { return client.get_mv_play_url(id, resolution); },
-                    [serial, startAt, play](MusicApi::Result<MvPlayUrl> result) {
+                    [serial](MusicApi::Result<MvPlayUrl> result) {
                         if (serial != ticket) {
                             return;
                         }
@@ -89,10 +93,10 @@ namespace MvPlayer {
                             chosen = result->resolution;
                         }
                         session = std::make_shared<MediaSession>(result->url, result->size, AudioOutput::sampleRate(),
-                                                                 true, startAt);
-                        session->setPaused(!play);
+                                                                 true, pendingPosition);
+                        session->setPaused(!autoplay);
                         AudioOutput::attach(session);
-                        status = play ? State::Playing : State::Paused;
+                        status = autoplay ? State::Playing : State::Paused;
                     });
         }
     }
@@ -113,10 +117,13 @@ namespace MvPlayer {
         details = Info();
         similar.clear();
         total = 0.0;
+        autoplay = true;
+        pendingPosition = std::max(0.0, startAt);
+        playbackSpeed = Player::speed();
         int serial = ++ticket;
         status = State::Loading;
         MusicApi::request<MvDetailResult>([id](MusicApi::Client& client) { return client.get_mv_detail(id); },
-                                          [serial, startAt](MusicApi::Result<MvDetailResult> result) {
+                                          [serial](MusicApi::Result<MvDetailResult> result) {
                                               if (serial != ticket) {
                                                   return;
                                               }
@@ -138,7 +145,7 @@ namespace MvPlayer {
                                                   available.erase(std::unique(available.begin(), available.end()),
                                                                   available.end());
                                               }
-                                              stream(pick(preferredResolution()), startAt, true);
+                                              stream(pick(preferredResolution()));
                                           });
         loadRelated(id);
     }
@@ -151,6 +158,7 @@ namespace MvPlayer {
         release();
         status = State::Idle;
         current = 0;
+        AudioOutput::setSpeed(Player::speed());
         Player::reclaim();
     }
 
@@ -173,10 +181,18 @@ namespace MvPlayer {
         return status != State::Idle;
     }
 
+    bool willPause() {
+        return status == State::Playing || (status == State::Loading && autoplay);
+    }
+
     void toggle() {
         if (!session) {
-            if (status == State::Failed && current > 0) {
-                stream(chosen > 0 ? chosen : pick(preferredResolution()), 0.0, true);
+            if (status == State::Loading) {
+                autoplay = !autoplay;
+            } else if (status == State::Failed && current > 0) {
+                pendingPosition = 0.0;
+                autoplay = true;
+                stream(chosen > 0 ? chosen : pick(preferredResolution()));
             }
             return;
         }
@@ -194,14 +210,34 @@ namespace MvPlayer {
     }
 
     void seek(double seconds) {
+        if (!session && status != State::Loading) {
+            return;
+        }
+        double length = duration();
+        seconds = std::max(0.0, seconds);
+        ++seekSerial;
+        pendingPosition = length > 0.0 ? std::min(seconds, length) : seconds;
         if (!session) {
             return;
         }
-        session->seek(std::max(0.0, seconds));
+        session->seek(pendingPosition);
         if (status == State::Ended) {
             session->setPaused(false);
             status = State::Playing;
         }
+    }
+
+    std::uint64_t seeks() {
+        return seekSerial;
+    }
+
+    double speed() {
+        return playbackSpeed;
+    }
+
+    void setSpeed(double value) {
+        playbackSpeed = std::clamp(value, 0.5, 2.0);
+        AudioOutput::setSpeed(playbackSpeed);
     }
 
     void setResolution(int resolution) {
@@ -210,8 +246,9 @@ namespace MvPlayer {
         }
         Config::data()["mvResolution"] = resolution;
         Config::save();
-        bool play = status == State::Playing || status == State::Loading;
-        stream(resolution, position(), play);
+        autoplay = willPause();
+        pendingPosition = position();
+        stream(resolution);
     }
 
     State state() {
@@ -223,7 +260,7 @@ namespace MvPlayer {
     }
 
     double position() {
-        return session ? session->position() : 0.0;
+        return session ? session->position() : (status == State::Loading ? pendingPosition : 0.0);
     }
 
     double duration() {

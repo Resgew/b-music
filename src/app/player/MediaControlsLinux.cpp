@@ -213,7 +213,8 @@ namespace MediaControls::Backend {
             if (track.id == 0 && track.title.empty()) {
                 return NO_TRACK;
             }
-            return "/org/mpris/MediaPlayer2/track/" + std::to_string(track.id > 0 ? track.id : 0);
+            return (track.video ? "/org/mpris/MediaPlayer2/video/" : "/org/mpris/MediaPlayer2/track/") +
+                    std::to_string(track.id > 0 ? track.id : 0);
         }
 
         bool hasTrack() {
@@ -320,6 +321,8 @@ namespace MediaControls::Backend {
                 putDouble(iter, 2.0);
             } else if (name == "CanControl") {
                 putBool(iter, true);
+            } else if (name == "CanGoNext" || name == "CanGoPrevious") {
+                putBool(iter, hasTrack() && !shownTrack().video);
             } else {
                 putBool(iter, hasTrack());
             }

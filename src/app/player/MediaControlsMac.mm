@@ -107,6 +107,9 @@ namespace MediaControls::Backend {
             return;
         }
         @autoreleasepool {
+            MPRemoteCommandCenter* center = [MPRemoteCommandCenter sharedCommandCenter];
+            center.nextTrackCommand.enabled = !track.video;
+            center.previousTrackCommand.enabled = !track.video;
             [info removeAllObjects];
             if (track.id == 0 && track.title.empty()) {
                 publish();
@@ -117,7 +120,8 @@ namespace MediaControls::Backend {
             info[MPMediaItemPropertyArtist] = text(track.artist);
             info[MPMediaItemPropertyAlbumTitle] = text(track.album);
             info[MPMediaItemPropertyPlaybackDuration] = @(track.duration);
-            info[MPNowPlayingInfoPropertyMediaType] = @(MPNowPlayingInfoMediaTypeAudio);
+            info[MPNowPlayingInfoPropertyMediaType] =
+                    @(track.video ? MPNowPlayingInfoMediaTypeVideo : MPNowPlayingInfoMediaTypeAudio);
             if (track.cover) {
                 artwork(track.cover->bytes);
             }

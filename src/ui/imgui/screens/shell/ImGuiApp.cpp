@@ -29,7 +29,6 @@
 #include "ui/imgui/screens/theme/ThemeSounds.h"
 #include "ui/imgui/theme/ThemeStyle.h"
 #include "app/player/MediaControls.h"
-#include "app/player/Player.h"
 #include "app/music/Checkin.h"
 #include "app/music/Together.h"
 #include "app/system/AppInfo.h"
@@ -218,12 +217,12 @@ namespace {
         if (menu == nullptr) {
             return 0;
         }
-        bool loaded = Player::current() != nullptr;
-        bool playing = Player::state() == Player::State::Playing || Player::state() == Player::State::Loading;
-        UINT songItem = MF_STRING | (loaded ? MF_ENABLED : MF_GRAYED);
+        auto current = MediaControls::playback();
+        UINT toggleItem = MF_STRING | (current.loaded() ? MF_ENABLED : MF_GRAYED);
+        UINT songItem = MF_STRING | (current.song ? MF_ENABLED : MF_GRAYED);
         AppendMenuW(menu, MF_STRING, TRAY_SHOW, Text::widen("显示主窗口").c_str());
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, songItem, TRAY_TOGGLE, Text::widen(playing ? "暂停" : "播放").c_str());
+        AppendMenuW(menu, toggleItem, TRAY_TOGGLE, Text::widen(current.playing ? "暂停" : "播放").c_str());
         AppendMenuW(menu, songItem, TRAY_PREVIOUS, Text::widen("上一首").c_str());
         AppendMenuW(menu, songItem, TRAY_NEXT, Text::widen("下一首").c_str());
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -572,9 +571,9 @@ namespace ImGuiApp {
                 } else if (event == WM_RBUTTONUP) {
                     switch (trayMenu(window.hwnd)) {
                         case TRAY_SHOW: reveal(window.hwnd); break;
-                        case TRAY_TOGGLE: Player::toggle(); break;
-                        case TRAY_PREVIOUS: Player::previous(); break;
-                        case TRAY_NEXT: Player::next(); break;
+                        case TRAY_TOGGLE: MediaControls::dispatch(MediaControls::Command::Toggle); break;
+                        case TRAY_PREVIOUS: MediaControls::dispatch(MediaControls::Command::Previous); break;
+                        case TRAY_NEXT: MediaControls::dispatch(MediaControls::Command::Next); break;
                         case TRAY_EXIT: window.close(); break;
                         default: break;
                     }

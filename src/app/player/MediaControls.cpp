@@ -3,6 +3,7 @@
 #include "app/music/CoverCache.h"
 #include "app/system/AsyncTasks.h"
 #include "app/player/MediaControlsBackend.h"
+#include "app/player/MvPlayer.h"
 #include "app/player/Player.h"
 #include "app/system/Config.h"
 #include "app/system/Json.h"
@@ -48,10 +49,9 @@ namespace MediaControls {
         Clock::time_point retry;
         std::vector<std::string> loading;
 
-        void pollCover() {
-            auto song = Player::current();
-            if (song ? source != song->cover : !source.empty()) {
-                source = song ? song->cover : std::string();
+        void pollCover(std::string_view cover) {
+            if (source != cover) {
+                source = cover;
                 image.reset();
                 retry = {};
             }
@@ -80,79 +80,142 @@ namespace MediaControls {
             });
         }
 
-        Track describe() {
+        Track describe(const Playback& current) {
             Track track;
-            const MusicSearch::Song* song = Player::current();
-            if (song == nullptr) {
+            if (!current.loaded()) {
                 return track;
             }
-            track.id = song->id;
-            track.title = song->name;
-            track.artist = song->artists;
-            track.artists = song->artistNames;
-            if (track.artists.empty() && !song->artists.empty()) {
-                track.artists.push_back(song->artists);
+            track.video = current.video;
+            track.title = current.title;
+            if (current.video) {
+                track.id = MvPlayer::id();
+                track.artist = MvPlayer::artist();
+                track.duration = MvPlayer::duration();
+            } else {
+                track.id = current.song->id;
+                track.artist = current.song->artists;
+                track.artists = current.song->artistNames;
+                track.album = current.song->album;
+                track.duration = (double) current.song->durationMs / 1000.0;
             }
-            track.album = song->album;
-            if (image && song->cover == source) {
+            if (track.artists.empty() && !track.artist.empty()) {
+                track.artists.push_back(track.artist);
+            }
+            if (image && current.cover == source) {
                 track.cover = image;
             }
-            track.duration = (double) song->durationMs / 1000.0;
             return track;
         }
 
         bool same(const Track& a, const Track& b) {
-            return a.id == b.id && a.title == b.title && a.artist == b.artist && a.album == b.album &&
-                    a.cover == b.cover;
+            return a.video == b.video && a.id == b.id && a.title == b.title && a.artist == b.artist &&
+                    a.album == b.album && a.cover == b.cover;
         }
 
-        Status status() {
-            if (Player::current() == nullptr) {
+        Status status(const Playback& current) {
+            if (current.video) {
+                switch (MvPlayer::state()) {
+                    case MvPlayer::State::Playing: return Status::Playing;
+                    case MvPlayer::State::Paused: return Status::Paused;
+                    case MvPlayer::State::Loading: return current.playing ? Status::Changing : Status::Paused;
+                    default: return Status::Stopped;
+                }
+            }
+            if (!current.song) {
                 return Status::Stopped;
             }
             switch (Player::state()) {
                 case Player::State::Playing: return Status::Playing;
                 case Player::State::Paused: return Status::Paused;
-                case Player::State::Loading: return Status::Changing;
+                case Player::State::Loading: return current.playing ? Status::Changing : Status::Paused;
                 default: return Status::Stopped;
             }
         }
 
-        void run(const Request& request) {
-            bool button = request.command != Command::Seek && request.command != Command::Rate &&
-                    request.command != Command::Volume;
-            if (button && since(keyAt) < KEY_GUARD_SECONDS) {
+        void pump() {
+            Backend::pump();
+            std::vector<Request> ready;
+            {
+                std::lock_guard<std::mutex> guard(requestLock);
+                ready.swap(requests);
+            }
+            if (trackSent && (shown.video != MvPlayer::active() || (shown.video && shown.id != MvPlayer::id()))) {
+                // These commands belong to the media still displayed by the system.
+                keyAt = {};
                 return;
             }
-            switch (request.command) {
-                case Command::Play:
-                    if (Player::state() != Player::State::Playing) {
-                        Player::resume();
-                    }
-                    break;
-                case Command::Pause:
-                case Command::Stop: Player::pause(); break;
-                case Command::Toggle: Player::toggle(); break;
-                case Command::Next: Player::next(); break;
-                case Command::Previous: Player::previous(); break;
-                case Command::Seek:
-                    if (Player::current() != nullptr) {
-                        Player::seek(std::max(0.0, request.value));
-                    }
-                    break;
-                case Command::Rate:
-                    if (request.value > 0.0) {
-                        Player::setSpeed(request.value);
-                    }
-                    break;
-                case Command::Volume:
-                    Player::setVolume((float) std::clamp(request.value, 0.0, 1.0));
-                    if (Player::muted()) {
-                        Player::setMuted(false);
-                    }
-                    Player::remember();
-                    break;
+            for (const Request& request : ready) {
+                bool button = request.command != Command::Seek && request.command != Command::Rate &&
+                        request.command != Command::Volume;
+                if (!button || since(keyAt) >= KEY_GUARD_SECONDS) {
+                    dispatch(request.command, request.value);
+                }
             }
+        }
+    }
+
+    Playback playback() {
+        Playback current;
+        if (MvPlayer::active()) {
+            current.video = true;
+            current.playing = MvPlayer::willPause();
+            current.title = MvPlayer::title().empty() ? std::string_view("MV") : MvPlayer::title();
+            current.cover = MvPlayer::info().cover;
+        } else if (const auto* song = Player::current()) {
+            current.song = song;
+            current.playing = Player::willPause();
+            current.title = song->name;
+            current.cover = song->cover;
+        }
+        return current;
+    }
+
+    void dispatch(Command command, double value) {
+        const Playback current = playback();
+        switch (command) {
+            case Command::Play:
+            case Command::Pause:
+            case Command::Stop:
+            case Command::Toggle: {
+                bool play = command == Command::Toggle ? !current.playing : command == Command::Play;
+                if (current.loaded() && play != current.playing) {
+                    if (current.video) {
+                        MvPlayer::toggle();
+                    } else {
+                        Player::toggle();
+                    }
+                }
+                break;
+            }
+            case Command::Next:
+                if (current.song) Player::next();
+                break;
+            case Command::Previous:
+                if (current.song) Player::previous();
+                break;
+            case Command::Seek:
+                if (current.video) {
+                    MvPlayer::seek(value);
+                } else if (current.song) {
+                    Player::seek(std::max(0.0, value));
+                }
+                break;
+            case Command::Rate:
+                if (value > 0.0) {
+                    if (current.video) {
+                        MvPlayer::setSpeed(value);
+                    } else {
+                        Player::setSpeed(value);
+                    }
+                }
+                break;
+            case Command::Volume:
+                Player::setVolume((float) std::clamp(value, 0.0, 1.0));
+                if (Player::muted()) {
+                    Player::setMuted(false);
+                }
+                Player::remember();
+                break;
         }
     }
 
@@ -162,7 +225,7 @@ namespace MediaControls {
     }
 
     double position() {
-        return Player::position();
+        return MvPlayer::active() ? MvPlayer::position() : Player::position();
     }
 
     double volume() {
@@ -187,31 +250,24 @@ namespace MediaControls {
     }
 
     std::shared_ptr<const Pixels> artwork() {
-        auto song = Player::current();
-        return song && image && source == song->cover ? image->pixels : nullptr;
+        return image && source == playback().cover ? image->pixels : nullptr;
     }
 
     bool artworkPending() {
-        auto song = Player::current();
-        return song && !song->cover.empty() &&
-                (source != song->cover || (!image && Clock::now() >= retry));
+        auto cover = playback().cover;
+        return !cover.empty() && (source != cover || (!image && Clock::now() >= retry));
     }
 
     void poll() {
-        pollCover();
+        if (started) {
+            pump();
+        }
+        const Playback current = playback();
+        pollCover(current.cover);
         if (!started) {
             return;
         }
-        Backend::pump();
-        std::vector<Request> ready;
-        {
-            std::lock_guard<std::mutex> guard(requestLock);
-            ready.swap(requests);
-        }
-        for (const Request& request : ready) {
-            run(request);
-        }
-        Track track = describe();
+        Track track = describe(current);
         if (!trackSent || !same(track, shown)) {
             shown = track;
             trackSent = true;
@@ -219,16 +275,17 @@ namespace MediaControls {
             Backend::track(shown);
         }
         Timeline now;
-        now.status = status();
-        now.position = Player::position();
-        now.duration = Player::duration();
-        now.rate = Player::speed();
-        if (since(progressAt) >= 1.0 || !timelineSent || now.status != sent.status) {
+        now.status = status(current);
+        now.position = position();
+        now.duration = current.video ? track.duration : Player::duration();
+        now.rate = current.video ? MvPlayer::speed() : Player::speed();
+        std::uint64_t seeks = current.video ? MvPlayer::seeks() : Player::seeks();
+        bool seeked = seeks != seekMark;
+        seekMark = seeks;
+        if (since(progressAt) >= 1.0 || !timelineSent || now.status != sent.status || seeked) {
             Backend::progress(Json::boolean(Config::data(), "desktopIconProgress", true) ? now : Timeline{});
             progressAt = Clock::now();
         }
-        bool seeked = Player::seeks() != seekMark;
-        seekMark = Player::seeks();
         bool changed = !timelineSent || now.status != sent.status || std::fabs(now.duration - sent.duration) > 0.5 ||
                 std::fabs(now.rate - sent.rate) > 1e-6;
         bool drifted = now.status == Status::Playing && since(sentAt) >= REFRESH_SECONDS;

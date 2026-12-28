@@ -36,6 +36,7 @@
 #include "ui/imgui/screens/player/PlayerBar.h"
 #include "ui/imgui/screens/player/MiniPlayer.h"
 #include "ui/imgui/screens/lyrics/LyricsPage.h"
+#include "app/player/MediaControls.h"
 #include "app/player/MvPlayer.h"
 #include "app/player/Player.h"
 #include "ui/imgui/screens/shell/Dialog.h"
@@ -542,10 +543,6 @@ namespace MainWindow {
                 return;
             }
             SearchOverlay::toggle();
-        }
-
-        bool watching() {
-            return pages.page == PAGE_MV && !LyricsPage::isOpen();
         }
 
         std::int64_t playlistOf(int page);
@@ -1599,32 +1596,15 @@ namespace MainWindow {
     }
 
     void togglePlayback() {
-        if (watching()) {
-            MvPlayer::toggle();
-        } else if (Player::current() != nullptr) {
-            Player::toggle();
-        }
+        MediaControls::dispatch(MediaControls::Command::Toggle);
     }
 
     void pausePlayback() {
-        if (watching()) {
-            if (MvPlayer::state() == MvPlayer::State::Playing) {
-                MvPlayer::toggle();
-            }
-        } else if (Player::state() == Player::State::Playing || Player::state() == Player::State::Loading) {
-            Player::pause();
-        }
+        MediaControls::dispatch(MediaControls::Command::Pause);
     }
 
     void skip(bool forward) {
-        if (watching() || Player::current() == nullptr) {
-            return;
-        }
-        if (forward) {
-            Player::next();
-        } else {
-            Player::previous();
-        }
+        MediaControls::dispatch(forward ? MediaControls::Command::Next : MediaControls::Command::Previous);
     }
 
     bool isDragArea(float x, float y) {

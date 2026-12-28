@@ -46,6 +46,7 @@ namespace Player {
     unsigned selectionRevision();
     void remove(size_t index);
     void clear();
+    bool willPause();
     bool toggleLocked(bool knownLocked = false);
     void toggle();
     void pause();

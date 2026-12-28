@@ -85,11 +85,6 @@ namespace MediaControls::Backend {
             winrt::check_hresult(interop->GetForWindow((HWND) window, winrt::guid_of<SystemMediaTransportControls>(),
                                                        winrt::put_abi(made)));
             made.IsEnabled(true);
-            made.IsPlayEnabled(true);
-            made.IsPauseEnabled(true);
-            made.IsStopEnabled(true);
-            made.IsNextEnabled(true);
-            made.IsPreviousEnabled(true);
             made.PlaybackStatus(MediaPlaybackStatus::Closed);
             buttonToken = made.ButtonPressed(&pressed);
             seekToken = made.PlaybackPositionChangeRequested(
@@ -121,17 +116,30 @@ namespace MediaControls::Backend {
             return;
         }
         try {
+            bool loaded = track.id != 0 || !track.title.empty();
+            controls.IsPlayEnabled(loaded);
+            controls.IsPauseEnabled(loaded);
+            controls.IsStopEnabled(loaded);
+            controls.IsNextEnabled(loaded && !track.video);
+            controls.IsPreviousEnabled(loaded && !track.video);
             auto updater = controls.DisplayUpdater();
             updater.ClearAll();
-            if (track.id == 0 && track.title.empty()) {
+            if (!loaded) {
                 updater.Update();
                 return;
             }
-            updater.Type(MediaPlaybackType::Music);
-            auto music = updater.MusicProperties();
-            music.Title(winrt::to_hstring(track.title));
-            music.Artist(winrt::to_hstring(track.artist));
-            music.AlbumTitle(winrt::to_hstring(track.album));
+            if (track.video) {
+                updater.Type(MediaPlaybackType::Video);
+                auto video = updater.VideoProperties();
+                video.Title(winrt::to_hstring(track.title));
+                video.Subtitle(winrt::to_hstring(track.artist));
+            } else {
+                updater.Type(MediaPlaybackType::Music);
+                auto music = updater.MusicProperties();
+                music.Title(winrt::to_hstring(track.title));
+                music.Artist(winrt::to_hstring(track.artist));
+                music.AlbumTitle(winrt::to_hstring(track.album));
+            }
             if (track.cover) {
                 const auto& bytes = track.cover->bytes;
                 winrt::com_ptr<IStream> stream;

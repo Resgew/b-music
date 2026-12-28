@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/music/CoverCache.h"
+#include "app/player/MediaControls.h"
 
 #include <cstdint>
 #include <string>
@@ -8,11 +9,11 @@
 
 namespace MediaControls {
 
-    enum class Command { Play, Pause, Toggle, Stop, Next, Previous, Seek, Rate, Volume };
     enum class Status { Stopped, Playing, Paused, Changing };
 
     struct Track {
         std::int64_t id = 0;
+        bool video = false;
         std::string title;
         std::string artist;
         std::vector<std::string> artists;

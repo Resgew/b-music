@@ -442,10 +442,6 @@ namespace Player {
             return value == Mode::Heart || value == Mode::Roam;
         }
 
-        bool willPause() {
-            return status == State::Playing || (status == State::Loading && autoplay);
-        }
-
         bool needsReload() {
             return !session || session->ended();
         }
@@ -2424,6 +2420,10 @@ namespace Player {
         resumeAt = 0.0;
         status = State::Idle;
         saveQueue();
+    }
+
+    bool willPause() {
+        return status == State::Playing || (status == State::Loading && autoplay);
     }
 
     bool toggleLocked(bool knownLocked) {
