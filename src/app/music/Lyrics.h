@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Lyrics {
@@ -66,5 +67,7 @@ namespace Lyrics {
     bool dynamic();
     bool translated();
     bool romanized();
+    bool hasVisibleRuby(std::string_view baseText, const std::vector<RubyTag>& ruby);
+    bool hasRuby();
     unsigned revision();
 }

@@ -452,6 +452,11 @@ namespace SettingsScreen::detail {
                                      [](bool on) { setConfigFlag("lyricRomanization", on); },
                                      "罗马音 音译 注音 拼音 romaji romanization"),
                              Row::toggle(
+                                     "settings#ruby", "显示振假名",
+                                     [] { return configFlag("lyricRuby", true); },
+                                     [](bool on) { setConfigFlag("lyricRuby", on); },
+                                     "振假名 注音 假名 读音 日语 ruby furigana"),
+                             Row::toggle(
                                      "settings#swapTranslationRoman", "对调翻译与罗马音",
                                      [] { return configFlag("lyricSwapTranslationRoman", false); },
                                      [](bool on) { setConfigFlag("lyricSwapTranslationRoman", on); },

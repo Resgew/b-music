@@ -80,6 +80,24 @@ namespace LyricsView {
         }
     }
 
+    void rubyButton(float x, float y, bool blocked) {
+        bool on = LyricsScroll::rubyOn();
+        bool hovered = !blocked && NewUi::hit(x, y, TOGGLE, TOGGLE);
+        float lit = UiState::motion("lyrics#ruby", hovered ? 1.0f : 0.0f, 18.0f);
+        float active = UiState::motion("lyrics#rubyOn", on ? 1.0f : 0.0f, 14.0f);
+        float base = 0.4f + 0.52f * active;
+        SvgIcon::draw(SvgIcon::Shape::Ruby, x + TOGGLE * 0.5f, y + TOGGLE * 0.5f, 17.0f,
+                      white(base + (1.0f - base) * 0.45f * lit));
+        if (hovered) {
+            UiCursor::hand();
+            Page::tooltip(on ? "隐藏振假名" : "显示振假名", x, y, TOGGLE, TOGGLE);
+        }
+        if (!blocked && NewUi::click(x, y, TOGGLE, TOGGLE)) {
+            UiSound::request(UiSound::TICK);
+            LyricsScroll::setRuby(!on);
+        }
+    }
+
     namespace {
         SvgIcon::Shape volumeShape() {
             if (Player::muted() || Player::volume() <= 0.0f) {
@@ -165,6 +183,7 @@ namespace LyricsView {
             float x = 0.0f;
             float translationY = 0.0f;
             float romanizationY = 0.0f;
+            float rubyY = 0.0f;
             float volumeY = 0.0f;
             float panelX = 0.0f;
             float qualityY = 0.0f;
@@ -173,6 +192,7 @@ namespace LyricsView {
             float exportY = 0.0f;
             bool translation = false;
             bool romanization = false;
+            bool ruby = false;
             bool desktop = false;
             bool exporting = false;
         };
@@ -191,6 +211,11 @@ namespace LyricsView {
             if (rail.romanization) {
                 cursorY -= TOGGLE + TOGGLE_GAP;
             }
+            rail.ruby = Lyrics::hasRuby();
+            rail.rubyY = cursorY;
+            if (rail.ruby) {
+                cursorY -= TOGGLE + TOGGLE_GAP;
+            }
             rail.volumeY = cursorY;
             rail.panelX = rail.x - VOLUME_GAP - VOLUME_W;
             rail.qualityY = rail.volumeY - TOGGLE - TOGGLE_GAP;
@@ -205,6 +230,7 @@ namespace LyricsView {
         bool overRail(const Rail& rail) {
             return (rail.translation && NewUi::rawHit(rail.x, rail.translationY, TOGGLE, TOGGLE)) ||
                     (rail.romanization && NewUi::rawHit(rail.x, rail.romanizationY, TOGGLE, TOGGLE)) ||
+                    (rail.ruby && NewUi::rawHit(rail.x, rail.rubyY, TOGGLE, TOGGLE)) ||
                     (rail.desktop && NewUi::rawHit(rail.x, rail.desktopY, TOGGLE, TOGGLE)) ||
                     NewUi::rawHit(rail.x, rail.qualityY, TOGGLE, TOGGLE) ||
                     NewUi::rawHit(rail.x, rail.volumeY, TOGGLE, TOGGLE) ||
@@ -256,6 +282,9 @@ namespace LyricsView {
             if (rail.romanization) {
                 romanizationButton(rail.x, rail.romanizationY, blocked);
             }
+            if (rail.ruby) {
+                rubyButton(rail.x, rail.rubyY, blocked);
+            }
             volumePanel(rail.panelX, rail.volumeY, rail.x, rail.volumeY, blocked);
             blocked = blocked || volume.dragging;
             volumeButton(rail.x, rail.volumeY, blocked);
@@ -291,6 +320,10 @@ namespace LyricsView {
         }
         if (Lyrics::romanized()) {
             romanizationButton(x, y, blocked);
+            x -= TOGGLE + TOGGLE_GAP;
+        }
+        if (Lyrics::hasRuby()) {
+            rubyButton(x, y, blocked);
             x -= TOGGLE + TOGGLE_GAP;
         }
         float volumeX = x;

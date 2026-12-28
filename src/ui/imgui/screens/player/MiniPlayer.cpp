@@ -798,11 +798,20 @@ namespace MiniPlayer {
 
             constexpr float TOOL = 30.0f;
             constexpr float TOOL_GAP = 6.0f;
-            float transX = w - 18.0f - TOOL;
+            float cursorX = w - 18.0f - TOOL;
             float toolY = viewBottom - TOOL - 4.0f;
             bool translated = Lyrics::translated();
             bool romanized = Lyrics::romanized();
-            float romanX = translated ? transX - TOOL - TOOL_GAP : transX;
+            bool ruby = Lyrics::hasRuby();
+            float transX = cursorX;
+            if (translated) {
+                cursorX -= TOOL + TOOL_GAP;
+            }
+            float romanX = cursorX;
+            if (romanized) {
+                cursorX -= TOOL + TOOL_GAP;
+            }
+            float rubyX = cursorX;
             claimRect(0.0f, viewTop, w, viewH);
             LyricsScroll::Frame frame;
             frame.x = padX - LyricsScroll::PAD_X;
@@ -813,7 +822,8 @@ namespace MiniPlayer {
             frame.delta = std::clamp(LyricsFeed::delta(), 0.0f, 0.05f);
             frame.blocked = blocked;
             frame.covered = (translated && NewUi::rawHit(transX, toolY, TOOL, TOOL)) ||
-                    (romanized && NewUi::rawHit(romanX, toolY, TOOL, TOOL));
+                    (romanized && NewUi::rawHit(romanX, toolY, TOOL, TOOL)) ||
+                    (ruby && NewUi::rawHit(rubyX, toolY, TOOL, TOOL));
             frame.compact = true;
             LyricsScroll::Result result = lyricsView.draw(frame, lyricMetrics(frame.w));
             if (result.moving || (Player::state() == Player::State::Playing && Lyrics::synced())) {
@@ -824,6 +834,9 @@ namespace MiniPlayer {
             }
             if (romanized) {
                 LyricsView::romanizationButton(romanX, toolY, blocked);
+            }
+            if (ruby) {
+                LyricsView::rubyButton(rubyX, toolY, blocked);
             }
         }
 

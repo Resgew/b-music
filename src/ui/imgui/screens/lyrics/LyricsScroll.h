@@ -55,6 +55,8 @@ namespace LyricsScroll {
     void setTranslation(bool on);
     bool romanizationOn();
     void setRomanization(bool on);
+    bool rubyOn();
+    void setRuby(bool on);
     void waiting(float left, float cy, float alpha, float clock, const Metrics& m);
 
     class View {

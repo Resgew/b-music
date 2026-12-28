@@ -31,6 +31,7 @@ namespace SvgIcon {
         ChevronUp,
         Languages,
         Romanization,
+        Ruby,
         Ellipsis,
         Comment,
         ChevronLeft,

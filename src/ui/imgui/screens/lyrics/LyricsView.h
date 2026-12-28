@@ -13,4 +13,5 @@ namespace LyricsView {
     float railRow(float right, float cy, float timeX, bool blocked);
     void translationButton(float x, float y, bool blocked);
     void romanizationButton(float x, float y, bool blocked);
+    void rubyButton(float x, float y, bool blocked);
 }

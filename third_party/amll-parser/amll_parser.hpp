@@ -1484,6 +1484,32 @@ inline std::vector<const Node*> get_elements_by_tag_name_compat(const Node& node
     return out;
 }
 
+inline void collect_by_tag_name_ns_or_qname(const Node& node,
+                                            std::string_view ns_uri,
+                                            std::string_view local_name,
+                                            std::string_view fallback_qname,
+                                            std::vector<const Node*>& out) {
+    for (const auto& child : node.children) {
+        if (child.kind != NodeKind::Element) {
+            continue;
+        }
+        if ((child.ns_uri == ns_uri && child.local_name == local_name) ||
+            (child.ns_uri.empty() && child.qualified_name == fallback_qname)) {
+            out.push_back(&child);
+        }
+        collect_by_tag_name_ns_or_qname(child, ns_uri, local_name, fallback_qname, out);
+    }
+}
+
+inline std::vector<const Node*> get_elements_by_tag_name_ns_or_qname(const Node& node,
+                                                                     std::string_view ns_uri,
+                                                                     std::string_view local_name,
+                                                                     std::string_view fallback_qname) {
+    std::vector<const Node*> out;
+    collect_by_tag_name_ns_or_qname(node, ns_uri, local_name, fallback_qname, out);
+    return out;
+}
+
 inline void collect_by_tag_name_itunes_ns(const Node& node,
                                           std::string_view local_name,
                                           std::vector<const Node*>& out) {
@@ -1566,13 +1592,15 @@ inline std::optional<std::string> get_attr_compat(const Node& el,
         }
     }
     if (!fallback_name.empty()) {
-        if (auto fb_val = get_attribute(el, fallback_name);
-            fb_val.has_value() && !fb_val->empty()) {
-            return fb_val;
+        for (const auto& attr : el.attrs) {
+            if (attr.ns_uri.empty() && attr.qualified_name == fallback_name &&
+                !attr.value.empty()) {
+                return attr.value;
+            }
         }
     }
     for (const auto& attr : el.attrs) {
-        if (attr.ns_uri.empty() && attr.local_name == local_name) {
+        if (attr.ns_uri.empty() && attr.prefix.empty() && attr.local_name == local_name) {
             return attr.value;
         }
     }
@@ -1589,7 +1617,13 @@ inline std::optional<std::string> get_itunes_attr(const Node& el, std::string_vi
         return legacy_val;
     }
     for (const auto& attr : el.attrs) {
-        if (attr.ns_uri.empty() && attr.local_name == local_name) {
+        if (attr.ns_uri.empty() && attr.prefix == "itunes" && attr.local_name == local_name &&
+            !attr.value.empty()) {
+            return attr.value;
+        }
+    }
+    for (const auto& attr : el.attrs) {
+        if (attr.ns_uri.empty() && attr.prefix.empty() && attr.local_name == local_name) {
             return attr.value;
         }
     }
@@ -1822,7 +1856,8 @@ private:
     }
 
     static void parse_ttm_elements(const xml::Node& head, Metadata& meta) {
-        const auto titles = xml::get_elements_by_tag_name_ns(head, NS_TTM, "title");
+        const auto titles =
+            xml::get_elements_by_tag_name_ns_or_qname(head, NS_TTM, "title", "ttm:title");
         for (const xml::Node* title_el : titles) {
             const std::string title_text = trim_both(xml::text_content(*title_el));
             if (!title_text.empty()) {
@@ -1830,7 +1865,8 @@ private:
             }
         }
 
-        const auto agents = xml::get_elements_by_tag_name_ns(head, NS_TTM, "agent");
+        const auto agents =
+            xml::get_elements_by_tag_name_ns_or_qname(head, NS_TTM, "agent", "ttm:agent");
         for (const xml::Node* agent_el : agents) {
             const auto id = xml::get_attr_compat(*agent_el, NS_XML, "id");
             if (!id.has_value() || id->empty()) {
@@ -1838,11 +1874,12 @@ private:
             }
             Agent agent;
             agent.id = *id;
-            if (auto type = xml::get_attr_compat(*agent_el, NS_TTM, "type", "type");
+            if (auto type = xml::get_attr_compat(*agent_el, NS_TTM, "type", "ttm:type");
                 type.has_value() && !type->empty()) {
                 agent.type = *type;
             }
-            const auto names = xml::get_elements_by_tag_name_ns(*agent_el, NS_TTM, "name");
+            const auto names =
+                xml::get_elements_by_tag_name_ns_or_qname(*agent_el, NS_TTM, "name", "ttm:name");
             for (const xml::Node* name_el : names) {
                 const std::string raw_name = trim_both(xml::text_content(*name_el));
                 if (!raw_name.empty()) {
@@ -1855,10 +1892,11 @@ private:
     }
 
     static void parse_amll_meta(const xml::Node& head, Metadata& meta) {
-        const auto metas = xml::get_elements_by_tag_name_ns(head, NS_AMLL, "meta");
+        const auto metas =
+            xml::get_elements_by_tag_name_ns_or_qname(head, NS_AMLL, "meta", "amll:meta");
         for (const xml::Node* el : metas) {
-            const auto key = xml::get_attr_compat(*el, NS_AMLL, "key");
-            const auto raw_value = xml::get_attr_compat(*el, NS_AMLL, "value");
+            const auto key = xml::get_attr_compat(*el, NS_AMLL, "key", "amll:key");
+            const auto raw_value = xml::get_attr_compat(*el, NS_AMLL, "value", "amll:value");
             if (!key.has_value() || key->empty() || !raw_value.has_value() || raw_value->empty()) {
                 continue;
             }
@@ -2110,7 +2148,7 @@ private:
             line.song_part = *song_part;
         }
         line.block_index = block_index;
-        if (auto agent_id = xml::get_attr_compat(p, NS_TTM, "agent");
+        if (auto agent_id = xml::get_attr_compat(p, NS_TTM, "agent", "ttm:agent");
             agent_id.has_value() && !agent_id->empty()) {
             line.agent_id = *agent_id;
         }
@@ -2462,7 +2500,7 @@ private:
         if (ruby_attr.has_value() && *ruby_attr == "container") {
             return true;
         }
-        const auto role = xml::get_attr_compat(el, NS_TTM, "role");
+        const auto role = xml::get_attr_compat(el, NS_TTM, "role", "ttm:role");
         if (role.has_value() &&
             (*role == "x-bg" || *role == "x-translation" || *role == "x-roman")) {
             return true;
@@ -2499,7 +2537,7 @@ private:
             return;
         }
 
-        const auto role = xml::get_attr_compat(el, NS_TTM, "role");
+        const auto role = xml::get_attr_compat(el, NS_TTM, "role", "ttm:role");
         if (role.has_value() && *role == "x-bg") {
             state.background_vocals.push_back(
                 parse_background_vocal(el, word_ctx.line_timing, word_ctx.preserve_newlines));
@@ -2524,31 +2562,98 @@ private:
         }
     }
 
+    static void collect_inline_text(const xml::Node& node,
+                                    bool preserve_newlines,
+                                    std::string& out) {
+        if (node.kind == xml::NodeKind::Text) {
+            out += normalize_inline_text_chunk(node.text, preserve_newlines);
+            return;
+        }
+        if (node.kind == xml::NodeKind::Element) {
+            if (xml::is_br_element(node)) {
+                out.push_back('\n');
+                return;
+            }
+            const bool child_preserve = resolve_preserve_newlines(node, preserve_newlines);
+            for (const auto& child : node.children) {
+                collect_inline_text(child, child_preserve, out);
+            }
+        }
+    }
+
     void process_ruby_element(ParsedState& state,
                               const xml::Node& container,
                               const WordContext& parent_ctx) {
+        const bool container_preserve =
+            resolve_preserve_newlines(container, parent_ctx.preserve_newlines);
         const bool is_obscene = parent_ctx.obscene || parse_obscene_attr(container);
         std::optional<int> empty_beat = parse_empty_beat_attr(container);
         if (!empty_beat.has_value()) {
             empty_beat = parent_ctx.empty_beat;
         }
 
-        bool has_container_time = false;
+        auto try_read_time_range = [&](const xml::Node& node, int& out_start, int& out_end) -> bool {
+            const auto b = xml::get_attr_compat(node, NS_TT, "begin", "begin");
+            const auto e = xml::get_attr_compat(node, NS_TT, "end", "end");
+            if (!b.has_value() || b->empty() || !e.has_value() || e->empty()) {
+                return false;
+            }
+            int s = 0;
+            int t = 0;
+            const bool ok_b = parse_time_attr(*b, "begin", s);
+            const bool ok_e = parse_time_attr(*e, "end", t);
+            if (!ok_b || !ok_e) {
+                return false;
+            }
+            out_start = s;
+            out_end = t;
+            return true;
+        };
+
+        auto has_valid_timed_descendant = [&](auto&& self, const xml::Node& node) -> bool {
+            for (const auto& sub : node.children) {
+                if (sub.kind != xml::NodeKind::Element) {
+                    continue;
+                }
+                const auto sb = xml::get_attr_compat(sub, NS_TT, "begin", "begin");
+                const auto se = xml::get_attr_compat(sub, NS_TT, "end", "end");
+                int dummy_s = 0;
+                int dummy_e = 0;
+                if (sb.has_value() && !sb->empty() && se.has_value() && !se->empty() &&
+                    try_parse_time_ms(*sb, options_.allow_ms_suffix, dummy_s) &&
+                    try_parse_time_ms(*se, options_.allow_ms_suffix, dummy_e)) {
+                    return true;
+                }
+                if (self(self, sub)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        auto validate_nested_times = [&](auto&& self, const xml::Node& node) -> void {
+            for (const auto& sub : node.children) {
+                if (sub.kind != xml::NodeKind::Element) {
+                    continue;
+                }
+                int dummy_s = 0;
+                int dummy_e = 0;
+                try_read_time_range(sub, dummy_s, dummy_e);
+                self(self, sub);
+            }
+        };
+
         int container_start = 0;
         int container_end = 0;
-        const auto c_begin = xml::get_attr_compat(container, NS_TT, "begin", "begin");
-        const auto c_end = xml::get_attr_compat(container, NS_TT, "end", "end");
-        if (c_begin.has_value() && !c_begin->empty() && c_end.has_value() && !c_end->empty()) {
-            has_container_time = true;
-            parse_time_attr(*c_begin, "begin", container_start);
-            parse_time_attr(*c_end, "end", container_end);
-        }
+        const bool has_container_time =
+            try_read_time_range(container, container_start, container_end);
 
         struct PendingRubyTag {
             std::string text;
             bool has_time = false;
             int start_time = 0;
             int end_time = 0;
+            TimingRange local_fallback;
         };
 
         std::string base_text;
@@ -2557,21 +2662,127 @@ private:
         int base_end = 0;
         std::vector<PendingRubyTag> pending_tags;
 
-        auto collect_ruby_text = [&](const xml::Node& t_node) {
-            const auto begin = xml::get_attr_compat(t_node, NS_TT, "begin", "begin");
-            const auto end = xml::get_attr_compat(t_node, NS_TT, "end", "end");
-            const std::string text = trim_both(normalize_text(xml::text_content(t_node), false));
-            if (text.empty()) {
+        auto merge_base_time = [&](int bs, int be) {
+            if (!has_base_time) {
+                has_base_time = true;
+                base_start = bs;
+                base_end = be;
+            } else {
+                base_start = std::min(base_start, bs);
+                base_end = std::max(base_end, be);
+            }
+        };
+
+        auto scan_nested_base_times = [&](auto&& self, const xml::Node& node) -> bool {
+            bool found = false;
+            for (const auto& sub : node.children) {
+                if (sub.kind != xml::NodeKind::Element) {
+                    continue;
+                }
+                int bs = 0;
+                int be = 0;
+                if (try_read_time_range(sub, bs, be)) {
+                    merge_base_time(bs, be);
+                    found = true;
+                } else if (self(self, sub)) {
+                    found = true;
+                }
+            }
+            return found;
+        };
+
+        auto collect_ruby_base = [&](const xml::Node& b_node, bool inherited_preserve) -> bool {
+            const bool b_preserve = resolve_preserve_newlines(b_node, inherited_preserve);
+            collect_inline_text(b_node, b_preserve, base_text);
+            int bs = 0;
+            int be = 0;
+            if (try_read_time_range(b_node, bs, be)) {
+                merge_base_time(bs, be);
+                return true;
+            }
+            return scan_nested_base_times(scan_nested_base_times, b_node);
+        };
+
+        auto emit_ruby_segments = [&](auto&& self,
+                                      const xml::Node& node,
+                                      bool preserve,
+                                      const TimingRange& inherited_fallback) -> void {
+            for (const auto& sub : node.children) {
+                if (sub.kind == xml::NodeKind::Text) {
+                    const std::string text =
+                        trim_both(normalize_inline_text_chunk(sub.text, preserve));
+                    if (!text.empty()) {
+                        PendingRubyTag tag;
+                        tag.text = text;
+                        tag.local_fallback = inherited_fallback;
+                        pending_tags.push_back(std::move(tag));
+                    }
+                    continue;
+                }
+                if (sub.kind != xml::NodeKind::Element) {
+                    continue;
+                }
+                const bool sub_preserve = resolve_preserve_newlines(sub, preserve);
+                int sub_s = 0;
+                int sub_e = 0;
+                const bool sub_has_time = try_read_time_range(sub, sub_s, sub_e);
+                const TimingRange sub_fallback = sub_has_time
+                                                     ? TimingRange{true, sub_s, sub_e}
+                                                     : inherited_fallback;
+                if (has_valid_timed_descendant(has_valid_timed_descendant, sub)) {
+                    self(self, sub, sub_preserve, sub_fallback);
+                    continue;
+                }
+                validate_nested_times(validate_nested_times, sub);
+                std::string raw;
+                collect_inline_text(sub, sub_preserve, raw);
+                const std::string text = trim_both(raw);
+                if (text.empty()) {
+                    continue;
+                }
+                PendingRubyTag tag;
+                tag.text = text;
+                if (sub_has_time) {
+                    tag.has_time = true;
+                    tag.start_time = sub_s;
+                    tag.end_time = sub_e;
+                } else {
+                    tag.local_fallback = inherited_fallback;
+                }
+                pending_tags.push_back(std::move(tag));
+            }
+        };
+
+        auto collect_ruby_text = [&](const xml::Node& t_node,
+                                     bool inherited_preserve,
+                                     const TimingRange& text_container_timing) {
+            const bool t_preserve = resolve_preserve_newlines(t_node, inherited_preserve);
+            int t_start = 0;
+            int t_end = 0;
+            const bool t_has_time = try_read_time_range(t_node, t_start, t_end);
+            const TimingRange node_fallback = t_has_time ? TimingRange{true, t_start, t_end}
+                                                         : text_container_timing;
+
+            if (!has_valid_timed_descendant(has_valid_timed_descendant, t_node)) {
+                validate_nested_times(validate_nested_times, t_node);
+                std::string raw;
+                collect_inline_text(t_node, t_preserve, raw);
+                const std::string text = trim_both(raw);
+                if (text.empty()) {
+                    return;
+                }
+                PendingRubyTag tag;
+                tag.text = text;
+                if (node_fallback.has_timing) {
+                    tag.has_time = true;
+                    tag.start_time = node_fallback.start_time;
+                    tag.end_time = node_fallback.end_time;
+                }
+                pending_tags.push_back(std::move(tag));
                 return;
             }
-            PendingRubyTag tag;
-            tag.text = text;
-            if (begin.has_value() && !begin->empty() && end.has_value() && !end->empty()) {
-                tag.has_time = true;
-                parse_time_attr(*begin, "begin", tag.start_time);
-                parse_time_attr(*end, "end", tag.end_time);
-            }
-            pending_tags.push_back(std::move(tag));
+
+            emit_ruby_segments(emit_ruby_segments, t_node, t_preserve, node_fallback);
         };
 
         for (const auto& child : container.children) {
@@ -2583,27 +2794,36 @@ private:
                 continue;
             }
             if (*child_ruby == "base") {
-                base_text += normalize_text(xml::text_content(child), false);
-                const auto b_begin = xml::get_attr_compat(child, NS_TT, "begin", "begin");
-                const auto b_end = xml::get_attr_compat(child, NS_TT, "end", "end");
-                if (b_begin.has_value() && !b_begin->empty() && b_end.has_value() &&
-                    !b_end->empty()) {
-                    int bs = 0;
-                    int be = 0;
-                    parse_time_attr(*b_begin, "begin", bs);
-                    parse_time_attr(*b_end, "end", be);
-                    if (!has_base_time) {
-                        has_base_time = true;
-                        base_start = bs;
-                        base_end = be;
-                    } else {
-                        base_start = std::min(base_start, bs);
-                        base_end = std::max(base_end, be);
+                collect_ruby_base(child, container_preserve);
+            } else if (*child_ruby == "baseContainer") {
+                const bool bc_preserve = resolve_preserve_newlines(child, container_preserve);
+                int bc_start = 0;
+                int bc_end = 0;
+                const bool bc_has_time = try_read_time_range(child, bc_start, bc_end);
+                bool any_child_base_time = false;
+                for (const auto& b_node : child.children) {
+                    if (b_node.kind != xml::NodeKind::Element) {
+                        continue;
+                    }
+                    const auto b_attr = xml::get_attr_compat(b_node, NS_TTS, "ruby", "tts:ruby");
+                    if (!b_attr.has_value() || *b_attr != "base") {
+                        continue;
+                    }
+                    if (collect_ruby_base(b_node, bc_preserve)) {
+                        any_child_base_time = true;
                     }
                 }
+                if (!any_child_base_time && bc_has_time) {
+                    merge_base_time(bc_start, bc_end);
+                }
             } else if (*child_ruby == "text") {
-                collect_ruby_text(child);
+                collect_ruby_text(child, container_preserve, {});
             } else if (*child_ruby == "textContainer") {
+                const bool tc_preserve = resolve_preserve_newlines(child, container_preserve);
+                int tc_start = 0;
+                int tc_end = 0;
+                const bool tc_has_time = try_read_time_range(child, tc_start, tc_end);
+                const TimingRange tc_timing{tc_has_time, tc_start, tc_end};
                 for (const auto& t_node : child.children) {
                     if (t_node.kind != xml::NodeKind::Element) {
                         continue;
@@ -2612,7 +2832,7 @@ private:
                     if (!t_attr.has_value() || *t_attr != "text") {
                         continue;
                     }
-                    collect_ruby_text(t_node);
+                    collect_ruby_text(t_node, tc_preserve, tc_timing);
                 }
             }
         }
@@ -2643,30 +2863,25 @@ private:
         }
         state.full_text += base_text;
 
-        std::vector<RubyTag> ruby_tags;
-        ruby_tags.reserve(pending_tags.size());
         bool has_explicit_ruby_time = false;
         int explicit_start = std::numeric_limits<int>::max();
         int explicit_end = 0;
-        for (auto& pt : pending_tags) {
-            RubyTag tag;
-            tag.text = std::move(pt.text);
-            if (pt.has_time) {
-                tag.start_time = pt.start_time;
-                tag.end_time = pt.end_time;
-                if (!has_explicit_ruby_time) {
-                    has_explicit_ruby_time = true;
-                    explicit_start = tag.start_time;
-                    explicit_end = tag.end_time;
-                } else {
-                    explicit_start = std::min(explicit_start, tag.start_time);
-                    explicit_end = std::max(explicit_end, tag.end_time);
-                }
-            } else if (has_fallback_time) {
-                tag.start_time = fallback_start;
-                tag.end_time = fallback_end;
+        auto merge_explicit_time = [&](int s, int e) {
+            if (!has_explicit_ruby_time) {
+                has_explicit_ruby_time = true;
+                explicit_start = s;
+                explicit_end = e;
+            } else {
+                explicit_start = std::min(explicit_start, s);
+                explicit_end = std::max(explicit_end, e);
             }
-            ruby_tags.push_back(std::move(tag));
+        };
+        for (const auto& pt : pending_tags) {
+            if (pt.has_time) {
+                merge_explicit_time(pt.start_time, pt.end_time);
+            } else if (pt.local_fallback.has_timing) {
+                merge_explicit_time(pt.local_fallback.start_time, pt.local_fallback.end_time);
+            }
         }
 
         int start_time = 0;
@@ -2680,6 +2895,25 @@ private:
         } else if (has_fallback_time) {
             start_time = fallback_start;
             end_time = fallback_end;
+        }
+
+        const bool has_word_time = has_base_time || has_explicit_ruby_time || has_fallback_time;
+        std::vector<RubyTag> ruby_tags;
+        ruby_tags.reserve(pending_tags.size());
+        for (auto& pt : pending_tags) {
+            RubyTag tag;
+            tag.text = std::move(pt.text);
+            if (pt.has_time) {
+                tag.start_time = pt.start_time;
+                tag.end_time = pt.end_time;
+            } else if (pt.local_fallback.has_timing) {
+                tag.start_time = pt.local_fallback.start_time;
+                tag.end_time = pt.local_fallback.end_time;
+            } else if (has_word_time) {
+                tag.start_time = start_time;
+                tag.end_time = end_time;
+            }
+            ruby_tags.push_back(std::move(tag));
         }
 
         const std::string clean_base = trim_both(base_text);

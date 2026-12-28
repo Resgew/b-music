@@ -257,6 +257,11 @@ namespace DesktopLyrics {
             float x = 0.0f;
             float width = 0.0f;
             float fit = 0.0f;
+            float baseWidth = 0.0f;
+            float baseFit = 0.0f;
+            float rubyWidth = 0.0f;
+            float baseOffset = 0.0f;
+            float rubyOffsetX = 0.0f;
             int start = 0;
             int duration = 0;
             bool emphasis = false;
@@ -310,6 +315,7 @@ namespace DesktopLyrics {
             float scale = 0.0f;
             bool translation = false;
             bool romanization = false;
+            bool ruby = true;
             bool swapOrder = false;
             bool fixFuck = true;
             int size = -1;
@@ -361,6 +367,7 @@ namespace DesktopLyrics {
         float regionMargin = 1.0f;
         bool romanLines = false;
         bool extraLines = false;
+        bool rubyLines = false;
         float stackedHeight = 0.0f;
         float clock = 0.0f;
 
@@ -508,7 +515,11 @@ namespace DesktopLyrics {
         }
 
         float rubySizeFor(float fontSize) {
-            return std::max(9.0f, std::round(fontSize * 0.34f));
+            return std::max(10.0f, std::round(fontSize * 0.36f));
+        }
+
+        float rubyBandFor(float fontSize) {
+            return rubySizeFor(fontSize) + std::round(fontSize * 0.06f);
         }
 
         bool hasWordRoman(const std::vector<Lyrics::Word>& words) {
@@ -552,9 +563,28 @@ namespace DesktopLyrics {
         }
 
         void measure(std::vector<Token>& tokens, float size) {
+            float rubySize = rubySizeFor(size);
             for (Token& token : tokens) {
-                token.width = UiFont::width(token.text, UiFont::DESKTOP_LYRIC, size);
-                token.fit = UiFont::width(trimmedRight(token.text), UiFont::DESKTOP_LYRIC, size);
+                token.baseWidth = UiFont::width(token.text, UiFont::DESKTOP_LYRIC, size);
+                token.baseFit = UiFont::width(trimmedRight(token.text), UiFont::DESKTOP_LYRIC, size);
+                token.rubyWidth = 0.0f;
+                token.baseOffset = 0.0f;
+                token.rubyOffsetX = 0.0f;
+                if (!token.ruby.empty()) {
+                    for (const Lyrics::RubyTag& tag : token.ruby) {
+                        token.rubyWidth += UiFont::width(tag.text, UiFont::DESKTOP_LYRIC, rubySize);
+                    }
+                    float pad = token.rubyWidth > token.baseFit ? std::round(rubySize * 0.14f) : 0.0f;
+                    float slotFit = std::max(token.baseFit, token.rubyWidth + pad * 2.0f);
+                    float trail = std::max(0.0f, token.baseWidth - token.baseFit);
+                    token.fit = slotFit;
+                    token.width = slotFit + trail;
+                    token.baseOffset = (slotFit - token.baseFit) * 0.5f;
+                    token.rubyOffsetX = (slotFit - token.rubyWidth) * 0.5f;
+                } else {
+                    token.width = token.baseWidth;
+                    token.fit = token.baseFit;
+                }
             }
         }
 
@@ -677,6 +707,10 @@ namespace DesktopLyrics {
             return Config::data().value("lyricRomanization", false);
         }
 
+        bool rubyOn() {
+            return Config::data().value("lyricRuby", true);
+        }
+
         bool swapOrderOn() {
             return Config::data().value("lyricSwapTranslationRoman", false);
         }
@@ -717,8 +751,11 @@ namespace DesktopLyrics {
             return std::round(baseSize() * ITEM_GAP);
         }
 
-        float slotFor(int extraCount) {
+        float slotFor(int extraCount, bool withRuby) {
             float slot = rowHeight() + itemGap();
+            if (withRuby) {
+                slot += rubyBandFor(baseSize());
+            }
             if (extraCount > 0) {
                 slot += (extraGap() + extraRowHeight()) * (float) extraCount;
             }
@@ -727,7 +764,7 @@ namespace DesktopLyrics {
 
         float slotHeight() {
             int bands = listed ? ((romanLines ? 1 : 0) + (extraLines ? 1 : 0)) : (translationOn() ? 1 : 0);
-            return slotFor(std::max(translationOn() ? 1 : 0, bands));
+            return slotFor(std::max(translationOn() ? 1 : 0, bands), listed && rubyLines);
         }
 
         float marginFor(float slot) {
@@ -771,7 +808,7 @@ namespace DesktopLyrics {
             return item;
         }
 
-        Item lineItem(const Lyrics::Line& line, bool translation, bool romanization, bool fixFuck) {
+        Item lineItem(const Lyrics::Line& line, bool translation, bool romanization, bool ruby, bool fixFuck) {
             if (line.interlude) {
                 Item item;
                 item.interlude = true;
@@ -832,7 +869,9 @@ namespace DesktopLyrics {
                     token.emphasis = emphasisFor(word);
                     token.obscene = word.obscene;
                     token.emptyBeat = word.emptyBeat;
-                    token.ruby = word.ruby;
+                    if (ruby && Lyrics::hasVisibleRuby(word.text, word.ruby)) {
+                        token.ruby = word.ruby;
+                    }
                     tokens.push_back(std::move(token));
                 }
             } else {
@@ -840,7 +879,7 @@ namespace DesktopLyrics {
             }
             item.size = baseSize();
             item.rows = flow(std::move(tokens), item.size, room);
-            float rubyBand = rubySizeFor(item.size) + std::round(item.size * 0.04f);
+            float rubyBand = rubyBandFor(item.size);
             float rubyTotal = 0.0f;
             for (Row& row : item.rows) {
                 for (const Token& token : row.tokens) {
@@ -851,13 +890,43 @@ namespace DesktopLyrics {
                     }
                 }
             }
-            if (!trimmedRight(line.background).empty()) {
+            float backRubyTotal = 0.0f;
+            if (!line.backgroundWords.empty()) {
+                std::vector<Token> backTokens;
+                for (const Lyrics::Word& word : line.backgroundWords) {
+                    if (word.text.empty()) {
+                        continue;
+                    }
+                    Token bt;
+                    bt.text = (!fixFuck && word.obscene) ? maskObsceneLocal(word.text) : word.text;
+                    bt.start = word.start;
+                    bt.duration = word.duration;
+                    if (ruby && Lyrics::hasVisibleRuby(word.text, word.ruby)) {
+                        bt.ruby = word.ruby;
+                    }
+                    backTokens.push_back(std::move(bt));
+                }
+                if (!backTokens.empty()) {
+                    float size = extraSize();
+                    item.backing = flow(std::move(backTokens), size, room);
+                    float backRubyBand = rubyBandFor(item.extraSize);
+                    for (Row& row : item.backing) {
+                        for (const Token& token : row.tokens) {
+                            if (!token.ruby.empty()) {
+                                row.rubyH = backRubyBand;
+                                backRubyTotal += backRubyBand;
+                                break;
+                            }
+                        }
+                    }
+                }
+            } else if (!trimmedRight(line.background).empty()) {
                 float size = extraSize();
                 item.backing = flow(plainTokens(line.background), size, room);
             }
             item.height = (float) item.rows.size() * item.rowH + rubyTotal;
             if (!item.backing.empty()) {
-                item.height += item.extraGap + (float) item.backing.size() * item.extraRowH;
+                item.height += item.extraGap + (float) item.backing.size() * item.extraRowH + backRubyTotal;
             }
             if (!item.roman.empty()) {
                 item.height += item.extraGap + (float) item.roman.size() * item.extraRowH;
@@ -872,6 +941,7 @@ namespace DesktopLyrics {
             Key key;
             key.translation = translationOn();
             key.romanization = romanizationOn();
+            key.ruby = rubyOn();
             key.swapOrder = swapOrderOn();
             key.fixFuck = Config::data().value("fixFuck", true);
             key.size = sizeIndex();
@@ -896,7 +966,7 @@ namespace DesktopLyrics {
             std::vector<Item> next;
             for (const Lyrics::Line& line : Lyrics::lines()) {
                 if (!line.credit) {
-                    next.push_back(lineItem(line, key.translation, key.romanization, key.fixFuck));
+                    next.push_back(lineItem(line, key.translation, key.romanization, key.ruby, key.fixFuck));
                 }
             }
             listed = !next.empty();
@@ -915,11 +985,28 @@ namespace DesktopLyrics {
             built = key;
             romanLines = false;
             extraLines = false;
+            rubyLines = false;
             settled = false;
             stackedHeight = 0.0f;
             for (const Item& item : items) {
                 romanLines = romanLines || !item.roman.empty();
                 extraLines = extraLines || !item.extra.empty();
+                if (!rubyLines) {
+                    for (const Row& row : item.rows) {
+                        if (row.rubyH > 0.0f) {
+                            rubyLines = true;
+                            break;
+                        }
+                    }
+                }
+                if (!rubyLines) {
+                    for (const Row& row : item.backing) {
+                        if (row.rubyH > 0.0f) {
+                            rubyLines = true;
+                            break;
+                        }
+                    }
+                }
                 if (item.stacked) {
                     stackedHeight = std::max(stackedHeight, item.height);
                 }
@@ -984,6 +1071,7 @@ namespace DesktopLyrics {
                 stackedHeight = 0.0f;
                 listed = false;
                 placed = false;
+                rubyLines = false;
             }
             if (vacant || items.empty()) {
                 return;
@@ -1013,7 +1101,7 @@ namespace DesktopLyrics {
             int before = (lines() - 1) / 2;
             const Item& anchorItem = items[(size_t) target];
             int bands = listed ? ((romanLines ? 1 : 0) + (extraLines ? 1 : 0)) : 0;
-            float slot = slotFor(bands);
+            float slot = slotFor(bands, listed && rubyLines);
             float region = slot * (float) lines() - gap;
             regionTop = contentTop() + (contentHeight() - region) * 0.5f;
             regionBottom = regionTop + region;
@@ -1120,62 +1208,76 @@ namespace DesktopLyrics {
                 }
                 float p = item.dynamic ? progressOf(token, ms) : 1.0f;
                 float tx = x + token.x;
+                float baseX = tx + token.baseOffset;
                 float lift = item.dynamic ? liftMax * easeOut(p) : 0.0f;
                 float ty = base - lift;
                 UiFont::Mask mask;
-                mask.edge = tx - feather * 0.5f + p * (token.fit + feather);
+                mask.edge = baseX - feather * 0.5f + p * (token.baseFit + feather);
                 mask.feather = feather;
                 mask.lit = item.focus;
                 mask.dim = 0.0f;
                 if (item.dynamic && token.emphasis && item.tone >= 1.0f) {
-                    drawEmphasis(token, tx, ty, p, item, shift, lift, mask, alpha);
+                    drawEmphasis(token, baseX, ty, p, item, shift, lift, mask, alpha);
                 } else {
                     UiFont::setShift(shift - lift);
                     if (item.tone < 1.0f) {
-                        UiFont::drawOnBaseline(text, tx, ty, lyricColor(0.0f, alpha * item.tone), UiFont::DESKTOP_LYRIC,
-                                               item.size);
+                        UiFont::drawOnBaseline(text, baseX, ty, lyricColor(0.0f, alpha * item.tone),
+                                               UiFont::DESKTOP_LYRIC, item.size);
                     } else if (silhouette) {
-                        UiFont::drawOnBaseline(text, tx, ty, lyricColor(0.0f, alpha), UiFont::DESKTOP_LYRIC, item.size);
+                        UiFont::drawOnBaseline(text, baseX, ty, lyricColor(0.0f, alpha), UiFont::DESKTOP_LYRIC,
+                                               item.size);
                     } else if (item.dynamic) {
                         if (item.focus > 0.002f && p > 0.0f) {
                             UiFont::Mask fill = mask;
                             fill.dimColor = lyricColor(0.0f, alpha);
-                            UiFont::drawOnBaselineMasked(text, tx, ty, lyricColor(1.0f, alpha), UiFont::DESKTOP_LYRIC,
-                                                         item.size, fill);
+                            UiFont::drawOnBaselineMasked(text, baseX, ty, lyricColor(1.0f, alpha),
+                                                         UiFont::DESKTOP_LYRIC, item.size, fill);
                         } else {
-                            UiFont::drawOnBaseline(text, tx, ty, lyricColor(0.0f, alpha), UiFont::DESKTOP_LYRIC,
+                            UiFont::drawOnBaseline(text, baseX, ty, lyricColor(0.0f, alpha), UiFont::DESKTOP_LYRIC,
                                                    item.size);
                         }
                     } else {
-                        UiFont::drawOnBaseline(text, tx, ty, lyricColor(item.focus, alpha), UiFont::DESKTOP_LYRIC,
+                        UiFont::drawOnBaseline(text, baseX, ty, lyricColor(item.focus, alpha), UiFont::DESKTOP_LYRIC,
                                                item.size);
                     }
                 }
                 if (!token.ruby.empty() && row.rubyH > 0.0f) {
-                    UiFont::setShift(shift - lift);
-                    float totalW = 0.0f;
-                    for (const Lyrics::RubyTag& tag : token.ruby) {
-                        totalW += UiFont::width(tag.text, UiFont::DESKTOP_LYRIC, rubySize);
+                    float rubyRise = 0.0f;
+                    if (item.dynamic && token.emphasis && item.tone >= 1.0f) {
+                        float beatBoost = 1.0f + (float) std::min(token.emptyBeat, 4) * 0.12f;
+                        rubyRise = std::sin(p * PI) * item.size * WAVE * item.focus * beatBoost * 0.85f;
                     }
-                    float rx = tx + (token.fit - totalW) * 0.5f;
-                    float rBase = UiFont::lineBaseline(rowTop - lift, row.rubyH, UiFont::DESKTOP_LYRIC, rubySize);
+                    UiFont::setShift(shift - lift - rubyRise);
+                    float rx = tx + token.rubyOffsetX;
+                    float rBase = UiFont::lineBaseline(rowTop - lift - rubyRise, row.rubyH, UiFont::DESKTOP_LYRIC,
+                                                       rubySize) +
+                            std::round(item.size * 0.04f);
+                    float rubyAlpha = alpha * (item.tone < 1.0f ? item.tone : 1.0f);
                     for (const Lyrics::RubyTag& tag : token.ruby) {
                         float tw = UiFont::width(tag.text, UiFont::DESKTOP_LYRIC, rubySize);
-                        float rp = tag.duration > 0
-                                ? std::clamp((float) ((ms - tag.start) / (double) tag.duration), 0.0f, 1.0f)
-                                : (ms >= tag.start ? 1.0f : 0.0f);
-                        if (!silhouette && item.focus > 0.002f && rp > 0.0f) {
-                            UiFont::Mask rMask;
-                            rMask.edge = rx - rubyFeather * 0.5f + rp * (tw + rubyFeather);
-                            rMask.feather = rubyFeather;
-                            rMask.lit = item.focus;
-                            rMask.dim = 0.0f;
-                            rMask.dimColor = lyricColor(0.0f, alpha * 0.85f);
-                            UiFont::drawOnBaselineMasked(tag.text, rx, rBase, lyricColor(1.0f, alpha * 0.88f),
-                                                         UiFont::DESKTOP_LYRIC, rubySize, rMask);
-                        } else {
-                            UiFont::drawOnBaseline(tag.text, rx, rBase, lyricColor(0.0f, alpha * 0.85f),
+                        if (item.tone < 1.0f || silhouette) {
+                            UiFont::drawOnBaseline(tag.text, rx, rBase, lyricColor(0.0f, rubyAlpha * 0.88f),
                                                    UiFont::DESKTOP_LYRIC, rubySize);
+                        } else if (!item.dynamic) {
+                            UiFont::drawOnBaseline(tag.text, rx, rBase, lyricColor(item.focus, rubyAlpha * 0.90f),
+                                                   UiFont::DESKTOP_LYRIC, rubySize);
+                        } else {
+                            float rp = tag.duration > 0
+                                    ? std::clamp((float) ((ms - tag.start) / (double) tag.duration), 0.0f, 1.0f)
+                                    : (tag.start > 0 ? (ms >= tag.start ? 1.0f : 0.0f) : p);
+                            if (item.focus > 0.002f && rp > 0.0f) {
+                                UiFont::Mask rMask;
+                                rMask.edge = rx - rubyFeather * 0.5f + rp * (tw + rubyFeather);
+                                rMask.feather = rubyFeather;
+                                rMask.lit = item.focus;
+                                rMask.dim = 0.0f;
+                                rMask.dimColor = lyricColor(0.0f, rubyAlpha * 0.88f);
+                                UiFont::drawOnBaselineMasked(tag.text, rx, rBase, lyricColor(1.0f, rubyAlpha * 0.92f),
+                                                             UiFont::DESKTOP_LYRIC, rubySize, rMask);
+                            } else {
+                                UiFont::drawOnBaseline(tag.text, rx, rBase, lyricColor(0.0f, rubyAlpha * 0.88f),
+                                                       UiFont::DESKTOP_LYRIC, rubySize);
+                            }
                         }
                         rx += tw;
                     }
@@ -1236,11 +1338,71 @@ namespace DesktopLyrics {
                 }
                 if (!item.backing.empty()) {
                     y += item.extraGap;
+                    float backRubySize = rubySizeFor(item.extraSize);
+                    float backRubyFeather = backRubySize * FEATHER;
+                    float backAlpha = alpha * (0.7f + 0.3f * item.focus) * (item.tone < 1.0f ? item.tone : 1.0f);
                     for (const Row& row : item.backing) {
+                        float rowTop = y;
+                        y += row.rubyH;
                         float base = UiFont::lineBaseline(y, item.extraRowH, UiFont::DESKTOP_LYRIC, item.extraSize);
-                        UiFont::drawOnBaseline(row.text, alignedX(width, row.width, item.duet), base,
-                                               lyricColor(0.35f * item.focus, alpha * (0.7f + 0.3f * item.focus)),
-                                               UiFont::DESKTOP_LYRIC, item.extraSize);
+                        float rowX = alignedX(width, row.width, item.duet);
+                        if (row.rubyH > 0.0f && !row.tokens.empty()) {
+                            for (const Token& token : row.tokens) {
+                                std::string text = trimmedRight(token.text);
+                                float tx = rowX + token.x;
+                                if (!text.empty()) {
+                                    UiFont::drawOnBaseline(text, tx + token.baseOffset, base,
+                                                           lyricColor(0.35f * item.focus, backAlpha),
+                                                           UiFont::DESKTOP_LYRIC, item.extraSize);
+                                }
+                                if (!token.ruby.empty()) {
+                                    float rx = tx + token.rubyOffsetX;
+                                    float rBase = UiFont::lineBaseline(rowTop, row.rubyH, UiFont::DESKTOP_LYRIC,
+                                                                       backRubySize) +
+                                            std::round(item.extraSize * 0.04f);
+                                    for (const Lyrics::RubyTag& tag : token.ruby) {
+                                        float tw = UiFont::width(tag.text, UiFont::DESKTOP_LYRIC, backRubySize);
+                                        if (item.tone < 1.0f || silhouette) {
+                                            UiFont::drawOnBaseline(tag.text, rx, rBase,
+                                                                   lyricColor(0.0f, backAlpha * 0.82f),
+                                                                   UiFont::DESKTOP_LYRIC, backRubySize);
+                                        } else if (!item.dynamic) {
+                                            UiFont::drawOnBaseline(tag.text, rx, rBase,
+                                                                   lyricColor(0.35f * item.focus, backAlpha * 0.88f),
+                                                                   UiFont::DESKTOP_LYRIC, backRubySize);
+                                        } else {
+                                            float tp = tag.duration > 0
+                                                    ? std::clamp((float) ((ms - tag.start) / (double) tag.duration),
+                                                                 0.0f, 1.0f)
+                                                    : (tag.start > 0 ? (ms >= tag.start ? 1.0f : 0.0f)
+                                                                     : ((token.duration > 0 || token.start > 0)
+                                                                                ? progressOf(token, ms)
+                                                                                : 0.0f));
+                                            if (item.focus > 0.002f && tp > 0.0f) {
+                                                UiFont::Mask rMask;
+                                                rMask.edge = rx - backRubyFeather * 0.5f + tp * (tw + backRubyFeather);
+                                                rMask.feather = backRubyFeather;
+                                                rMask.lit = item.focus;
+                                                rMask.dim = 0.0f;
+                                                rMask.dimColor = lyricColor(0.0f, backAlpha * 0.82f);
+                                                UiFont::drawOnBaselineMasked(
+                                                        tag.text, rx, rBase,
+                                                        lyricColor(0.55f * item.focus, backAlpha * 0.90f),
+                                                        UiFont::DESKTOP_LYRIC, backRubySize, rMask);
+                                            } else {
+                                                UiFont::drawOnBaseline(tag.text, rx, rBase,
+                                                                       lyricColor(0.0f, backAlpha * 0.82f),
+                                                                       UiFont::DESKTOP_LYRIC, backRubySize);
+                                            }
+                                        }
+                                        rx += tw;
+                                    }
+                                }
+                            }
+                        } else {
+                            UiFont::drawOnBaseline(row.text, rowX, base, lyricColor(0.35f * item.focus, backAlpha),
+                                                   UiFont::DESKTOP_LYRIC, item.extraSize);
+                        }
                         y += item.extraRowH;
                     }
                 }

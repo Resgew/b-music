@@ -19,6 +19,7 @@ namespace LyricsFeed {
         bool synced = true;
         bool translation = true;
         bool romanization = false;
+        bool ruby = true;
         bool swapSubLyrics = false;
         std::string title;
         const AudioPulse::Meter* pulse = nullptr;
@@ -35,6 +36,7 @@ namespace LyricsFeed {
     bool synced();
     bool translation(bool live);
     bool romanization(bool live);
+    bool ruby(bool live);
     bool swapSubLyrics(bool live);
     std::string title();
     AudioPulse::Frame pulse();

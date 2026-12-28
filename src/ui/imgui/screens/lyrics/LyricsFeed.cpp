@@ -48,6 +48,10 @@ namespace LyricsFeed {
         return source != nullptr ? source->romanization : live;
     }
 
+    bool ruby(bool live) {
+        return source != nullptr ? source->ruby : live;
+    }
+
     bool swapSubLyrics(bool live) {
         return source != nullptr ? source->swapSubLyrics : live;
     }
