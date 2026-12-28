@@ -1055,10 +1055,11 @@ namespace LyricsPage {
             UiRender::alphaMul = pageAlpha * (1.0f - eased);
             details(*song, cx, top, size, blocked || eased > 0.5f, dt, &titleShortcut);
             UiRender::alphaMul = pageAlpha;
+            song = Player::current();
         } else {
             detailsTitle.clearSelection();
         }
-        if (eased > 0.001f) {
+        if (eased > 0.001f && song != nullptr) {
             UiRender::alphaMul = pageAlpha * eased;
             dock(*song, w, h, blocked || eased < 0.5f, dt, &titleShortcut);
             UiRender::alphaMul = pageAlpha;

@@ -1127,14 +1127,21 @@ namespace PlayerBar {
                 }
                 folded = inUserOrder(folded);
             }
+            const MusicSearch::Song* currentSong = &song;
             float firstVisibleX = end;
             if (!visible.empty()) {
-                float x = end - rightExtent(toolBadge(visible.back(), song));
+                float x = end - rightExtent(toolBadge(visible.back(), *currentSong));
                 for (int i = (int) visible.size() - 1; i >= 0; i--) {
-                    drawInlineTool(visible[(size_t) i], song, x, cy, blocked);
+                    drawInlineTool(visible[(size_t) i], *currentSong, x, cy, blocked);
+                    currentSong = Player::current();
+                    if (currentSong == nullptr) {
+                        overflowItems.clear();
+                        closeOverflow();
+                        return;
+                    }
                     firstVisibleX = x;
                     if (i > 0) {
-                        x -= stepFor(toolBadge(visible[(size_t) (i - 1)], song));
+                        x -= stepFor(toolBadge(visible[(size_t) (i - 1)], *currentSong));
                     }
                 }
             }
@@ -1152,7 +1159,7 @@ namespace PlayerBar {
             }
             overflowAnchorX = toggleX;
             overflowAnchorBottom = cy - HIT * 0.5f - 6.0f;
-            overflowSong = song;
+            overflowSong = *currentSong;
             overflowItems = folded;
             overflowFrame = NewUi::frameCounter;
             float hitX = toggleX - HIT * 0.5f;
@@ -1490,7 +1497,12 @@ namespace PlayerBar {
             float cx = x + w * 0.5f;
             left(*song, x + PAD + 6.0f, cy, cx - CONTROLS_HALF - ZONE_GAP, blocked);
             center(cx, cy, blocked);
-            right(*song, cx + CONTROLS_HALF + ZONE_GAP, x + w - PAD - 6.0f, cy, blocked);
+            song = Player::current();
+            if (song != nullptr) {
+                right(*song, cx + CONTROLS_HALF + ZONE_GAP, x + w - PAD - 6.0f, cy, blocked);
+            } else {
+                closeOverflow();
+            }
             line(x, y, w, blocked);
             return;
         }
@@ -1512,7 +1524,12 @@ namespace PlayerBar {
         float cy = y + CENTER_Y;
         left(*song, x + PAD, cy, cx - CONTROLS_HALF - ZONE_GAP, blocked);
         center(cx, cy, blocked);
-        right(*song, cx + CONTROLS_HALF + ZONE_GAP, x + w - PAD, cy, blocked);
+        song = Player::current();
+        if (song != nullptr) {
+            right(*song, cx + CONTROLS_HALF + ZONE_GAP, x + w - PAD, cy, blocked);
+        } else {
+            closeOverflow();
+        }
         band(x, y, w, blocked);
     }
 
