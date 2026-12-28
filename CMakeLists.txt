@@ -220,28 +220,36 @@ embed_files(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/generated/ChineseTable.cpp HEADER
 list(APPEND APP_SOURCES ${CMAKE_CURRENT_BINARY_DIR}/generated/ChineseTable.cpp)
 set(GENERATED_ANTHOLOGY ${CMAKE_CURRENT_BINARY_DIR}/generated/AnthologyData.cpp)
 set(ANTHOLOGY_PYTHON "")
-foreach (candidate IN ITEMS "${PYTHON_ON_PATH}" "${Python3_EXECUTABLE}")
+foreach (candidate IN ITEMS "${Python3_EXECUTABLE}" "${PYTHON_ON_PATH}")
     if (candidate AND NOT ANTHOLOGY_PYTHON)
-        set(ANTHOLOGY_PYTHON ${candidate})
+        execute_process(COMMAND ${candidate} -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 6) else 1)"
+                RESULT_VARIABLE ANTHOLOGY_PYTHON_MISSING OUTPUT_QUIET ERROR_QUIET)
+        if (ANTHOLOGY_PYTHON_MISSING EQUAL 0)
+            set(ANTHOLOGY_PYTHON ${candidate})
+        endif ()
     endif ()
 endforeach ()
 if (ANTHOLOGY_PYTHON)
-    add_custom_command(OUTPUT ${GENERATED_ANTHOLOGY}
+    set(GENERATED_ANTHOLOGY_STAMP ${CMAKE_CURRENT_BINARY_DIR}/generated/AnthologyData.stamp)
+    add_custom_command(OUTPUT ${GENERATED_ANTHOLOGY_STAMP}
+            BYPRODUCTS ${GENERATED_ANTHOLOGY}
             COMMAND ${ANTHOLOGY_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_bin.py
                     ${CMAKE_CURRENT_SOURCE_DIR}/assets/anthology/poems.zlib
                     ${GENERATED_ANTHOLOGY}
                     app/music/AnthologyData.h
                     AnthologyData
                     builtin
+                    ${GENERATED_ANTHOLOGY_STAMP}
             DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_bin.py
                     ${CMAKE_CURRENT_SOURCE_DIR}/assets/anthology/poems.zlib
             COMMENT "Embedding anthology data"
             VERBATIM)
+    list(APPEND APP_SOURCES ${GENERATED_ANTHOLOGY} ${GENERATED_ANTHOLOGY_STAMP})
 else ()
     embed_files(OUTPUT ${GENERATED_ANTHOLOGY} HEADER app/music/AnthologyData.h NAMESPACE AnthologyData FILES
             builtin assets/anthology/poems.zlib)
+    list(APPEND APP_SOURCES ${GENERATED_ANTHOLOGY})
 endif ()
-list(APPEND APP_SOURCES ${GENERATED_ANTHOLOGY})
 add_library(app STATIC ${APP_SOURCES})
 target_include_directories(app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_include_directories(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb

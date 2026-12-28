@@ -154,7 +154,8 @@ namespace SettingsScreen::detail {
                 return "封面 缩放 动画 cover spring";
             }
             if (sv == "lyricNoLyricsAnthology") {
-                return "文选 纯音乐 无歌词 封面 左侧 居左 诗词 文章 选段 anthology instrumental missing cover left reading poem";
+                return "文选 纯音乐 无歌词 封面 左侧 居左 诗词 文章 选段 anthology instrumental missing cover left "
+                       "reading poem";
             }
             return "";
         }
@@ -444,15 +445,9 @@ namespace SettingsScreen::detail {
                                      "settings#lyricTranslationLang", "翻译语言",
                                      [] {
                                          std::vector<std::pair<std::string, std::string>> options = {
-                                                 {"all", "全部"},
-                                                 {"zh-Hans", "简体中文"},
-                                                 {"zh-Hant", "繁体中文"},
-                                                 {"en", "英语"},
-                                                 {"ja", "日语"},
-                                                 {"ko", "韩语"},
-                                                 {"fr", "法语"},
-                                                 {"de", "德语"},
-                                                 {"es", "西班牙语"},
+                                                 {"all", "全部"}, {"zh-Hans", "简体中文"}, {"zh-Hant", "繁体中文"},
+                                                 {"en", "英语"},  {"ja", "日语"},          {"ko", "韩语"},
+                                                 {"fr", "法语"},  {"de", "德语"},          {"es", "西班牙语"},
                                                  {"ru", "俄语"},
                                          };
                                          auto hasCode = [&](const std::string& code) {
@@ -475,7 +470,9 @@ namespace SettingsScreen::detail {
                                          return ModeBinding::mapped<std::string>(
                                                  "settings#lyricTranslationLang",
                                                  [] { return Lyrics::translationLanguage(); },
-                                                 [](const std::string& value) { Lyrics::setTranslationLanguage(value); },
+                                                 [](const std::string& value) {
+                                                     Lyrics::setTranslationLanguage(value);
+                                                 },
                                                  std::move(options), Lyrics::translationLanguageLabel(active));
                                      },
                                      "翻译 语言 多语种 全部 中文 英文 日语 韩语 translation language multilingual all"),
@@ -499,8 +496,7 @@ namespace SettingsScreen::detail {
                                      [](bool on) { setConfigFlag("lyricRomanization", on); },
                                      "罗马音 音译 注音 拼音 romaji romanization"),
                              Row::toggle(
-                                     "settings#ruby", "显示振假名",
-                                     [] { return configFlag("lyricRuby", true); },
+                                     "settings#ruby", "显示振假名", [] { return configFlag("lyricRuby", true); },
                                      [](bool on) { setConfigFlag("lyricRuby", on); },
                                      "振假名 注音 假名 读音 日语 ruby furigana"),
                              Row::toggle(
@@ -565,6 +561,13 @@ namespace SettingsScreen::detail {
                      };
                      appendEffectRows(rows, LyricsAppearance::Part::Background);
                      appendEffectRows(rows, LyricsAppearance::Part::Cover);
+                     return rows;
+                 }},
+                {"lyrics.anthology",
+                 "文选",
+                 [] {
+                     std::vector<Row> rows;
+                     appendEffectRows(rows, LyricsAppearance::Part::Anthology);
                      rows.push_back(Row::select(
                              "settings#anthologySource", "文选来源",
                              [] {
@@ -597,7 +600,11 @@ namespace SettingsScreen::detail {
                              "文选 刷新 切换 每分钟 自动 切歌 anthology refresh minute song", SELECT_W,
                              [] { return LyricsAppearance::options().noLyricsAnthology; }));
                      return rows;
-                 }},
+                 },
+                 {},
+                 {},
+                 {},
+                 true},
         };
     }
 

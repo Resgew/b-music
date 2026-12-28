@@ -5,6 +5,7 @@
 #include "app/system/Config.h"
 #include "app/system/Files.h"
 #include "app/system/Json.h"
+#include "app/system/TaskThreads.h"
 #include "app/system/Text.h"
 
 #include <nlohmann/json.hpp>
@@ -20,7 +21,6 @@
 #include <random>
 #include <string_view>
 #include <system_error>
-#include <thread>
 #include <vector>
 
 namespace Anthology {
@@ -65,6 +65,17 @@ namespace Anthology {
         unsigned rev = 1;
         std::mt19937 rng{std::random_device{}()};
 
+        struct LoaderThreads {
+            TaskThreads workers;
+            ~LoaderThreads() {
+                if (customJob) {
+                    customJob->cancelled.store(true, std::memory_order_relaxed);
+                }
+                workers.joinAll();
+            }
+        };
+        LoaderThreads loaderThreads;
+
         void ensureConfigLoaded() {
             if (configInitialized) {
                 return;
@@ -84,7 +95,7 @@ namespace Anthology {
             cachedPath = Json::text(Config::data(), PATH_KEY);
         }
 
-        std::string trim(std::string_view text) {
+        std::string_view trimView(std::string_view text) {
             size_t start = 0;
             while (start < text.size() && std::isspace(static_cast<unsigned char>(text[start]))) {
                 ++start;
@@ -93,7 +104,11 @@ namespace Anthology {
             while (end > start && std::isspace(static_cast<unsigned char>(text[end - 1]))) {
                 --end;
             }
-            return std::string(text.substr(start, end - start));
+            return text.substr(start, end - start);
+        }
+
+        std::string trim(std::string_view text) {
+            return std::string(trimView(text));
         }
 
         std::string normalizeText(std::string text) {
@@ -132,10 +147,10 @@ namespace Anthology {
         }
 
         void trimEmptyLines(std::vector<std::string>& lines) {
-            while (!lines.empty() && trim(lines.front()).empty()) {
+            while (!lines.empty() && trimView(lines.front()).empty()) {
                 lines.erase(lines.begin());
             }
-            while (!lines.empty() && trim(lines.back()).empty()) {
+            while (!lines.empty() && trimView(lines.back()).empty()) {
                 lines.pop_back();
             }
         }
@@ -210,7 +225,9 @@ namespace Anthology {
                         }
                     }
                 }
-            } else {
+                trimEmptyLines(entry.lines);
+            }
+            if (entry.lines.empty()) {
                 std::string body = Json::text(item, "content");
                 if (body.empty()) {
                     body = Json::text(item, "text");
@@ -221,9 +238,9 @@ namespace Anthology {
                         entry.lines.push_back(trim(line));
                     }
                 }
+                trimEmptyLines(entry.lines);
             }
 
-            trimEmptyLines(entry.lines);
             bool hasContent = false;
             for (const auto& line : entry.lines) {
                 if (!line.empty()) {
@@ -303,38 +320,74 @@ namespace Anthology {
             }
         }
 
-        void stripFrontmatter(std::vector<std::string>& lines) {
-            size_t first = 0;
-            while (first < lines.size() && trim(lines[first]).empty()) {
-                ++first;
+        bool isYamlKeyLine(std::string_view line) {
+            if (line.empty()) {
+                return false;
             }
-            if (first >= lines.size() || trim(lines[first]) != "---") {
+            unsigned char first = static_cast<unsigned char>(line.front());
+            if (std::isspace(first) || line.front() == '#' || line.front() == '-') {
+                return false;
+            }
+            size_t colon = line.find(':');
+            if (colon == std::string_view::npos || colon == 0) {
+                return false;
+            }
+            if (colon + 1 < line.size() && line[colon + 1] != ' ' && line[colon + 1] != '\t') {
+                return false;
+            }
+            std::string_view key = line.substr(0, colon);
+            for (char ch : key) {
+                unsigned char c = static_cast<unsigned char>(ch);
+                if (std::isspace(c) || c < 0x20) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        void stripFrontmatter(std::vector<std::string>& lines) {
+            if (lines.empty() || trimView(lines[0]) != "---") {
                 return;
             }
-            size_t closing = first + 1;
             bool hasKeyValue = false;
-            while (closing < lines.size()) {
-                std::string t = trim(lines[closing]);
-                if (t == "---") {
+            for (size_t closing = 1; closing < lines.size(); ++closing) {
+                std::string_view raw = lines[closing];
+                std::string_view t = trimView(raw);
+                if (t == "---" || t == "...") {
                     if (hasKeyValue) {
                         lines.erase(lines.begin(), lines.begin() + static_cast<std::ptrdiff_t>(closing + 1));
                     }
                     return;
                 }
-                if (!t.empty()) {
-                    size_t colon = t.find(':');
-                    if (colon == std::string::npos || colon == 0) {
+                if (t.empty() || t.front() == '#') {
+                    continue;
+                }
+                if (raw.front() == ' ' || raw.front() == '\t') {
+                    if (!hasKeyValue) {
                         return;
                     }
-                    hasKeyValue = true;
+                    continue;
                 }
-                ++closing;
+                if (t == "-" || t.starts_with("- ") || t.starts_with("-\t")) {
+                    if (!hasKeyValue) {
+                        return;
+                    }
+                    continue;
+                }
+                if (isYamlKeyLine(raw)) {
+                    hasKeyValue = true;
+                    continue;
+                }
+                return;
             }
         }
 
-        void parseTextFile(std::string_view data, const std::string& fallbackTitle, std::vector<Entry>& out) {
+        void parseTextFile(std::string_view data, bool isMarkdown, const std::string& fallbackTitle,
+                           std::vector<Entry>& out) {
             std::vector<std::string> allLines = splitLines(data);
-            stripFrontmatter(allLines);
+            if (isMarkdown) {
+                stripFrontmatter(allLines);
+            }
             bool hasRule = false;
             for (const auto& line : allLines) {
                 if (isRuleLine(line)) {
@@ -365,12 +418,12 @@ namespace Anthology {
                 std::vector<std::string> current;
                 size_t emptyRun = 0;
                 for (auto& line : allLines) {
-                    if (trim(line).empty()) {
+                    if (trimView(line).empty()) {
                         ++emptyRun;
                         current.push_back(std::move(line));
                     } else {
                         if (emptyRun >= 2) {
-                            while (!current.empty() && trim(current.back()).empty()) {
+                            while (!current.empty() && trimView(current.back()).empty()) {
                                 current.pop_back();
                             }
                             trimEmptyLines(current);
@@ -463,7 +516,7 @@ namespace Anthology {
                                 std::string_view line = nextLine == std::string_view::npos
                                         ? fields[4].substr(lpos)
                                         : fields[4].substr(lpos, nextLine - lpos);
-                                if (!trim(line).empty()) {
+                                if (!trimView(line).empty()) {
                                     hasContent = true;
                                 }
                                 entry.lines.emplace_back(line);
@@ -507,17 +560,20 @@ namespace Anthology {
             if (ext == ".json") {
                 parseJson(normalized, true, out);
             } else {
-                parseTextFile(normalized, Text::fromPath(path.stem()), out);
+                parseTextFile(normalized, ext == ".md", Text::fromPath(path.stem()), out);
             }
         }
 
         void harvestJobs() {
+            loaderThreads.workers.reap();
             if (builtinJob && builtinJob->done.load(std::memory_order_acquire)) {
                 builtinEntries = std::move(builtinJob->entries);
                 builtinGroups = std::move(builtinJob->groups);
                 builtinJob.reset();
                 builtinLoaded = true;
-                ++rev;
+                if (!builtinEntries.empty()) {
+                    ++rev;
+                }
             }
             if (customJob && customJob->done.load(std::memory_order_acquire)) {
                 bool valid = !customJob->cancelled.load(std::memory_order_relaxed) &&
@@ -525,7 +581,9 @@ namespace Anthology {
                 if (valid) {
                     customEntries = std::move(customJob->entries);
                     customLoaded = true;
-                    ++rev;
+                    if (!customEntries.empty()) {
+                        ++rev;
+                    }
                 }
                 customJob.reset();
             }
@@ -542,13 +600,18 @@ namespace Anthology {
             }
             auto job = std::make_shared<BuiltinJob>();
             builtinJob = job;
-            std::thread([job] {
-                std::string raw;
-                if (inflateBuiltin(AnthologyData::builtin, AnthologyData::builtinSize, raw)) {
-                    parseBuiltinStream(raw, job->entries, job->groups);
-                }
-                job->done.store(true, std::memory_order_release);
-            }).detach();
+            try {
+                loaderThreads.workers.start([job] {
+                    std::string raw;
+                    if (inflateBuiltin(AnthologyData::builtin, AnthologyData::builtinSize, raw)) {
+                        parseBuiltinStream(raw, job->entries, job->groups);
+                    }
+                    job->done.store(true, std::memory_order_release);
+                });
+            } catch (...) {
+                builtinJob.reset();
+                builtinLoaded = true;
+            }
         }
 
         void startCustomLoad(const std::string& pathText) {
@@ -571,46 +634,51 @@ namespace Anthology {
             auto job = std::make_shared<CustomJob>();
             job->path = pathText;
             customJob = job;
-            std::thread([job] {
-                std::filesystem::path root = Text::toPath(job->path);
-                std::error_code ec;
-                auto st = std::filesystem::status(root, ec);
-                if (!ec && std::filesystem::exists(st)) {
-                    if (std::filesystem::is_regular_file(st)) {
-                        if (isSupportedExt(lowerExt(root))) {
-                            loadCustomFile(root, job->entries);
-                        }
-                    } else if (std::filesystem::is_directory(st)) {
-                        std::vector<std::filesystem::path> files;
-                        std::filesystem::recursive_directory_iterator it(
-                                root, std::filesystem::directory_options::skip_permission_denied, ec);
-                        std::filesystem::recursive_directory_iterator end;
-                        while (!ec && it != end && files.size() < MAX_FILES) {
-                            if (job->cancelled.load(std::memory_order_relaxed)) {
-                                break;
+            try {
+                loaderThreads.workers.start([job] {
+                    std::filesystem::path root = Text::toPath(job->path);
+                    std::error_code ec;
+                    auto st = std::filesystem::status(root, ec);
+                    if (!ec && std::filesystem::exists(st)) {
+                        if (std::filesystem::is_regular_file(st)) {
+                            if (isSupportedExt(lowerExt(root))) {
+                                loadCustomFile(root, job->entries);
                             }
-                            std::error_code entryEc;
-                            if (it->is_regular_file(entryEc) && !entryEc) {
-                                const auto& p = it->path();
-                                if (isSupportedExt(lowerExt(p))) {
-                                    files.push_back(p);
-                                }
-                            }
-                            it.increment(ec);
-                        }
-                        if (!job->cancelled.load(std::memory_order_relaxed)) {
-                            std::sort(files.begin(), files.end());
-                            for (const auto& file : files) {
+                        } else if (std::filesystem::is_directory(st)) {
+                            std::vector<std::filesystem::path> files;
+                            std::filesystem::recursive_directory_iterator it(
+                                    root, std::filesystem::directory_options::skip_permission_denied, ec);
+                            std::filesystem::recursive_directory_iterator end;
+                            while (!ec && it != end && files.size() < MAX_FILES) {
                                 if (job->cancelled.load(std::memory_order_relaxed)) {
                                     break;
                                 }
-                                loadCustomFile(file, job->entries);
+                                std::error_code entryEc;
+                                if (it->is_regular_file(entryEc) && !entryEc) {
+                                    const auto& p = it->path();
+                                    if (isSupportedExt(lowerExt(p))) {
+                                        files.push_back(p);
+                                    }
+                                }
+                                it.increment(ec);
+                            }
+                            if (!job->cancelled.load(std::memory_order_relaxed)) {
+                                std::sort(files.begin(), files.end());
+                                for (const auto& file : files) {
+                                    if (job->cancelled.load(std::memory_order_relaxed)) {
+                                        break;
+                                    }
+                                    loadCustomFile(file, job->entries);
+                                }
                             }
                         }
                     }
-                }
-                job->done.store(true, std::memory_order_release);
-            }).detach();
+                    job->done.store(true, std::memory_order_release);
+                });
+            } catch (...) {
+                customJob.reset();
+                customLoaded = true;
+            }
         }
 
         void ensureLoadedFor(Source mode) {
@@ -638,6 +706,9 @@ namespace Anthology {
 
     void setSource(Source value) {
         ensureConfigLoaded();
+        if (value == cachedSource) {
+            return;
+        }
         cachedSource = value;
         const char* text = value == Source::Custom ? "custom" : value == Source::Mixed ? "mixed" : "builtin";
         Config::data()[SOURCE_KEY] = text;
@@ -663,6 +734,9 @@ namespace Anthology {
 
     void setRefreshMode(RefreshMode value) {
         ensureConfigLoaded();
+        if (value == cachedRefresh) {
+            return;
+        }
         cachedRefresh = value;
         Config::data()[REFRESH_KEY] = value == RefreshMode::EveryMinute ? "minute" : "song";
         Config::save();
@@ -676,10 +750,15 @@ namespace Anthology {
     void setCustomPath(const std::string& path) {
         ensureConfigLoaded();
         std::string trimmed = trim(path);
+        if (trimmed == cachedPath) {
+            return;
+        }
         cachedPath = trimmed;
         Config::data()[PATH_KEY] = trimmed;
         Config::save();
-        reload();
+        if (cachedSource != Source::Builtin) {
+            reload();
+        }
     }
 
     void reload() {

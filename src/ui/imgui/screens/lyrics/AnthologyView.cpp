@@ -112,10 +112,8 @@ namespace AnthologyView {
                 case 0x3014:
                 case '"':
                 case '\'':
-                case '(':
-                    return true;
-                default:
-                    return false;
+                case '(': return true;
+                default: return false;
             }
         }
 
@@ -148,10 +146,8 @@ namespace AnthologyView {
                 case '!':
                 case '"':
                 case '\'':
-                case ')':
-                    return true;
-                default:
-                    return false;
+                case ')': return true;
+                default: return false;
             }
         }
 
@@ -349,12 +345,15 @@ namespace AnthologyView {
                 drawStatus(x, y, w, h, alpha, "内置文选不可用", {});
             } else {
                 drawStatus(x, y, w, h, alpha, "未找到本地文选",
-                           "可在「设置 → 歌词 → 全屏播放器」中选择 .txt / .md / .json 文件或目录");
+                           "可在「设置 → 歌词 → 文选」中选择 .txt / .md / .json 文件或目录");
             }
         }
     }
 
     void refresh() {
+        if (Anthology::loading()) {
+            return;
+        }
         size_t total = Anthology::count();
         if (total == 0) {
             return;
@@ -396,7 +395,23 @@ namespace AnthologyView {
 
         bool songChanged = songId != lastSongId || songName != lastSongName || songArtists != lastSongArtists;
         bool sourceChanged = rev != lastRevision || total != lastCount;
-        if (songChanged || sourceChanged) {
+        if (isLoading) {
+            if (songChanged || sourceChanged) {
+                lastSongId = songId;
+                lastSongName = songName;
+                lastSongArtists = songArtists;
+                lastRevision = rev;
+                lastCount = total;
+                hasPicked = false;
+                hasEntry = false;
+                hasLayout = false;
+            }
+            elapsed = 0.0f;
+            drawStatus(x, y, w, h, alpha, "正在加载文选…", {});
+            return;
+        }
+
+        if (songChanged || sourceChanged || (!hasPicked && total > 0)) {
             lastSongId = songId;
             lastSongName = songName;
             lastSongArtists = songArtists;
@@ -424,11 +439,7 @@ namespace AnthologyView {
 
         if (total == 0) {
             elapsed = 0.0f;
-            if (isLoading) {
-                drawStatus(x, y, w, h, alpha, "正在加载文选…", {});
-            } else {
-                drawEmpty(x, y, w, h, alpha);
-            }
+            drawEmpty(x, y, w, h, alpha);
             return;
         }
 

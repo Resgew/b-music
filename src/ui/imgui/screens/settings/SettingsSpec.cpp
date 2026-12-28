@@ -139,8 +139,10 @@ namespace SettingsScreen::spec {
                 out.push_back(std::move(row));
             }
         }
-        std::stable_sort(out.begin(), out.end(),
-                         [](const Row& a, const Row& b) { return order(a.kind) < order(b.kind); });
+        if (!group.preserveOrder) {
+            std::stable_sort(out.begin(), out.end(),
+                             [](const Row& a, const Row& b) { return order(a.kind) < order(b.kind); });
+        }
         return out;
     }
 

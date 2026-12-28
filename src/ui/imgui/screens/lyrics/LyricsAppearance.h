@@ -4,7 +4,7 @@
 
 namespace LyricsAppearance {
     enum class Background { Classic, Fluid, Solid };
-    enum class Part { Background, Lyrics, Cover };
+    enum class Part { Background, Lyrics, Cover, Anthology };
 
     struct Options {
         Background background = Background::Classic;
@@ -40,7 +40,7 @@ namespace LyricsAppearance {
             Effect{"聚焦当前行并模糊其他行", "lyricFocusBlur", &Options::blur, Part::Lyrics},
             Effect{"折叠和声歌词", "lyricFoldBacking", &Options::foldBacking, Part::Lyrics},
             Effect{"封面缩放动画", "lyricCoverSpring", &Options::coverSpring, Part::Cover},
-            Effect{"无歌词时显示文选", "lyricNoLyricsAnthology", &Options::noLyricsAnthology, Part::Cover},
+            Effect{"无歌词时显示文选", "lyricNoLyricsAnthology", &Options::noLyricsAnthology, Part::Anthology},
     };
 
     constexpr int effectCount(Part part) {

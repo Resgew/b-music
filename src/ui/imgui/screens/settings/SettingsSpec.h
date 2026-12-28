@@ -47,6 +47,7 @@ namespace SettingsScreen::spec {
         std::function<void(float y, bool blocked)> custom;
         std::function<int()> customCount;
         std::function<std::vector<Row>()> searchMeta;
+        bool preserveOrder = false;
     };
 
     struct Page {
