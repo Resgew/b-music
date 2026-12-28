@@ -5,6 +5,7 @@
 #include "ui/imgui/panel/NewUi.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiState.h"
 
 #include <algorithm>
 #include <cmath>
@@ -48,6 +49,12 @@ namespace AnthologyView {
         bool hasPicked = false;
         bool hasEntry = false;
         Anthology::Entry cachedLocalized;
+        Layout cachedLayout;
+        bool hasLayout = false;
+        float cachedLayoutW = 0.0f;
+        float cachedLayoutH = 0.0f;
+        unsigned cachedFontGen = 0;
+        float cachedDrawScale = 0.0f;
         float fade = 1.0f;
         float elapsed = 0.0f;
         float scroll = 0.0f;
@@ -214,14 +221,17 @@ namespace AnthologyView {
             return true;
         }
 
-        LayoutLine makeTextLine(const std::string& text, float y, float h, float fontSize, int family, float alpha) {
+        LayoutLine makeTextLine(const std::string& text, float y, float h, float fontSize, int family, float alpha,
+                                bool needCenter) {
             LayoutLine line;
             line.text = text;
             line.y = y;
             line.h = h;
             line.fontSize = fontSize;
-            line.width = UiFont::width(text, family, fontSize);
-            line.visualCenter = visualCenterX(text, family, fontSize, line.width);
+            if (needCenter) {
+                line.width = UiFont::width(text, family, fontSize);
+                line.visualCenter = visualCenterX(text, family, fontSize, line.width);
+            }
             line.family = family;
             line.alpha = alpha;
             return line;
@@ -246,7 +256,8 @@ namespace AnthologyView {
                     wrapped.push_back(entry.title);
                 }
                 for (const auto& row : wrapped) {
-                    out.lines.push_back(makeTextLine(row, y, titleLineH, titleSize, UiFont::SERIF, 0.95f));
+                    out.lines.push_back(
+                            makeTextLine(row, y, titleLineH, titleSize, UiFont::SERIF, 0.95f, out.centered));
                     y += titleLineH;
                 }
             }
@@ -261,7 +272,7 @@ namespace AnthologyView {
                     wrapped.push_back(meta);
                 }
                 for (const auto& row : wrapped) {
-                    out.lines.push_back(makeTextLine(row, y, metaLineH, metaSize, UiFont::SERIF, 0.58f));
+                    out.lines.push_back(makeTextLine(row, y, metaLineH, metaSize, UiFont::SERIF, 0.58f, out.centered));
                     y += metaLineH;
                 }
             }
@@ -286,7 +297,7 @@ namespace AnthologyView {
                     continue;
                 }
                 if (out.centered) {
-                    out.lines.push_back(makeTextLine(raw, y, bodyLineH, bodySize, UiFont::SERIF, 0.86f));
+                    out.lines.push_back(makeTextLine(raw, y, bodyLineH, bodySize, UiFont::SERIF, 0.86f, true));
                     y += bodyLineH;
                     if (i + 1 < entry.lines.size() && !entry.lines[i + 1].empty()) {
                         y += std::round(5.0f * scaleMul);
@@ -297,7 +308,7 @@ namespace AnthologyView {
                         wrapped.push_back(raw);
                     }
                     for (const auto& row : wrapped) {
-                        out.lines.push_back(makeTextLine(row, y, bodyLineH, bodySize, UiFont::SERIF, 0.86f));
+                        out.lines.push_back(makeTextLine(row, y, bodyLineH, bodySize, UiFont::SERIF, 0.86f, false));
                         y += bodyLineH;
                     }
                 }
@@ -307,17 +318,19 @@ namespace AnthologyView {
             return out;
         }
 
-        void drawEmpty(float x, float y, float w, float h, float alpha) {
-            const std::string title = "未找到本地文选";
-            const std::string hint = "可在「设置 → 歌词 → 全屏播放器」中选择 .txt / .md / .json 文件或目录";
+        void drawStatus(float x, float y, float w, float h, float alpha, const std::string& title,
+                        const std::string& hint) {
             float titleSize = 18.0f;
             float hintSize = 13.0f;
             float padX = std::clamp(w * 0.08f, 18.0f, 44.0f);
-            float maxW = std::max(120.0f, w - padX * 2.0f);
-            auto hintRows = UiFont::wrap(hint, UiFont::MEDIUM, hintSize, maxW);
+            float maxW = std::max(60.0f, w - padX * 2.0f);
+            std::vector<std::string> hintRows;
+            if (!hint.empty()) {
+                hintRows = UiFont::wrap(hint, UiFont::MEDIUM, hintSize, maxW);
+            }
             float titleH = 28.0f;
             float hintRowH = 20.0f;
-            float totalH = titleH + 8.0f + hintRowH * static_cast<float>(hintRows.size());
+            float totalH = titleH + (hintRows.empty() ? 0.0f : 8.0f + hintRowH * static_cast<float>(hintRows.size()));
             float top = y + std::max(0.0f, (h - totalH) * 0.5f);
             float titleW = UiFont::width(title, UiFont::SERIF, titleSize);
             UiRender::textLine(title, x + (w - titleW) * 0.5f, top, titleH, white(0.72f * alpha), UiFont::SERIF,
@@ -330,6 +343,15 @@ namespace AnthologyView {
                 rowY += hintRowH;
             }
         }
+
+        void drawEmpty(float x, float y, float w, float h, float alpha) {
+            if (Anthology::source() == Anthology::Source::Builtin) {
+                drawStatus(x, y, w, h, alpha, "内置文选不可用", {});
+            } else {
+                drawStatus(x, y, w, h, alpha, "未找到本地文选",
+                           "可在「设置 → 歌词 → 全屏播放器」中选择 .txt / .md / .json 文件或目录");
+            }
+        }
     }
 
     void refresh() {
@@ -340,6 +362,7 @@ namespace AnthologyView {
         currentIndex = Anthology::pickRandom(currentIndex, hasPicked);
         hasPicked = true;
         hasEntry = false;
+        hasLayout = false;
         fade = 0.0f;
         scroll = 0.0f;
         scrollTarget = 0.0f;
@@ -357,9 +380,14 @@ namespace AnthologyView {
             return;
         }
         float dt = std::clamp(UiRender::deltaTime(), 0.0f, 0.05f);
+        bool isLoading = Anthology::loading();
         size_t total = Anthology::count();
         unsigned rev = Anthology::revision();
         Lyrics::Script script = Lyrics::script();
+
+        if (isLoading) {
+            UiState::keepAnimating();
+        }
 
         const MusicSearch::Song* song = Player::current();
         std::int64_t songId = song != nullptr ? song->id : 0;
@@ -375,13 +403,14 @@ namespace AnthologyView {
             lastRevision = rev;
             lastCount = total;
             if (total > 0) {
-                currentIndex = Anthology::pickRandom(currentIndex, hasPicked);
+                currentIndex = Anthology::pickRandom(currentIndex, hasPicked && !sourceChanged);
                 hasPicked = true;
             } else {
                 currentIndex = 0;
                 hasPicked = false;
             }
             hasEntry = false;
+            hasLayout = false;
             fade = 0.0f;
             scroll = 0.0f;
             scrollTarget = 0.0f;
@@ -390,18 +419,25 @@ namespace AnthologyView {
         if (script != lastScript) {
             lastScript = script;
             hasEntry = false;
+            hasLayout = false;
         }
 
         if (total == 0) {
             elapsed = 0.0f;
-            drawEmpty(x, y, w, h, alpha);
+            if (isLoading) {
+                drawStatus(x, y, w, h, alpha, "正在加载文选…", {});
+            } else {
+                drawEmpty(x, y, w, h, alpha);
+            }
             return;
         }
 
         if (Anthology::refreshMode() == Anthology::RefreshMode::EveryMinute && total > 1) {
-            elapsed += dt;
-            if (elapsed >= AUTO_REFRESH_SECONDS) {
-                refresh();
+            if (Player::state() == Player::State::Playing) {
+                elapsed += dt;
+                if (elapsed >= AUTO_REFRESH_SECONDS) {
+                    refresh();
+                }
             }
         } else {
             elapsed = 0.0f;
@@ -411,6 +447,7 @@ namespace AnthologyView {
             currentIndex = Anthology::pickRandom(currentIndex, hasPicked);
             hasPicked = true;
             hasEntry = false;
+            hasLayout = false;
         }
         const Anthology::Entry* raw = Anthology::at(currentIndex);
         if (raw == nullptr) {
@@ -420,6 +457,7 @@ namespace AnthologyView {
         if (!hasEntry) {
             cachedLocalized = Anthology::localized(*raw);
             hasEntry = true;
+            hasLayout = false;
         }
 
         fade = approach(fade, 1.0f, 8.0f, dt);
@@ -431,13 +469,28 @@ namespace AnthologyView {
         float bodyY = y + 8.0f;
         float bodyH = std::max(40.0f, h - 16.0f);
         float padX = std::clamp(w * 0.08f, 18.0f, 44.0f);
-        float maxTextW = std::clamp(w - padX * 2.0f, 140.0f, 520.0f);
-
-        Layout layout = buildLayout(cachedLocalized, w, h, maxTextW, 1.0f);
-        if (layout.totalH > bodyH && layout.totalH > 1.0f) {
-            float fitScale = std::clamp(bodyH / layout.totalH, 0.78f, 1.0f);
-            layout = buildLayout(cachedLocalized, w, h, maxTextW, fitScale);
+        float maxTextW = std::min(520.0f, std::max(0.0f, w - padX * 2.0f));
+        if (maxTextW < 60.0f) {
+            return;
         }
+
+        unsigned fontGen = UiFont::generation();
+        float drawScale = UiRender::stableScale() * UiRender::rasterScale;
+        if (!hasLayout || std::abs(w - cachedLayoutW) > 0.25f || std::abs(h - cachedLayoutH) > 0.25f ||
+            fontGen != cachedFontGen || std::abs(drawScale - cachedDrawScale) > 0.001f) {
+            Layout built = buildLayout(cachedLocalized, w, h, maxTextW, 1.0f);
+            if (built.totalH > bodyH && built.totalH > 1.0f) {
+                float fitScale = std::clamp(bodyH / built.totalH, 0.78f, 1.0f);
+                built = buildLayout(cachedLocalized, w, h, maxTextW, fitScale);
+            }
+            cachedLayout = std::move(built);
+            cachedLayoutW = w;
+            cachedLayoutH = h;
+            cachedFontGen = fontGen;
+            cachedDrawScale = drawScale;
+            hasLayout = true;
+        }
+        const Layout& layout = cachedLayout;
 
         float maxScroll = std::max(0.0f, layout.totalH - bodyH);
         bool scrollable = maxScroll > 0.5f;
@@ -446,6 +499,7 @@ namespace AnthologyView {
                 float wheel = NewUi::wheel();
                 if (wheel != 0.0f) {
                     scrollTarget = std::clamp(scrollTarget - wheel * 48.0f, 0.0f, maxScroll);
+                    elapsed = 0.0f;
                 }
             }
             scrollTarget = std::clamp(scrollTarget, 0.0f, maxScroll);

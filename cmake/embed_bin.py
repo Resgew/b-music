@@ -11,10 +11,13 @@ def main():
     with open(source, "rb") as handle:
         data = handle.read()
     lines = [f'#include "{header}"', "", f"namespace {namespace} {{", ""]
-    lines.append(f"    alignas(4) const unsigned char {symbol}[{len(data)}] = {{")
-    for start in range(0, len(data), PER_LINE):
-        lines.append("        " + ",".join(str(b) for b in data[start:start + PER_LINE]) + ",")
-    lines.append("    };")
+    if len(data) == 0:
+        lines.append(f"    alignas(4) const unsigned char {symbol}[1] = {{0}};")
+    else:
+        lines.append(f"    alignas(4) const unsigned char {symbol}[{len(data)}] = {{")
+        for start in range(0, len(data), PER_LINE):
+            lines.append("        " + ",".join(str(b) for b in data[start:start + PER_LINE]) + ",")
+        lines.append("    };")
     lines.append(f"    const unsigned int {symbol}Size = {len(data)};")
     lines.append("}")
     text = "\n".join(lines) + "\n"

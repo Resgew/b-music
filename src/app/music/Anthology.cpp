@@ -12,12 +12,15 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <filesystem>
+#include <memory>
 #include <random>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 namespace Anthology {
@@ -31,14 +34,55 @@ namespace Anthology {
         constexpr size_t MAX_BUILTIN_BYTES = 32 * 1024 * 1024;
         constexpr size_t BUILTIN_GROUP_COUNT = 9;
 
+        struct BuiltinJob {
+            std::atomic<bool> done{false};
+            std::vector<Entry> entries;
+            std::array<std::vector<size_t>, BUILTIN_GROUP_COUNT> groups;
+        };
+
+        struct CustomJob {
+            std::atomic<bool> done{false};
+            std::atomic<bool> cancelled{false};
+            std::string path;
+            std::vector<Entry> entries;
+        };
+
+        bool configInitialized = false;
+        Source cachedSource = Source::Builtin;
+        RefreshMode cachedRefresh = RefreshMode::OnSong;
+        std::string cachedPath;
+
         std::vector<Entry> builtinEntries;
         std::array<std::vector<size_t>, BUILTIN_GROUP_COUNT> builtinGroups;
         std::vector<Entry> customEntries;
+        std::shared_ptr<BuiltinJob> builtinJob;
+        std::shared_ptr<CustomJob> customJob;
         bool builtinLoaded = false;
+        bool builtinLoadStarted = false;
         bool customLoaded = false;
+        bool customLoadStarted = false;
         std::string loadedCustomPath;
         unsigned rev = 1;
         std::mt19937 rng{std::random_device{}()};
+
+        void ensureConfigLoaded() {
+            if (configInitialized) {
+                return;
+            }
+            configInitialized = true;
+            std::string value = Json::text(Config::data(), SOURCE_KEY, "builtin");
+            if (value == "custom") {
+                cachedSource = Source::Custom;
+            } else if (value == "mixed") {
+                cachedSource = Source::Mixed;
+            } else {
+                cachedSource = Source::Builtin;
+            }
+            cachedRefresh = Json::text(Config::data(), REFRESH_KEY, "song") == "minute"
+                    ? RefreshMode::EveryMinute
+                    : RefreshMode::OnSong;
+            cachedPath = Json::text(Config::data(), PATH_KEY);
+        }
 
         std::string trim(std::string_view text) {
             size_t start = 0;
@@ -160,7 +204,10 @@ namespace Anthology {
             if (linesIt != item.end() && linesIt->is_array()) {
                 for (const auto& elem : *linesIt) {
                     if (elem.is_string()) {
-                        entry.lines.push_back(trim(elem.get<std::string>()));
+                        std::string normalized = normalizeText(elem.get<std::string>());
+                        for (auto& line : splitLines(normalized)) {
+                            entry.lines.push_back(trim(line));
+                        }
                     }
                 }
             } else {
@@ -194,20 +241,19 @@ namespace Anthology {
             if (doc.is_discarded()) {
                 return;
             }
-            const nlohmann::json* array = nullptr;
             if (doc.is_array()) {
-                array = &doc;
+                for (const auto& item : doc) {
+                    parseJsonObject(item, custom, out);
+                }
             } else if (doc.is_object()) {
                 auto itemsIt = doc.find("items");
                 if (itemsIt != doc.end() && itemsIt->is_array()) {
-                    array = &(*itemsIt);
+                    for (const auto& item : *itemsIt) {
+                        parseJsonObject(item, custom, out);
+                    }
+                } else {
+                    parseJsonObject(doc, custom, out);
                 }
-            }
-            if (array == nullptr) {
-                return;
-            }
-            for (const auto& item : *array) {
-                parseJsonObject(item, custom, out);
             }
         }
 
@@ -225,14 +271,14 @@ namespace Anthology {
                 block.erase(block.begin());
                 trimEmptyLines(block);
             }
-            if (!block.empty()) {
+            if (block.size() > 1) {
                 if (std::string author = stripAuthorPrefix(block.front()); !author.empty()) {
                     entry.author = std::move(author);
                     block.erase(block.begin());
                     trimEmptyLines(block);
                 }
             }
-            if (entry.author.empty() && !block.empty()) {
+            if (entry.author.empty() && block.size() > 1) {
                 if (std::string author = stripAuthorPrefix(block.back()); !author.empty()) {
                     entry.author = std::move(author);
                     block.pop_back();
@@ -257,8 +303,38 @@ namespace Anthology {
             }
         }
 
+        void stripFrontmatter(std::vector<std::string>& lines) {
+            size_t first = 0;
+            while (first < lines.size() && trim(lines[first]).empty()) {
+                ++first;
+            }
+            if (first >= lines.size() || trim(lines[first]) != "---") {
+                return;
+            }
+            size_t closing = first + 1;
+            bool hasKeyValue = false;
+            while (closing < lines.size()) {
+                std::string t = trim(lines[closing]);
+                if (t == "---") {
+                    if (hasKeyValue) {
+                        lines.erase(lines.begin(), lines.begin() + static_cast<std::ptrdiff_t>(closing + 1));
+                    }
+                    return;
+                }
+                if (!t.empty()) {
+                    size_t colon = t.find(':');
+                    if (colon == std::string::npos || colon == 0) {
+                        return;
+                    }
+                    hasKeyValue = true;
+                }
+                ++closing;
+            }
+        }
+
         void parseTextFile(std::string_view data, const std::string& fallbackTitle, std::vector<Entry>& out) {
             std::vector<std::string> allLines = splitLines(data);
+            stripFrontmatter(allLines);
             bool hasRule = false;
             for (const auto& line : allLines) {
                 if (isRuleLine(line)) {
@@ -354,7 +430,8 @@ namespace Anthology {
             return true;
         }
 
-        void parseBuiltinStream(std::string_view raw) {
+        void parseBuiltinStream(std::string_view raw, std::vector<Entry>& entries,
+                                std::array<std::vector<size_t>, BUILTIN_GROUP_COUNT>& groups) {
             size_t pos = 0;
             while (pos <= raw.size()) {
                 size_t nextRec = raw.find('\x1E', pos);
@@ -373,32 +450,38 @@ namespace Anthology {
                     }
                     if (fi == 4) {
                         fields[4] = rec.substr(fpos);
-                        Entry entry;
-                        entry.title.assign(fields[1]);
-                        entry.dynasty.assign(fields[2]);
-                        entry.author.assign(fields[3]);
-                        entry.custom = false;
-                        size_t lpos = 0;
-                        while (lpos <= fields[4].size()) {
-                            size_t nextLine = fields[4].find('\n', lpos);
-                            std::string_view line = nextLine == std::string_view::npos
-                                    ? fields[4].substr(lpos)
-                                    : fields[4].substr(lpos, nextLine - lpos);
-                            entry.lines.emplace_back(line);
-                            if (nextLine == std::string_view::npos) {
-                                break;
+                        if (!fields[4].empty()) {
+                            Entry entry;
+                            entry.title.assign(fields[1]);
+                            entry.dynasty.assign(fields[2]);
+                            entry.author.assign(fields[3]);
+                            entry.custom = false;
+                            bool hasContent = false;
+                            size_t lpos = 0;
+                            while (lpos <= fields[4].size()) {
+                                size_t nextLine = fields[4].find('\n', lpos);
+                                std::string_view line = nextLine == std::string_view::npos
+                                        ? fields[4].substr(lpos)
+                                        : fields[4].substr(lpos, nextLine - lpos);
+                                if (!trim(line).empty()) {
+                                    hasContent = true;
+                                }
+                                entry.lines.emplace_back(line);
+                                if (nextLine == std::string_view::npos) {
+                                    break;
+                                }
+                                lpos = nextLine + 1;
                             }
-                            lpos = nextLine + 1;
-                        }
-                        if (!entry.lines.empty()) {
-                            size_t idx = builtinEntries.size();
-                            size_t gid = 0;
-                            if (!fields[0].empty() && fields[0][0] >= '0' &&
-                                fields[0][0] < static_cast<char>('0' + BUILTIN_GROUP_COUNT)) {
-                                gid = static_cast<size_t>(fields[0][0] - '0');
+                            if (hasContent) {
+                                size_t idx = entries.size();
+                                size_t gid = 0;
+                                if (!fields[0].empty() && fields[0][0] >= '0' &&
+                                    fields[0][0] < static_cast<char>('0' + BUILTIN_GROUP_COUNT)) {
+                                    gid = static_cast<size_t>(fields[0][0] - '0');
+                                }
+                                groups[gid].push_back(idx);
+                                entries.push_back(std::move(entry));
                             }
-                            builtinGroups[gid].push_back(idx);
-                            builtinEntries.push_back(std::move(entry));
                         }
                     }
                 }
@@ -407,21 +490,6 @@ namespace Anthology {
                 }
                 pos = nextRec + 1;
             }
-        }
-
-        void loadBuiltin() {
-            if (builtinLoaded) {
-                return;
-            }
-            builtinLoaded = true;
-            if (AnthologyData::builtinSize == 0) {
-                return;
-            }
-            std::string raw;
-            if (!inflateBuiltin(AnthologyData::builtin, AnthologyData::builtinSize, raw)) {
-                return;
-            }
-            parseBuiltinStream(raw);
         }
 
         void loadCustomFile(const std::filesystem::path& path, std::vector<Entry>& out) {
@@ -443,55 +511,115 @@ namespace Anthology {
             }
         }
 
-        void ensureCustomLoaded() {
-            Source mode = source();
-            if (mode == Source::Builtin) {
-                return;
+        void harvestJobs() {
+            if (builtinJob && builtinJob->done.load(std::memory_order_acquire)) {
+                builtinEntries = std::move(builtinJob->entries);
+                builtinGroups = std::move(builtinJob->groups);
+                builtinJob.reset();
+                builtinLoaded = true;
+                ++rev;
             }
-            std::string pathText = customPath();
-            if (customLoaded && loadedCustomPath == pathText) {
-                return;
-            }
-            customLoaded = true;
-            loadedCustomPath = pathText;
-            customEntries.clear();
-            if (pathText.empty()) {
-                return;
-            }
-
-            std::filesystem::path root = Text::toPath(pathText);
-            std::error_code ec;
-            auto st = std::filesystem::status(root, ec);
-            if (ec || !std::filesystem::exists(st)) {
-                return;
-            }
-            if (std::filesystem::is_regular_file(st)) {
-                if (isSupportedExt(lowerExt(root))) {
-                    loadCustomFile(root, customEntries);
+            if (customJob && customJob->done.load(std::memory_order_acquire)) {
+                bool valid = !customJob->cancelled.load(std::memory_order_relaxed) &&
+                        customJob->path == loadedCustomPath;
+                if (valid) {
+                    customEntries = std::move(customJob->entries);
+                    customLoaded = true;
+                    ++rev;
                 }
-                return;
+                customJob.reset();
             }
-            if (!std::filesystem::is_directory(st)) {
-                return;
-            }
+        }
 
-            std::vector<std::filesystem::path> files;
-            std::filesystem::recursive_directory_iterator it(
-                    root, std::filesystem::directory_options::skip_permission_denied, ec);
-            std::filesystem::recursive_directory_iterator end;
-            while (!ec && it != end && files.size() < MAX_FILES) {
-                std::error_code entryEc;
-                if (it->is_regular_file(entryEc) && !entryEc) {
-                    const auto& p = it->path();
-                    if (isSupportedExt(lowerExt(p))) {
-                        files.push_back(p);
+        void startBuiltinLoad() {
+            if (builtinLoaded || builtinLoadStarted) {
+                return;
+            }
+            builtinLoadStarted = true;
+            if (AnthologyData::builtinSize == 0) {
+                builtinLoaded = true;
+                return;
+            }
+            auto job = std::make_shared<BuiltinJob>();
+            builtinJob = job;
+            std::thread([job] {
+                std::string raw;
+                if (inflateBuiltin(AnthologyData::builtin, AnthologyData::builtinSize, raw)) {
+                    parseBuiltinStream(raw, job->entries, job->groups);
+                }
+                job->done.store(true, std::memory_order_release);
+            }).detach();
+        }
+
+        void startCustomLoad(const std::string& pathText) {
+            if ((customLoaded || customLoadStarted) && loadedCustomPath == pathText) {
+                return;
+            }
+            if (customJob) {
+                customJob->cancelled.store(true, std::memory_order_relaxed);
+                customJob.reset();
+            }
+            customEntries.clear();
+            loadedCustomPath = pathText;
+            customLoaded = false;
+            if (pathText.empty()) {
+                customLoaded = true;
+                customLoadStarted = false;
+                return;
+            }
+            customLoadStarted = true;
+            auto job = std::make_shared<CustomJob>();
+            job->path = pathText;
+            customJob = job;
+            std::thread([job] {
+                std::filesystem::path root = Text::toPath(job->path);
+                std::error_code ec;
+                auto st = std::filesystem::status(root, ec);
+                if (!ec && std::filesystem::exists(st)) {
+                    if (std::filesystem::is_regular_file(st)) {
+                        if (isSupportedExt(lowerExt(root))) {
+                            loadCustomFile(root, job->entries);
+                        }
+                    } else if (std::filesystem::is_directory(st)) {
+                        std::vector<std::filesystem::path> files;
+                        std::filesystem::recursive_directory_iterator it(
+                                root, std::filesystem::directory_options::skip_permission_denied, ec);
+                        std::filesystem::recursive_directory_iterator end;
+                        while (!ec && it != end && files.size() < MAX_FILES) {
+                            if (job->cancelled.load(std::memory_order_relaxed)) {
+                                break;
+                            }
+                            std::error_code entryEc;
+                            if (it->is_regular_file(entryEc) && !entryEc) {
+                                const auto& p = it->path();
+                                if (isSupportedExt(lowerExt(p))) {
+                                    files.push_back(p);
+                                }
+                            }
+                            it.increment(ec);
+                        }
+                        if (!job->cancelled.load(std::memory_order_relaxed)) {
+                            std::sort(files.begin(), files.end());
+                            for (const auto& file : files) {
+                                if (job->cancelled.load(std::memory_order_relaxed)) {
+                                    break;
+                                }
+                                loadCustomFile(file, job->entries);
+                            }
+                        }
                     }
                 }
-                it.increment(ec);
+                job->done.store(true, std::memory_order_release);
+            }).detach();
+        }
+
+        void ensureLoadedFor(Source mode) {
+            harvestJobs();
+            if (mode == Source::Builtin || mode == Source::Mixed) {
+                startBuiltinLoad();
             }
-            std::sort(files.begin(), files.end());
-            for (const auto& file : files) {
-                loadCustomFile(file, customEntries);
+            if (mode == Source::Custom || mode == Source::Mixed) {
+                startCustomLoad(cachedPath);
             }
         }
 
@@ -504,83 +632,106 @@ namespace Anthology {
     }
 
     Source source() {
-        std::string value = Json::text(Config::data(), SOURCE_KEY, "builtin");
-        if (value == "custom") {
-            return Source::Custom;
-        }
-        if (value == "mixed") {
-            return Source::Mixed;
-        }
-        return Source::Builtin;
+        ensureConfigLoaded();
+        return cachedSource;
     }
 
     void setSource(Source value) {
+        ensureConfigLoaded();
+        cachedSource = value;
         const char* text = value == Source::Custom ? "custom" : value == Source::Mixed ? "mixed" : "builtin";
         Config::data()[SOURCE_KEY] = text;
         Config::save();
-        if (value != Source::Builtin) {
-            customLoaded = false;
+        if (customJob) {
+            customJob->cancelled.store(true, std::memory_order_relaxed);
+            customJob.reset();
+        }
+        customLoaded = false;
+        customLoadStarted = false;
+        if (value == Source::Builtin) {
+            loadedCustomPath.clear();
+            customEntries.clear();
+            customEntries.shrink_to_fit();
         }
         ++rev;
     }
 
     RefreshMode refreshMode() {
-        return Json::text(Config::data(), REFRESH_KEY, "song") == "minute" ? RefreshMode::EveryMinute
-                                                                           : RefreshMode::OnSong;
+        ensureConfigLoaded();
+        return cachedRefresh;
     }
 
     void setRefreshMode(RefreshMode value) {
+        ensureConfigLoaded();
+        cachedRefresh = value;
         Config::data()[REFRESH_KEY] = value == RefreshMode::EveryMinute ? "minute" : "song";
         Config::save();
     }
 
     std::string customPath() {
-        return Json::text(Config::data(), PATH_KEY);
+        ensureConfigLoaded();
+        return cachedPath;
     }
 
     void setCustomPath(const std::string& path) {
+        ensureConfigLoaded();
         std::string trimmed = trim(path);
+        cachedPath = trimmed;
         Config::data()[PATH_KEY] = trimmed;
         Config::save();
         reload();
     }
 
     void reload() {
+        if (customJob) {
+            customJob->cancelled.store(true, std::memory_order_relaxed);
+            customJob.reset();
+        }
         customLoaded = false;
+        customLoadStarted = false;
         loadedCustomPath.clear();
         customEntries.clear();
         ++rev;
     }
 
     unsigned revision() {
+        harvestJobs();
         return rev;
+    }
+
+    bool loading() {
+        Source mode = source();
+        ensureLoadedFor(mode);
+        if (mode == Source::Builtin) {
+            return !builtinLoaded;
+        }
+        if (mode == Source::Custom) {
+            return !customLoaded;
+        }
+        return !builtinLoaded || !customLoaded;
     }
 
     size_t count() {
         Source mode = source();
+        ensureLoadedFor(mode);
         if (mode == Source::Builtin) {
-            loadBuiltin();
             return builtinEntries.size();
         }
-        ensureCustomLoaded();
         if (mode == Source::Custom) {
             return customEntries.size();
         }
-        loadBuiltin();
         return builtinEntries.size() + customEntries.size();
     }
 
     const Entry* at(size_t index) {
         Source mode = source();
+        ensureLoadedFor(mode);
         if (mode == Source::Builtin) {
-            loadBuiltin();
             return index < builtinEntries.size() ? &builtinEntries[index] : nullptr;
         }
-        ensureCustomLoaded();
         if (mode == Source::Custom) {
             return index < customEntries.size() ? &customEntries[index] : nullptr;
         }
-        loadBuiltin();
         if (index < builtinEntries.size()) {
             return &builtinEntries[index];
         }
@@ -609,6 +760,8 @@ namespace Anthology {
             bool isCustom = false;
             size_t builtinGroup = 0;
             size_t avail = 0;
+            bool containsCurrent = false;
+            size_t excludePos = 0;
             double weight = 0.0;
         };
         std::vector<CandidateGroup> candidates;
@@ -618,14 +771,21 @@ namespace Anthology {
             if (group.empty()) {
                 continue;
             }
-            bool containsCurrent = exclude && currentIndex >= group.front() && currentIndex <= group.back() &&
-                    std::binary_search(group.begin(), group.end(), currentIndex);
+            bool containsCurrent = false;
+            size_t excludePos = 0;
+            if (exclude && currentIndex >= group.front() && currentIndex <= group.back()) {
+                auto it = std::lower_bound(group.begin(), group.end(), currentIndex);
+                if (it != group.end() && *it == currentIndex) {
+                    containsCurrent = true;
+                    excludePos = static_cast<size_t>(it - group.begin());
+                }
+            }
             size_t avail = containsCurrent ? group.size() - 1 : group.size();
             if (avail == 0) {
                 continue;
             }
             double w = std::min(std::sqrt(static_cast<double>(avail)), 30.0);
-            candidates.push_back({false, g, avail, w});
+            candidates.push_back({false, g, avail, containsCurrent, excludePos, w});
             weights.push_back(w);
         }
         if (mode == Source::Mixed && !customEntries.empty()) {
@@ -633,7 +793,7 @@ namespace Anthology {
             size_t avail = containsCurrent ? customEntries.size() - 1 : customEntries.size();
             if (avail > 0) {
                 double w = std::min(std::sqrt(static_cast<double>(avail)), 30.0);
-                candidates.push_back({true, 0, avail, w});
+                candidates.push_back({true, 0, avail, containsCurrent, 0, w});
                 weights.push_back(w);
             }
         }
@@ -653,16 +813,7 @@ namespace Anthology {
             return idx;
         }
         const auto& group = builtinGroups[chosen.builtinGroup];
-        for (size_t idx : group) {
-            if (exclude && idx == currentIndex) {
-                continue;
-            }
-            if (slot == 0) {
-                return idx;
-            }
-            --slot;
-        }
-        return 0;
+        return group[chosen.containsCurrent && slot >= chosen.excludePos ? slot + 1 : slot];
     }
 
     Entry localized(const Entry& entry) {

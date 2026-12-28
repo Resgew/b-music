@@ -25,6 +25,7 @@ namespace Anthology {
     void setCustomPath(const std::string& path);
     void reload();
     unsigned revision();
+    bool loading();
     size_t count();
     const Entry* at(size_t index);
     size_t pickRandom(size_t currentIndex, bool hasCurrent);

@@ -198,6 +198,7 @@ namespace LyricsView {
             bool romanization = false;
             bool ruby = false;
             bool desktop = false;
+            bool mode = true;
             bool exporting = false;
             bool anthology = false;
         };
@@ -226,11 +227,22 @@ namespace LyricsView {
             rail.qualityY = rail.volumeY - TOGGLE - TOGGLE_GAP;
             rail.desktop = DesktopLyrics::supported();
             rail.desktopY = rail.qualityY - TOGGLE - TOGGLE_GAP;
-            rail.modeY = (rail.desktop ? rail.desktopY : rail.qualityY) - TOGGLE - TOGGLE_GAP;
+            float topY = rail.desktop ? rail.desktopY : rail.qualityY;
+            rail.mode = !anthology;
+            if (rail.mode) {
+                topY -= TOGGLE + TOGGLE_GAP;
+                rail.modeY = topY;
+            }
             rail.exporting = LyricsExport::available() || LyricsExport::running();
-            rail.exportY = rail.modeY - TOGGLE - TOGGLE_GAP;
-            rail.anthology = anthology && Anthology::count() > 0;
-            rail.anthologyY = (rail.exporting ? rail.exportY : rail.modeY) - TOGGLE - TOGGLE_GAP;
+            if (rail.exporting) {
+                topY -= TOGGLE + TOGGLE_GAP;
+                rail.exportY = topY;
+            }
+            rail.anthology = anthology && Anthology::count() > 1;
+            if (rail.anthology) {
+                topY -= TOGGLE + TOGGLE_GAP;
+                rail.anthologyY = topY;
+            }
             return rail;
         }
 
@@ -241,7 +253,7 @@ namespace LyricsView {
                     (rail.desktop && NewUi::rawHit(rail.x, rail.desktopY, TOGGLE, TOGGLE)) ||
                     NewUi::rawHit(rail.x, rail.qualityY, TOGGLE, TOGGLE) ||
                     NewUi::rawHit(rail.x, rail.volumeY, TOGGLE, TOGGLE) ||
-                    NewUi::rawHit(rail.x, rail.modeY, TOGGLE, TOGGLE) ||
+                    (rail.mode && NewUi::rawHit(rail.x, rail.modeY, TOGGLE, TOGGLE)) ||
                     (rail.exporting && NewUi::rawHit(rail.x, rail.exportY, TOGGLE, TOGGLE)) ||
                     (rail.anthology && NewUi::rawHit(rail.x, rail.anthologyY, TOGGLE, TOGGLE)) ||
                     ((volume.open || volume.dragging) && NewUi::rawHit(rail.panelX, rail.volumeY, VOLUME_W, TOGGLE));
@@ -318,7 +330,9 @@ namespace LyricsView {
             if (rail.desktop) {
                 desktopButton(rail.x, rail.desktopY, blocked);
             }
-            modeButton(rail.x, rail.modeY, blocked);
+            if (rail.mode) {
+                modeButton(rail.x, rail.modeY, blocked);
+            }
             if (rail.exporting) {
                 exportButton(rail.x, rail.exportY, blocked);
             }
