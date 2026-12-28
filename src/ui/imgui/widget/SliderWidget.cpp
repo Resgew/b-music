@@ -31,18 +31,8 @@ std::string SliderWidget::text() {
 void SliderWidget::paintCompact() {
     double min = value->min();
     double max = value->max();
-    bool sliderHover = !blocked && NewUi::hit(x - 6, y - 8, w + 12, 20);
-    if (sliderHover && NewUi::pendingClick && !NewUi::clickConsumed) {
-        NewUi::clickConsumed = true;
-        NewUi::draggingSlider = id;
-    }
+    bool sliderHover = NewUi::compactSliderInput(id, value, x, y, w, blocked);
     bool active = id == NewUi::draggingSlider;
-    if (active) {
-        value->apply(min + (max - min) * UiRender::saturate((NewUi::mouseX - x) / w));
-    }
-    if (sliderHover) {
-        NewUi::hoveredSlider = value;
-    }
     float amount = max - min <= 0 ? 0.0f : (float) ((value->get() - min) / (max - min));
     UiWidgets::subSlider("subprop#" + id, x, y, w, amount, sliderHover, active, text() + value->suffix());
 }

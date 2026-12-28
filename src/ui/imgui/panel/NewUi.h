@@ -247,6 +247,8 @@ namespace NewUi {
     void bringWindowToFront(int id);
     void sendWindowBack(int id);
     bool hit(float x, float y, float w, float h);
+    bool compactSliderInput(const std::string& id, const std::shared_ptr<NumberValue>& value, float x, float y, float w,
+                            bool blocked);
     bool windowBlocks();
     bool rawHit(float x, float y, float w, float h);
     bool overlayCoversMouse();

@@ -376,6 +376,54 @@ namespace SettingsScreen::detail {
             }
         }
 
+        void backgroundBlurRow(float y, bool blocked) {
+            constexpr float BAR_H = 4.0f;
+            constexpr float RESET_SLOT = 32.0f;
+            const std::string id = "settings#backgroundBlur";
+            const std::string label = "背景模糊度";
+            const float valueSlot = UiFont::width("100%", UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
+            float right = Page::controlRight();
+            float room = std::max(0.0f, right - afterLabel(label) - valueSlot - 10.0f - RESET_SLOT);
+            float trackW = std::min(SELECT_W, room);
+            float trackX = right - trackW;
+            float trackY = y + (Page::ROW_H - BAR_H) * 0.5f;
+            float valueRight = trackX - 10.0f;
+            float labelMax = std::max(0.0f, valueRight - valueSlot - RESET_SLOT - Page::labelX() - LABEL_GAP);
+            Page::label(label, y, labelMax, blocked);
+
+            if (Background::customBlur()) {
+                float resetX = valueRight - valueSlot - 4.0f - 28.0f;
+                if (Page::iconButton("settings#backgroundBlurReset", Icon::REFRESH, "恢复默认", resetX,
+                                     y + (Page::ROW_H - 28.0f) * 0.5f, blocked)) {
+                    Background::resetBlur();
+                }
+            }
+
+            bool sliderHover = false;
+            bool active = false;
+            if (trackW >= 40.0f) {
+                auto value = std::make_shared<NumberBinding>(
+                        id, [] { return (double) Background::blur(); },
+                        [](double picked) { Background::setBlur((int) std::lround(picked)); }, 0.0, 100.0, 1.0, "%");
+                sliderHover = NewUi::compactSliderInput(id, value, trackX, trackY, trackW, blocked);
+                active = id == NewUi::draggingSlider;
+                float amount = (float) value->get() / 100.0f;
+                UiWidgets::subSlider("subprop#" + id, trackX, trackY, trackW, amount, sliderHover, active,
+                                     std::string());
+                if (sliderHover || active) {
+                    UiCursor::hand();
+                }
+            }
+
+            const std::string valueText = std::to_string(Background::blur()) + "%";
+            float textW = UiFont::width(valueText, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
+            uint32_t valueColor = active ? UiTheme::textPrimary()
+                    : sliderHover        ? UiTheme::textSecondary()
+                                         : UiTheme::textMuted();
+            UiRender::textY(valueText, valueRight - textW, y, Page::ROW_H, valueColor, UiFont::MEDIUM,
+                            UiWidgets::TEXT_CONTROL);
+        }
+
         void shaderRow(float y, bool blocked) {
             Page::label("自定义着色器", y);
             if (!ThemeShaders::blocked()) {
@@ -623,6 +671,9 @@ namespace SettingsScreen::detail {
                      return std::vector<Row>{
                              Row::custom("settings#backgroundFile", "背景图片",
                                          "背景 图片 壁纸 background wallpaper image", backgroundRow),
+                             Row::custom("settings#backgroundBlur", "背景模糊度",
+                                         "背景 模糊 模糊度 高斯模糊 毛玻璃 清晰 background blur frosted",
+                                         backgroundBlurRow),
                              Row::toggle(
                                      "settings#background", "显示背景图片",
                                      [] { return Appearance::backgroundImage(); },

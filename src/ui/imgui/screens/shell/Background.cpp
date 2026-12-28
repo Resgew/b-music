@@ -7,7 +7,9 @@
 #include "app/system/Text.h"
 #include "ui/imgui/gl/ShaderUtil.h"
 #include "ui/imgui/gl/UiGL.h"
+#include "ui/imgui/panel/NewUi.h"
 #include "ui/imgui/panel/UiImages.h"
+#include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/screens/shell/Appearance.h"
 #include "ui/imgui/screens/theme/ImageSample.h"
 #include "ui/imgui/screens/theme/ThemeRuntime.h"
@@ -43,28 +45,47 @@ namespace Background {
         constexpr int BASE_H = 1020;
         constexpr double MIN_ASPECT = 0.9;
         constexpr double MAX_ASPECT = 2.6;
+        constexpr float MAX_PANEL_BLUR = 60.0f;
+        constexpr float MAX_SIDEBAR_BLUR = 80.0f;
+        constexpr float DEFAULT_BLUR_RATIO = 40.0f / 12.0f;
 
-        struct Key {
+        struct SourceKey {
             std::string file;
             std::string theme;
             bool stretch = false;
-            float sidebarBlur = 40.0f;
-            float panelBlur = 12.0f;
 
             bool empty() const {
                 return file.empty() && theme.empty();
             }
 
+            bool operator==(const SourceKey& other) const = default;
+        };
+
+        struct Key {
+            SourceKey source;
+            float sidebarBlur = 40.0f;
+            float panelBlur = 12.0f;
+
+            bool empty() const {
+                return source.empty();
+            }
+
             bool operator==(const Key& other) const = default;
+        };
+
+        struct DecodedSource {
+            SourceKey key;
+            Pixels image;
+            float aspect = 1.0f;
+            ImageSample sample;
         };
 
         struct Prepared {
             Key key;
             bool ok = false;
+            std::shared_ptr<const DecodedSource> decoded;
             Pixels sidebar;
             Pixels panel;
-            float aspect = 1.0f;
-            ImageSample sample;
         };
 
         struct Fit {
@@ -75,17 +96,49 @@ namespace Background {
         };
 
         std::string chosen;
+        std::optional<int> userBlur;
+        bool blurUnsaved = false;
         bool loaded = false;
         uint32_t sidebarTexture = 0;
         uint32_t panelTexture = 0;
         float shownAspect = 1.0f;
         bool sampled = false;
         bool working = false;
+        bool decoding = false;
+        std::shared_ptr<const DecodedSource> cachedSource;
         std::optional<Key> shownKey;
-        std::optional<Key> failedKey;
+        std::optional<SourceKey> failedSource;
         std::thread worker;
         std::mutex lock;
         std::shared_ptr<Prepared> finished;
+
+        int defaultBlur(const ThemePaintSpec::BackgroundSpec& spec) {
+            float level = spec.panelBlur > 0.0f ? spec.panelBlur / MAX_PANEL_BLUR : spec.sidebarBlur / MAX_SIDEBAR_BLUR;
+            return level > 0.0f ? std::clamp((int) std::lround(level * 100.0f), 1, 100) : 0;
+        }
+
+        void resolveBlur(const ThemePaintSpec::BackgroundSpec& spec, int percent, float& sidebarBlur,
+                         float& panelBlur) {
+            int base = defaultBlur(spec);
+            if (base > 0 && percent <= base) {
+                float scale = (float) percent / (float) base;
+                panelBlur = spec.panelBlur * scale;
+                sidebarBlur = spec.sidebarBlur * scale;
+                return;
+            }
+            float t = (float) (percent - base) / (float) (100 - base);
+            panelBlur = std::lerp(spec.panelBlur, MAX_PANEL_BLUR, t);
+            float ratio = spec.panelBlur > 0.5f ? spec.sidebarBlur / spec.panelBlur : DEFAULT_BLUR_RATIO;
+            sidebarBlur = std::min(spec.sidebarBlur + (panelBlur - spec.panelBlur) * ratio, MAX_SIDEBAR_BLUR);
+        }
+
+        void saveBlur() {
+            if (!blurUnsaved) {
+                return;
+            }
+            blurUnsaved = false;
+            Config::save();
+        }
 
         Fit fitFor(int width, int height, bool stretch) {
             Fit fit{width, height, BASE_W, BASE_H};
@@ -271,6 +324,9 @@ namespace Background {
                 }
                 for (int size : sizes) {
                     int r = (size - 1) / 2;
+                    if (r <= 0) {
+                        continue;
+                    }
                     boxPass(channel, scratch, out.width, out.height, r, true);
                     boxPass(scratch, channel, out.width, out.height, r, false);
                 }
@@ -281,44 +337,59 @@ namespace Background {
             return out;
         }
 
-        void prepare(Prepared& result, const std::optional<ThemeStore::Source>& source) {
+        void prepare(Prepared& result, const std::optional<ThemeStore::Source>& source,
+                     std::shared_ptr<const DecodedSource> cached) {
             const Key& key = result.key;
-            std::optional<std::string> bytes;
-            if (!key.file.empty()) {
-                bytes = Files::read(Text::toPath(key.file));
-            } else if (source) {
-                bytes = ThemeStore::contents(*source);
+            if (!cached) {
+                std::optional<std::string> bytes;
+                if (!key.source.file.empty()) {
+                    bytes = Files::read(Text::toPath(key.source.file));
+                } else if (source) {
+                    bytes = ThemeStore::contents(*source);
+                }
+                Pixels image;
+                if (!bytes || !decode(*bytes, key.source.stretch, image)) {
+                    return;
+                }
+                flatten(image);
+                auto decoded = std::make_shared<DecodedSource>();
+                decoded->key = key.source;
+                decoded->aspect = (float) image.width / (float) image.height;
+                decoded->sample = ImageSample::of(image.rgba.data(), image.width, image.height);
+                decoded->image = std::move(image);
+                cached = std::move(decoded);
             }
-            Pixels image;
-            if (!bytes || !decode(*bytes, key.stretch, image)) {
-                return;
-            }
-            flatten(image);
-            result.sidebar = blurred(image, key.sidebarBlur);
-            result.panel = blurred(image, key.panelBlur);
-            result.aspect = (float) image.width / (float) image.height;
-            result.sample = ImageSample::of(image.rgba.data(), image.width, image.height);
+            result.decoded = cached;
+            result.sidebar = blurred(cached->image, key.sidebarBlur);
+            result.panel = blurred(cached->image, key.panelBlur);
             result.ok = !result.sidebar.rgba.empty() && !result.panel.rgba.empty();
         }
 
         void start(const Key& key) {
+            std::shared_ptr<const DecodedSource> cached;
+            if (cachedSource && cachedSource->key == key.source) {
+                cached = cachedSource;
+            }
             std::optional<ThemeStore::Source> source;
-            std::string owner;
-            std::string file;
-            if (key.file.empty() && ThemePaintSpec::splitSource(key.theme, owner, file)) {
-                source = ThemeStore::locate(owner, file);
+            if (!cached) {
+                std::string owner;
+                std::string file;
+                if (key.source.file.empty() && ThemePaintSpec::splitSource(key.source.theme, owner, file)) {
+                    source = ThemeStore::locate(owner, file);
+                }
             }
             working = true;
+            decoding = !cached;
             if (worker.joinable()) {
                 worker.join();
             }
-            worker = std::thread([key, source] {
+            worker = std::thread([key, source, cached] {
 #if defined(_WIN32)
-                HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+                HRESULT com = cached ? E_FAIL : CoInitializeEx(nullptr, COINIT_MULTITHREADED);
 #endif
                 auto result = std::make_shared<Prepared>();
                 result->key = key;
-                prepare(*result, source);
+                prepare(*result, source, cached);
 #if defined(_WIN32)
                 if (SUCCEEDED(com)) {
                     CoUninitialize();
@@ -334,7 +405,14 @@ namespace Background {
                 return;
             }
             loaded = true;
-            chosen = Json::text(Config::data(), "backgroundPath");
+            const nlohmann::json& doc = Config::data();
+            chosen = Json::text(doc, "backgroundPath");
+            if (doc.is_object()) {
+                auto it = doc.find("backgroundBlur");
+                if (it != doc.end() && it->is_number()) {
+                    userBlur = std::clamp((int) std::lround(it->get<double>()), 0, 100);
+                }
+            }
         }
 
         void release() {
@@ -344,6 +422,7 @@ namespace Background {
             }
             sidebarTexture = 0;
             panelTexture = 0;
+            cachedSource.reset();
             shownKey.reset();
             if (sampled) {
                 sampled = false;
@@ -357,22 +436,26 @@ namespace Background {
                 return key;
             }
             const ThemePaintSpec::BackgroundSpec& spec = ThemePaintSpec::current().background;
-            key.file = chosen;
+            key.source.file = chosen;
             if (chosen.empty()) {
-                key.theme = spec.image;
-                key.stretch = spec.stretch;
+                key.source.theme = spec.image;
+                key.source.stretch = spec.stretch;
             }
-            key.sidebarBlur = spec.sidebarBlur;
-            key.panelBlur = spec.panelBlur;
+            if (userBlur) {
+                resolveBlur(spec, *userBlur, key.sidebarBlur, key.panelBlur);
+            } else {
+                key.sidebarBlur = spec.sidebarBlur;
+                key.panelBlur = spec.panelBlur;
+            }
             return key;
         }
 
         void accept(const Prepared& result) {
-            if (!result.ok) {
+            if (!result.ok || !result.decoded) {
                 release();
-                failedKey = result.key;
+                failedSource = result.key.source;
                 Notices::add(Notices::Kind::Failed,
-                             result.key.file.empty() ? "无法读取主题的背景图片" : "无法读取背景图片", 4000);
+                             result.key.source.file.empty() ? "无法读取主题的背景图片" : "无法读取背景图片", 4000);
                 return;
             }
             uint32_t nextSidebar =
@@ -384,11 +467,12 @@ namespace Background {
             }
             sidebarTexture = nextSidebar;
             panelTexture = nextPanel;
-            shownAspect = result.aspect;
+            cachedSource = result.decoded;
+            shownAspect = result.decoded->aspect;
             shownKey = result.key;
-            failedKey.reset();
+            failedSource.reset();
             sampled = true;
-            ThemeRuntime::setImageSample(result.sample);
+            ThemeRuntime::setImageSample(result.decoded->sample);
         }
     }
 
@@ -405,7 +489,7 @@ namespace Background {
     }
 
     float aspect() {
-        return shownKey && shownKey->stretch ? 0.0f : shownAspect;
+        return shownKey && shownKey->source.stretch ? 0.0f : shownAspect;
     }
 
     bool themeImage() {
@@ -425,7 +509,7 @@ namespace Background {
 
     void setPath(const std::string& value) {
         load();
-        failedKey.reset();
+        failedSource.reset();
         if (value == chosen) {
             return;
         }
@@ -434,12 +518,62 @@ namespace Background {
         Config::save();
     }
 
+    int blur() {
+        load();
+        if (userBlur) {
+            return *userBlur;
+        }
+        return defaultBlur(ThemePaintSpec::current().background);
+    }
+
+    bool customBlur() {
+        load();
+        return userBlur.has_value();
+    }
+
+    void setBlur(int percent) {
+        load();
+        percent = std::clamp(percent, 0, 100);
+        const ThemePaintSpec::BackgroundSpec& spec = ThemePaintSpec::current().background;
+        if (percent == defaultBlur(spec)) {
+            if (!userBlur) {
+                return;
+            }
+            userBlur.reset();
+            Config::data().erase("backgroundBlur");
+        } else {
+            if (userBlur == percent) {
+                return;
+            }
+            userBlur = percent;
+            Config::data()["backgroundBlur"] = percent;
+        }
+        blurUnsaved = true;
+    }
+
+    void resetBlur() {
+        load();
+        bool hadKey = Config::data().is_object() && Config::data().contains("backgroundBlur");
+        if (!userBlur && !hadKey) {
+            return;
+        }
+        userBlur.reset();
+        if (hadKey) {
+            Config::data().erase("backgroundBlur");
+        }
+        blurUnsaved = false;
+        Config::save();
+    }
+
     bool preparing() {
-        return working;
+        return working && decoding;
     }
 
     void poll() {
         load();
+        if (!NewUi::mouseDown) {
+            saveBlur();
+        }
         std::shared_ptr<Prepared> result;
         {
             std::lock_guard<std::mutex> guard(lock);
@@ -448,26 +582,33 @@ namespace Background {
         Key key = currentKey();
         if (result) {
             working = false;
+            decoding = false;
             if (worker.joinable()) {
                 worker.join();
             }
-            if (result->key == key) {
+            if (result->key == key || (result->ok && result->key.source == key.source)) {
                 accept(*result);
                 key = currentKey();
             }
         }
         if (key.empty()) {
-            failedKey.reset();
+            failedSource.reset();
             release();
             return;
         }
-        if (working || (shownKey && *shownKey == key) || (failedKey && *failedKey == key)) {
+        if (working) {
+            UiState::keepAnimating();
+            return;
+        }
+        if ((shownKey && *shownKey == key) || (failedSource && *failedSource == key.source)) {
             return;
         }
         start(key);
+        UiState::keepAnimating();
     }
 
     void shutdown() {
+        saveBlur();
         if (worker.joinable()) {
             worker.join();
         }
@@ -476,6 +617,7 @@ namespace Background {
             finished.reset();
         }
         working = false;
+        decoding = false;
         sampled = false;
         release();
     }

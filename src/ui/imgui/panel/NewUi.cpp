@@ -114,6 +114,7 @@ namespace NewUi {
     float subParentX;
     float subParentY;
     std::shared_ptr<NumberValue> hoveredSlider;
+    static OverlayRect sliderBounds;
     std::shared_ptr<ColorValue> hoveredColor;
     std::string hoveredColorChannel;
     std::shared_ptr<KeyValue> bindingKey;
@@ -317,12 +318,16 @@ namespace NewUi {
     }
 
     bool onMouseScroll(double amount) {
+        if (hoveredSlider && !rawHit(sliderBounds.x, sliderBounds.y, sliderBounds.w, sliderBounds.h)) {
+            hoveredSlider.reset();
+        }
         if (UiOverlays::scroll(amount)) {
             wheelTaken = true;
             return true;
         }
         if (hoveredSlider != nullptr && !touchSwipe) {
             hoveredSlider->nudge(amount);
+            wheelTaken = true;
             return true;
         }
         return false;
@@ -349,6 +354,9 @@ namespace NewUi {
             recordingShortcut = nullptr;
         }
         pollInput();
+        if (io.AppFocusLost || !ImGui::IsMousePosValid() || (!mouseDown && !pendingRelease)) {
+            draggingSlider.clear();
+        }
         if (UiSelection::beginFrame()) {
             clickArmed = false;
             releaseConsumed = true;
@@ -486,6 +494,7 @@ namespace NewUi {
         pendingClick = false;
         if (pendingRelease) {
             clickArmed = false;
+            draggingSlider.clear();
         }
         pendingRelease = false;
         releaseConsumed = false;
@@ -587,6 +596,24 @@ namespace NewUi {
             return false;
         }
         return !overlayBlocks(mouseX, mouseY) && (!overlaysEnabled || !UiOverlays::blocks(mouseX, mouseY));
+    }
+
+    bool compactSliderInput(const std::string& id, const std::shared_ptr<NumberValue>& value, float x, float y, float w,
+                            bool blocked) {
+        OverlayRect bounds{x - 6.0f, y - 8.0f, w + 12.0f, 20.0f};
+        bool hover = !blocked && hit(bounds.x, bounds.y, bounds.w, bounds.h);
+        if (hover) {
+            hoveredSlider = value;
+            sliderBounds = bounds;
+            if (pendingClick && !clickConsumed) {
+                clickConsumed = true;
+                draggingSlider = id;
+            }
+        }
+        if (draggingSlider == id && w > 0.0f) {
+            value->apply(value->min() + (value->max() - value->min()) * UiRender::saturate((mouseX - x) / w));
+        }
+        return hover;
     }
 
     bool windowBlocks() {
@@ -2681,7 +2708,6 @@ namespace NewUi {
             } else if (action == 0) {
                 pendingRelease = true;
                 mouseDown = false;
-                draggingSlider.clear();
                 draggingPicker.clear();
                 scrollDragOwner.clear();
             }
