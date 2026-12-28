@@ -18,6 +18,7 @@ namespace LyricsAppearance {
         bool blur = true;
         bool foldBacking = false;
         bool coverSpring = true;
+        bool noLyricsAnthology = false;
     };
 
     struct Effect {
@@ -39,6 +40,7 @@ namespace LyricsAppearance {
             Effect{"聚焦当前行并模糊其他行", "lyricFocusBlur", &Options::blur, Part::Lyrics},
             Effect{"折叠和声歌词", "lyricFoldBacking", &Options::foldBacking, Part::Lyrics},
             Effect{"封面缩放动画", "lyricCoverSpring", &Options::coverSpring, Part::Cover},
+            Effect{"无歌词时显示文选", "lyricNoLyricsAnthology", &Options::noLyricsAnthology, Part::Cover},
     };
 
     constexpr int effectCount(Part part) {

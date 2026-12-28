@@ -1033,7 +1033,9 @@ namespace LyricsPage {
 
         Lyrics::State state = Lyrics::state();
         bool lyrics = state == Lyrics::State::Ready || state == Lyrics::State::Loading;
-        split = approach(split, lyrics ? 1.0f : 0.0f, 6.0f, dt);
+        bool noLyrics = state == Lyrics::State::Missing || state == Lyrics::State::Instrumental;
+        bool showAnthology = noLyrics && LyricsAppearance::options().noLyricsAnthology;
+        split = approach(split, (lyrics || showAnthology) ? 1.0f : 0.0f, 6.0f, dt);
         float leftW = std::clamp(w * 0.42f, 320.0f, 600.0f);
         float columnCx = (MARGIN + leftW) * 0.5f;
         float cx = w * 0.5f + (columnCx - w * 0.5f) * split;

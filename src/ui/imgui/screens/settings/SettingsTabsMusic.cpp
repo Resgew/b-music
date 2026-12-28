@@ -1,10 +1,12 @@
 #include "ui/imgui/screens/settings/SettingsScreenInternal.h"
 
+#include "app/music/Anthology.h"
 #include "app/music/Downloads.h"
 #include "app/music/LocalMusic.h"
 #include "app/music/Lyrics.h"
 #include "app/player/Player.h"
 #include "app/system/Config.h"
+#include "app/system/Text.h"
 #include "ui/imgui/panel/Icon.h"
 #include "ui/imgui/panel/NewUi.h"
 #include "ui/imgui/panel/UiFont.h"
@@ -151,6 +153,9 @@ namespace SettingsScreen::detail {
             if (sv == "lyricCoverSpring") {
                 return "封面 缩放 动画 cover spring";
             }
+            if (sv == "lyricNoLyricsAnthology") {
+                return "文选 纯音乐 无歌词 封面 左侧 居左 诗词 文章 选段 anthology instrumental missing cover left reading poem";
+            }
             return "";
         }
 
@@ -251,6 +256,48 @@ namespace SettingsScreen::detail {
             if (!blocked && shown != detected && NewUi::hit(textX, y, textW, Page::ROW_H)) {
                 Page::tooltip(detected, textX, y, textW, Page::ROW_H);
             }
+        }
+
+        void anthologyPathRow(float y, bool blocked) {
+            const std::string label = "本地文选路径";
+            Page::label(label, y);
+            auto path = std::make_shared<TextBinding>(
+                    "settings#anthologyPath", [] { return Anthology::customPath(); },
+                    [](const std::string& text) { Anthology::setCustomPath(text); },
+                    "支持 .txt / .md / .json 文件或目录");
+            path->limit = 260;
+            const std::string pickFolder = "目录";
+            const std::string pickFile = "文件";
+            float folderW = Page::buttonWidth(pickFolder, Icon::FOLDER_OPEN);
+            float fileW = Page::buttonWidth(pickFile, Icon::BOOKMARK);
+            float folderX = Page::controlRight() - folderW;
+            float fileX = folderX - 6.0f - fileW;
+            if (Page::button("settings#chooseAnthologyFolder", pickFolder, folderX, y + Page::FIELD_Y, folderW, false,
+                             blocked, Icon::FOLDER_OPEN, Page::FIELD_H)) {
+                FileDialog::openFolder("选择本地文选目录", [](const std::vector<std::filesystem::path>& folders) {
+                    if (!folders.empty()) {
+                        Anthology::setCustomPath(Text::fromPath(folders.front()));
+                    }
+                });
+            }
+            if (Page::button("settings#chooseAnthologyFile", pickFile, fileX, y + Page::FIELD_Y, fileW, false, blocked,
+                             Icon::BOOKMARK, Page::FIELD_H)) {
+                FileDialog::openFiles("选择本地文选文件", {{"文选文件", {"txt", "md", "json"}}}, false,
+                                      [](const std::vector<std::filesystem::path>& files) {
+                                          if (!files.empty()) {
+                                              Anthology::setCustomPath(Text::fromPath(files.front()));
+                                          }
+                                      });
+            }
+            TextFieldWidget field(path);
+            float fieldRight = fileX - 8.0f;
+            float fieldW = std::clamp(fieldRight - afterLabel(label), 0.0f, WIDE_FIELD);
+            float fieldX = fieldRight - fieldW;
+            field.box(fieldX, y + Page::FIELD_Y, fieldW, Page::FIELD_H)
+                    .radius(7.0f)
+                    .bounds(fieldX, y + Page::FIELD_Y, fieldW, Page::FIELD_H)
+                    .block(blocked);
+            field.paint();
         }
     }
 
@@ -518,6 +565,37 @@ namespace SettingsScreen::detail {
                      };
                      appendEffectRows(rows, LyricsAppearance::Part::Background);
                      appendEffectRows(rows, LyricsAppearance::Part::Cover);
+                     rows.push_back(Row::select(
+                             "settings#anthologySource", "文选来源",
+                             [] {
+                                 return ModeBinding::mapped<Anthology::Source>(
+                                         "settings#anthologySource", [] { return Anthology::source(); },
+                                         [](Anthology::Source value) { Anthology::setSource(value); },
+                                         {{Anthology::Source::Builtin, "内置精选"},
+                                          {Anthology::Source::Custom, "仅本地文选"},
+                                          {Anthology::Source::Mixed, "内置与本地混合"}});
+                             },
+                             "文选 来源 内置 本地 自定义 诗词 anthology source builtin custom mixed", SELECT_W,
+                             [] { return LyricsAppearance::options().noLyricsAnthology; }));
+                     rows.push_back(Row::custom(
+                             "settings#anthologyPath", "本地文选路径",
+                             "文选 路径 文件 目录 本地 诗词 散文 txt md json anthology path file folder",
+                             [](float y, bool blocked) { anthologyPathRow(y, blocked); }, RowKind::Text,
+                             [] {
+                                 return LyricsAppearance::options().noLyricsAnthology &&
+                                         Anthology::source() != Anthology::Source::Builtin;
+                             }));
+                     rows.push_back(Row::select(
+                             "settings#anthologyRefresh", "文选刷新方式",
+                             [] {
+                                 return ModeBinding::mapped<Anthology::RefreshMode>(
+                                         "settings#anthologyRefresh", [] { return Anthology::refreshMode(); },
+                                         [](Anthology::RefreshMode value) { Anthology::setRefreshMode(value); },
+                                         {{Anthology::RefreshMode::OnSong, "切歌时刷新"},
+                                          {Anthology::RefreshMode::EveryMinute, "每分钟自动刷新"}});
+                             },
+                             "文选 刷新 切换 每分钟 自动 切歌 anthology refresh minute song", SELECT_W,
+                             [] { return LyricsAppearance::options().noLyricsAnthology; }));
                      return rows;
                  }},
         };

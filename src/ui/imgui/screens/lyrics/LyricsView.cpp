@@ -1,9 +1,12 @@
 #include "ui/imgui/screens/lyrics/LyricsView.h"
+#include "ui/imgui/screens/lyrics/AnthologyView.h"
 #include "ui/imgui/screens/lyrics/DesktopLyrics.h"
+#include "ui/imgui/screens/lyrics/LyricsAppearance.h"
 #include "ui/imgui/screens/lyrics/LyricsExport.h"
 #include "ui/imgui/screens/lyrics/LyricsFeed.h"
 #include "ui/imgui/screens/lyrics/LyricsMotion.h"
 #include "ui/imgui/screens/lyrics/LyricsScroll.h"
+#include "app/music/Anthology.h"
 #include "app/music/Lyrics.h"
 #include "app/player/Player.h"
 #include "app/system/Config.h"
@@ -190,14 +193,16 @@ namespace LyricsView {
             float desktopY = 0.0f;
             float modeY = 0.0f;
             float exportY = 0.0f;
+            float anthologyY = 0.0f;
             bool translation = false;
             bool romanization = false;
             bool ruby = false;
             bool desktop = false;
             bool exporting = false;
+            bool anthology = false;
         };
 
-        Rail railFor(float x, float y, float w, float h) {
+        Rail railFor(float x, float y, float w, float h, bool anthology = false) {
             Rail rail;
             rail.x = x + w - TOGGLE;
             float cursorY = y + h - TOGGLE - 4.0f;
@@ -224,6 +229,8 @@ namespace LyricsView {
             rail.modeY = (rail.desktop ? rail.desktopY : rail.qualityY) - TOGGLE - TOGGLE_GAP;
             rail.exporting = LyricsExport::available() || LyricsExport::running();
             rail.exportY = rail.modeY - TOGGLE - TOGGLE_GAP;
+            rail.anthology = anthology && Anthology::count() > 0;
+            rail.anthologyY = (rail.exporting ? rail.exportY : rail.modeY) - TOGGLE - TOGGLE_GAP;
             return rail;
         }
 
@@ -236,6 +243,7 @@ namespace LyricsView {
                     NewUi::rawHit(rail.x, rail.volumeY, TOGGLE, TOGGLE) ||
                     NewUi::rawHit(rail.x, rail.modeY, TOGGLE, TOGGLE) ||
                     (rail.exporting && NewUi::rawHit(rail.x, rail.exportY, TOGGLE, TOGGLE)) ||
+                    (rail.anthology && NewUi::rawHit(rail.x, rail.anthologyY, TOGGLE, TOGGLE)) ||
                     ((volume.open || volume.dragging) && NewUi::rawHit(rail.panelX, rail.volumeY, VOLUME_W, TOGGLE));
         }
 
@@ -275,6 +283,24 @@ namespace LyricsView {
             }
         }
 
+        void refreshAnthologyButton(float x, float y, bool blocked) {
+            bool hovered = !blocked && NewUi::hit(x, y, TOGGLE, TOGGLE);
+            float lit = UiState::motion("lyrics#anthologyRefresh", hovered ? 1.0f : 0.0f, 18.0f);
+            SvgIcon::draw(SvgIcon::Shape::Refresh, x + TOGGLE * 0.5f, y + TOGGLE * 0.5f, 17.0f,
+                          white(0.62f + 0.38f * lit));
+            if (hovered) {
+                UiCursor::hand();
+                Page::tooltip("换一篇文选", x, y, TOGGLE, TOGGLE);
+                if (NewUi::rightClick) {
+                    NewUi::rightClick = false;
+                }
+            }
+            if (!blocked && NewUi::click(x, y, TOGGLE, TOGGLE)) {
+                UiSound::request(UiSound::TICK);
+                AnthologyView::refresh();
+            }
+        }
+
         void drawRail(const Rail& rail, bool blocked) {
             if (rail.translation) {
                 translationButton(rail.x, rail.translationY, blocked);
@@ -295,6 +321,9 @@ namespace LyricsView {
             modeButton(rail.x, rail.modeY, blocked);
             if (rail.exporting) {
                 exportButton(rail.x, rail.exportY, blocked);
+            }
+            if (rail.anthology) {
+                refreshAnthologyButton(rail.x, rail.anthologyY, blocked);
             }
         }
     }
@@ -373,6 +402,7 @@ namespace LyricsView {
     void reset() {
         page.release();
         page.clear();
+        AnthologyView::reset();
         LyricsMotion::reset();
         volume.close();
     }
@@ -416,6 +446,14 @@ namespace LyricsView {
         }
         if (Lyrics::state() != Lyrics::State::Ready) {
             page.release();
+            bool noLyrics = Lyrics::state() == Lyrics::State::Missing ||
+                    Lyrics::state() == Lyrics::State::Instrumental;
+            if (!noLyrics || !LyricsAppearance::options().noLyricsAnthology) {
+                return;
+            }
+            Rail rail = railFor(x, y, w, h, true);
+            AnthologyView::draw(x, y, scrollW, h, alpha, blocked || volume.dragging || overRail(rail));
+            drawRail(rail, blocked);
             return;
         }
         if (motionStage) {

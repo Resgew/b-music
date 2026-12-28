@@ -218,6 +218,30 @@ endif ()
 embed_files(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/generated/ChineseTable.cpp HEADER app/music/ChineseTable.h NAMESPACE ChineseTable FILES
         data third_party/opencc/table.bin)
 list(APPEND APP_SOURCES ${CMAKE_CURRENT_BINARY_DIR}/generated/ChineseTable.cpp)
+set(GENERATED_ANTHOLOGY ${CMAKE_CURRENT_BINARY_DIR}/generated/AnthologyData.cpp)
+set(ANTHOLOGY_PYTHON "")
+foreach (candidate IN ITEMS "${PYTHON_ON_PATH}" "${Python3_EXECUTABLE}")
+    if (candidate AND NOT ANTHOLOGY_PYTHON)
+        set(ANTHOLOGY_PYTHON ${candidate})
+    endif ()
+endforeach ()
+if (ANTHOLOGY_PYTHON)
+    add_custom_command(OUTPUT ${GENERATED_ANTHOLOGY}
+            COMMAND ${ANTHOLOGY_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_bin.py
+                    ${CMAKE_CURRENT_SOURCE_DIR}/assets/anthology/poems.zlib
+                    ${GENERATED_ANTHOLOGY}
+                    app/music/AnthologyData.h
+                    AnthologyData
+                    builtin
+            DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_bin.py
+                    ${CMAKE_CURRENT_SOURCE_DIR}/assets/anthology/poems.zlib
+            COMMENT "Embedding anthology data"
+            VERBATIM)
+else ()
+    embed_files(OUTPUT ${GENERATED_ANTHOLOGY} HEADER app/music/AnthologyData.h NAMESPACE AnthologyData FILES
+            builtin assets/anthology/poems.zlib)
+endif ()
+list(APPEND APP_SOURCES ${GENERATED_ANTHOLOGY})
 add_library(app STATIC ${APP_SOURCES})
 target_include_directories(app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_include_directories(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb

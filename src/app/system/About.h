@@ -21,6 +21,7 @@ namespace About {
     };
     inline constexpr Link THANKS[] = {
             {"AMLL TTML DB", "提供逐字歌词", "https://github.com/amll-dev/amll-ttml-db"},
+            {"chinese-poetry", "提供内置诗词文选", "https://github.com/chinese-poetry/chinese-poetry"},
     };
     inline constexpr Link CREDITS[] = {
             {"Dear ImGui", "MIT", "https://github.com/ocornut/imgui"},
