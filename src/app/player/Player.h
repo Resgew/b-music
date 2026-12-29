@@ -118,6 +118,8 @@ namespace Player {
     LocalHijackMode localHijackMode();
     void setLocalHijackMode(LocalHijackMode value);
     const char* localHijackModeName(LocalHijackMode value);
+    bool playReport();
+    void setPlayReport(bool value);
     bool localHijackReport();
     void setLocalHijackReport(bool value);
     bool hijacked();
