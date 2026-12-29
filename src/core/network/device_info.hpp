@@ -13,7 +13,6 @@ struct LocalDeviceInfo {
   std::string os_ver;
   std::string client_sign;
   std::string wnmcid;
-  std::string nmtid;
 };
 
 const LocalDeviceInfo &local_device_info();

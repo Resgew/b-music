@@ -306,7 +306,9 @@ std::string detect_os_ver() {
   }
 
   std::string win_name = "Windows 10";
-  if (major == 6 && minor == 3) {
+  if (major > 10 || (major == 10 && build >= 22000)) {
+    win_name = "Windows 11";
+  } else if (major == 6 && minor == 3) {
     win_name = "Windows 8.1";
   } else if (major == 6 && minor == 2) {
     win_name = "Windows 8";
@@ -337,7 +339,7 @@ std::string detect_os_ver() {
     raw += " " + edition;
   }
   raw +=
-      " (build " + std::to_string(build) + "), " + (is_64 ? "64bit" : "32bit");
+      " (build " + std::to_string(build) + ")," + (is_64 ? "64bit" : "32bit");
   return sanitize_os_ver(raw);
 }
 
@@ -498,19 +500,16 @@ LocalDeviceInfo build_local_device_info() {
   const std::string mac_hex = crypto::hex_encode(mac, true);
   info.device_id = crypto::hex_encode(sha1, true) + mac_hex;
 
-  const std::string disk_hex = crypto::hex_encode(
-      {reinterpret_cast<const std::uint8_t *>(disk_serial.data()),
-       disk_serial.size()},
-      true);
-  info.client_sign = format_mac_colon(mac) + "@@@" + disk_hex + "2@@@@@@" +
-                     machine_guid + crypto::md5_hex(machine_guid, false);
+  const std::string tail_hash =
+      crypto::hex_encode(crypto::sha256_bytes(machine_guid), false);
+  info.client_sign =
+      format_mac_colon(mac) + "@@@" + disk_serial + "@@@@@@" + tail_hash;
 
   const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                           std::chrono::system_clock::now().time_since_epoch())
                           .count();
   info.wnmcid = crypto::random_string(6, "abcdefghijklmnopqrstuvwxyz") + "." +
                 std::to_string(now_ms) + ".01.0";
-  info.nmtid = crypto::hex_encode(crypto::random_bytes(16), false);
   return info;
 }
 

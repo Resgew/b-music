@@ -217,7 +217,6 @@ void CookieJar::init_defaults() {
 void CookieJar::init_defaults_unlocked() {
   const auto &dev = local_device_info();
   cookies_.clear();
-  cookies_.push_back({"__remember_me", "true", std::nullopt, {}, "/", false});
   cookies_.push_back({"deviceId", dev.device_id, std::nullopt, {}, "/", false});
   cookies_.push_back({"osver", dev.os_ver, std::nullopt, {}, "/", false});
   cookies_.push_back(
@@ -230,7 +229,6 @@ void CookieJar::init_defaults_unlocked() {
                       false});
   cookies_.push_back({"channel", "netease", std::nullopt, {}, "/", false});
   cookies_.push_back({"ntes_kaola_ad", "1", std::nullopt, {}, "/", false});
-  cookies_.push_back({"NMTID", dev.nmtid, std::nullopt, {}, "/", false});
   cookies_.push_back({"WEVNSM", "1.0.0", std::nullopt, {}, "/", false});
   cookies_.push_back({"WNMCID", dev.wnmcid, std::nullopt, {}, "/", false});
   cookies_.push_back({"os", "pc", std::nullopt, {}, "/", false});

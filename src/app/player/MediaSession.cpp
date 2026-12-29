@@ -527,6 +527,9 @@ int MediaSession::pull(float* output, int frameCount) {
     head = (head + take) % capacity;
     count -= take;
     played += (std::int64_t) take;
+    if (take > 0) {
+        consumed.fetch_add((std::int64_t) take, std::memory_order_relaxed);
+    }
     bool empty = count == 0;
     guard.unlock();
     if (take > 0) {
@@ -538,22 +541,9 @@ int MediaSession::pull(float* output, int frameCount) {
     return (int) take;
 }
 
-void MediaSession::recordRendered(int outputFrames, double outputRate, double tempo) {
-    if (outputFrames <= 0 || outputRate <= 0.0) {
-        return;
-    }
-    double realSec = (double) outputFrames / outputRate;
-    double pace = std::isfinite(tempo) && tempo > 0.0 ? tempo : 1.0;
-    auto addReal = (std::uint64_t) std::llround(realSec * 1000000000.0);
-    auto addContent = (std::uint64_t) std::llround(realSec * pace * 1000000000.0);
-    renderedNs.fetch_add(addReal, std::memory_order_relaxed);
-    contentNs.fetch_add(addContent, std::memory_order_relaxed);
-}
-
-MediaSession::PlayedTime MediaSession::takePlayed() {
-    std::uint64_t real = renderedNs.exchange(0, std::memory_order_relaxed);
-    std::uint64_t content = contentNs.exchange(0, std::memory_order_relaxed);
-    return {(double) real * 1e-9, (double) content * 1e-9};
+double MediaSession::takePlayedAudio() {
+    std::int64_t frames = consumed.exchange(0, std::memory_order_relaxed);
+    return (frames > 0 && rate > 0) ? (double) frames / (double) rate : 0.0;
 }
 
 void MediaSession::setPaused(bool value) {

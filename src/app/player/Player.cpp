@@ -138,8 +138,9 @@ namespace Player {
             }
         };
 
-        double heard = 0.0;
-        double heardContent = 0.0;
+        double heardAudio = 0.0;
+        double heardElapsed = 0.0;
+        std::optional<std::chrono::steady_clock::time_point> playingSince;
         bool heardReportableLocal = false;
         std::shared_ptr<ActiveReport> activeReport;
         constexpr double REPORT_SECONDS = 30.0;
@@ -555,13 +556,13 @@ namespace Player {
             }
         }
 
-        void harvestHeard();
+        void harvestHeard(bool stopClock = false);
 
         void release() {
             if (session) {
                 AudioOutput::detach(session.get());
             }
-            harvestHeard();
+            harvestHeard(true);
             checkingCopyright = false;
             hijackedNow = false;
             hijackedPath.clear();
@@ -676,27 +677,45 @@ namespace Player {
             return value ? qualityName(*value) : "";
         }
 
-        void harvestHeard() {
-            if (!session) {
+        void resetHeardState() {
+            heardAudio = 0.0;
+            heardElapsed = 0.0;
+            playingSince.reset();
+            heardReportableLocal = false;
+            activeReport.reset();
+        }
+
+        void harvestHeard(bool stopClock) {
+            const auto now = std::chrono::steady_clock::now();
+            const bool allowed = reportEnabled && !trialClip && (!hijackedNow || hijackReportEnabled);
+            double audioSec = session ? session->takePlayedAudio() : 0.0;
+            double elapsedSec = 0.0;
+            if (playingSince) {
+                elapsedSec = std::max(0.0, std::chrono::duration<double>(now - *playingSince).count());
+            }
+            const bool running = !stopClock && allowed && status == State::Playing && session && !session->paused() &&
+                                 !session->buffering() && !session->ended() && !session->failed();
+            if (running) {
+                playingSince = now;
+            } else {
+                playingSince.reset();
+            }
+            if (!allowed) {
                 return;
             }
-            MediaSession::PlayedTime played = session->takePlayed();
-            if (played.realSeconds <= 0.0 && played.contentSeconds <= 0.0) {
-                return;
+            if (audioSec > 0.0 || elapsedSec > 0.0) {
+                heardAudio += audioSec;
+                heardElapsed += elapsedSec;
+                heardReportableLocal = heardLocal;
             }
-            if (!reportEnabled || trialClip || (hijackedNow && !hijackReportEnabled)) {
-                return;
-            }
-            heard += played.realSeconds;
-            heardContent += played.contentSeconds;
-            heardReportableLocal = heardLocal;
         }
 
         std::shared_ptr<ActiveReport> startReportSession() {
             if (activeReport) {
                 return activeReport;
             }
-            if (!reportEnabled || heardId <= 0 || heard <= 0.0 || !Account::signedIn() || !MusicApi::ready()) {
+            if (!reportEnabled || heardId <= 0 || (heardAudio <= 0.0 && heardElapsed <= 0.0) || !Account::signedIn() ||
+                !MusicApi::ready()) {
                 return nullptr;
             }
             auto state = std::make_shared<ActiveReport>();
@@ -724,24 +743,22 @@ namespace Player {
         }
 
         void report(const char* end) {
-            harvestHeard();
-            double realSec = heard;
-            double contentSec = heardContent;
+            harvestHeard(true);
+            double audioSec = heardAudio;
+            double elapsedSec = heardElapsed;
             bool local = heardReportableLocal;
             std::string_view reasonView(end ? end : "");
             bool validReason = reasonView == "playend" || reasonView == "ui";
             bool isEnd = reasonView == "playend";
-            int realSeconds = (int) std::lround(realSec);
-            int contentSeconds = (int) std::lround(contentSec);
+            int audioSeconds = (int) std::lround(audioSec);
+            int elapsedSeconds = (int) std::lround(elapsedSec);
             int least = isEnd ? (int) FINISH_SECONDS : (int) REPORT_SECONDS;
-            int seconds = contentSeconds > 0 ? contentSeconds : realSeconds;
+            int seconds = audioSeconds > 0 ? audioSeconds : elapsedSeconds;
             if (validReason && seconds >= least && !activeReport) {
                 (void) startReportSession();
             }
             auto state = std::move(activeReport);
-            heard = 0.0;
-            heardContent = 0.0;
-            heardReportableLocal = false;
+            resetHeardState();
             if (!reportEnabled || !state || !validReason || seconds < least) {
                 return;
             }
@@ -818,10 +835,7 @@ namespace Player {
             report("ui");
             ++ticket;
             release();
-            heard = 0.0;
-            heardContent = 0.0;
-            heardReportableLocal = false;
-            activeReport.reset();
+            resetHeardState();
             heardId = 0;
             status = State::Paused;
             resumeAt = 0.0;
@@ -936,10 +950,7 @@ namespace Player {
             }
             report("exception");
             release();
-            heard = 0.0;
-            heardContent = 0.0;
-            heardReportableLocal = false;
-            activeReport.reset();
+            resetHeardState();
             failures++;
             if (original) {
                 advancePending = true;
@@ -1224,10 +1235,7 @@ namespace Player {
             }
             release();
             if (index >= list.size()) {
-                heard = 0.0;
-                heardContent = 0.0;
-                heardReportableLocal = false;
-                activeReport.reset();
+                resetHeardState();
                 heardId = 0;
                 status = State::Idle;
                 return;
@@ -1244,10 +1252,7 @@ namespace Player {
             hijackCloudUnavailable = false;
             cloudFallbackTried = false;
             if (!keepReport) {
-                heard = 0.0;
-                heardContent = 0.0;
-                heardReportableLocal = false;
-                activeReport.reset();
+                resetHeardState();
             }
             int serial = ++ticket;
             status = State::Loading;
@@ -1783,10 +1788,7 @@ namespace Player {
             hijackTargetQuality = preferred;
             hijackCloudUnavailable = SongRights::blocked(list[at]);
             cloudFallbackTried = false;
-            heard = 0.0;
-            heardContent = 0.0;
-            heardReportableLocal = false;
-            activeReport.reset();
+            resetHeardState();
             session->setPaused(fading->paused());
             int serial = ++ticket;
             delivered = toLocal ? (blend.localLabel.empty() ? std::string("本地文件") : blend.localLabel)
@@ -2561,6 +2563,7 @@ namespace Player {
         if (status == State::Playing) {
             status = State::Paused;
         }
+        harvestHeard(true);
         saveQueue();
     }
 
@@ -2651,6 +2654,7 @@ namespace Player {
         if (status == State::Playing) {
             status = State::Paused;
         }
+        harvestHeard(true);
     }
 
     void reclaim() {
@@ -3015,12 +3019,9 @@ namespace Player {
         reportEnabled = value;
         if (!reportEnabled) {
             if (session) {
-                (void) session->takePlayed();
+                (void) session->takePlayedAudio();
             }
-            heard = 0.0;
-            heardContent = 0.0;
-            heardReportableLocal = false;
-            activeReport.reset();
+            resetHeardState();
         }
         persist();
     }
