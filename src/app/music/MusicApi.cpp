@@ -29,27 +29,6 @@ namespace MusicApi {
             client.http().set_config(std::move(cfg));
         }
 
-        void syncConfigFromCookies(Client& client) {
-            const auto& jar = client.cookies();
-            auto cfg = client.http().config();
-            if (auto appVer = jar.cookie_value("appver");
-                appVer && !appVer->empty() && *appVer != "2.10.11.201538") {
-                cfg.app_ver_full = *appVer;
-            }
-            if (auto deviceId = jar.cookie_value("deviceId");
-                deviceId && !deviceId->empty() &&
-                *deviceId != "85AB8BCFA09AAC6B2AB29B93E50D6106B4F62F1D00FF20E0DCB8") {
-                cfg.device_id = *deviceId;
-            }
-            if (auto clientSign = jar.cookie_value("clientSign"); clientSign && !clientSign->empty()) {
-                cfg.client_sign = *clientSign;
-            }
-            if (auto osVer = jar.cookie_value("osver"); osVer && !osVer->empty()) {
-                cfg.os_ver = *osVer;
-            }
-            client.http().set_config(std::move(cfg));
-        }
-
         void restoreSession() {
             std::optional<std::string> sealed = Store::load(SESSION);
             if (!sealed) {
@@ -58,9 +37,7 @@ namespace MusicApi {
             std::optional<std::string> json = Store::unprotect(*sealed);
             if (!json || !instance->cookies().import_session_json(*json)) {
                 Store::remove(SESSION);
-                return;
             }
-            syncConfigFromCookies(*instance);
         }
     }
 
@@ -154,7 +131,6 @@ namespace MusicApi {
         if (!value || value->empty()) {
             return nullptr;
         }
-        syncConfigFromCookies(*next);
         return next;
     }
 

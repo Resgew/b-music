@@ -1,4 +1,5 @@
 #include <core/network/ca_bundle.hpp>
+#include <core/network/device_info.hpp>
 #include <core/network/http.hpp>
 
 #include <curl/curl.h>
@@ -88,17 +89,51 @@ std::string generate_request_id() {
   return std::to_string(10000000U + (v % 90000000U));
 }
 
+std::string resolve_header_field(std::string_view cfg_override,
+                                 const CookieJar &jar,
+                                 std::string_view cookie_name,
+                                 std::string_view url,
+                                 std::string_view fallback) {
+  if (!cfg_override.empty()) {
+    return std::string(cfg_override);
+  }
+  if (const auto val = jar.cookie_value(cookie_name, url);
+      val.has_value() && !val->empty()) {
+    return *val;
+  }
+  return std::string(fallback);
+}
+
+std::string resolve_app_ver(const HttpConfig &cfg, const CookieJar *jar,
+                            std::string_view url) {
+  if (!cfg.app_ver_full.empty() && cfg.app_ver_full != kDefaultAppVerFull) {
+    return cfg.app_ver_full;
+  }
+  if (jar != nullptr) {
+    if (const auto val = jar->cookie_value("appver", url);
+        val.has_value() && !val->empty()) {
+      return *val;
+    }
+  }
+  return cfg.app_ver_full.empty() ? std::string(kDefaultAppVerFull)
+                                  : cfg.app_ver_full;
+}
+
 nlohmann::json build_client_header_json(const HttpConfig &cfg,
                                         const CookieJar &jar,
                                         std::string_view url,
                                         const std::string &anti_cheat_token) {
+  const auto &dev = local_device_info();
   nlohmann::json header = nlohmann::json::object();
   header["os"] = "pc";
-  header["appver"] = cfg.app_ver_full;
-  header["deviceId"] = cfg.device_id;
+  header["appver"] = resolve_app_ver(cfg, &jar, url);
+  header["deviceId"] =
+      resolve_header_field(cfg.device_id, jar, "deviceId", url, dev.device_id);
   header["requestId"] = generate_request_id();
-  header["clientSign"] = cfg.client_sign;
-  header["osver"] = cfg.os_ver;
+  header["clientSign"] = resolve_header_field(
+      cfg.client_sign, jar, "clientSign", url, dev.client_sign);
+  header["osver"] =
+      resolve_header_field(cfg.os_ver, jar, "osver", url, dev.os_ver);
   header["Nm-GCore-Status"] = "1";
 
   if (!anti_cheat_token.empty()) {
@@ -406,12 +441,13 @@ Result<HttpResponse> HttpClient::raw_request(
 
 Result<HttpResponse> HttpClient::api_request(const ApiRequestOptions &options) {
   const HttpConfig cfg = config();
+  const std::string app_ver =
+      resolve_app_ver(cfg, cookie_jar_.get(), options.url);
   std::string body_data;
   std::vector<std::pair<std::string, std::string>> headers;
 
   headers.emplace_back("Accept", "*/*");
-  headers.emplace_back("User-Agent",
-                       choose_user_agent(options.ua, cfg.app_ver_full));
+  headers.emplace_back("User-Agent", choose_user_agent(options.ua, app_ver));
   if (!cfg.real_ip.empty()) {
     headers.emplace_back("X-Real-IP", cfg.real_ip);
     headers.emplace_back("X-Forwarded-For", cfg.real_ip);
@@ -453,8 +489,8 @@ Result<HttpResponse> HttpClient::api_request(const ApiRequestOptions &options) {
     headers.emplace_back("Origin", "orpheus://orpheus");
     headers.emplace_back(
         "MConfig-Info",
-        "{\"IuRPVVmc3WWul9fT\":{\"version\":401408,\"appver\":\"" +
-            cfg.app_ver_full + "\"}}");
+        "{\"IuRPVVmc3WWul9fT\":{\"version\":401408,\"appver\":\"" + app_ver +
+            "\"}}");
     headers.emplace_back("MG-Product-Name", "music");
     headers.emplace_back("Nm-GCore-Status", "1");
 
@@ -497,11 +533,11 @@ Result<HttpResponse> HttpClient::api_request(const ApiRequestOptions &options) {
     headers.emplace_back("X-Client-Enc-State", "ENCRYPTED");
     headers.emplace_back("x-aeapi", "true");
     headers.emplace_back("x-os", "pc");
-    headers.emplace_back("x-appver", cfg.app_ver_full);
+    headers.emplace_back("x-appver", app_ver);
     headers.emplace_back(
         "MConfig-Info",
-        "{\"IuRPVVmc3WWul9fT\":{\"version\":7340032,\"appver\":\"" +
-            cfg.app_ver_full + "\"}}");
+        "{\"IuRPVVmc3WWul9fT\":{\"version\":7340032,\"appver\":\"" + app_ver +
+            "\"}}");
   } else {
     body_data = options.json_data;
   }
@@ -524,8 +560,8 @@ Result<HttpResponse> HttpClient::api_request(const ApiRequestOptions &options) {
       if (part.starts_with("os=")) {
         part = "os=" + options.os;
         replaced = true;
-      } else if (part.starts_with("appver=") && !cfg.app_ver_full.empty()) {
-        part = "appver=" + cfg.app_ver_full;
+      } else if (part.starts_with("appver=") && !app_ver.empty()) {
+        part = "appver=" + app_ver;
         appver_replaced = true;
       }
       if (!part.empty()) {
@@ -539,9 +575,8 @@ Result<HttpResponse> HttpClient::api_request(const ApiRequestOptions &options) {
     if (!replaced) {
       cookie += cookie.empty() ? "os=" + options.os : "; os=" + options.os;
     }
-    if (!appver_replaced && !cfg.app_ver_full.empty()) {
-      cookie += cookie.empty() ? "appver=" + cfg.app_ver_full
-                               : "; appver=" + cfg.app_ver_full;
+    if (!appver_replaced && !app_ver.empty()) {
+      cookie += cookie.empty() ? "appver=" + app_ver : "; appver=" + app_ver;
     }
     headers.emplace_back("Cookie", cookie);
     jar_cookies = false;

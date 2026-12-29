@@ -618,6 +618,11 @@ Result<void> CookieJar::import_session_json(std::string_view json_text) {
           item["expiryEpochMs"].is_number_integer()) {
         expiry = item["expiryEpochMs"].get<std::int64_t>();
       }
+      if (domain.empty() &&
+          (name == "deviceId" || name == "osver" || name == "clientSign" ||
+           name == "appver" || name == "NMTID" || name == "WNMCID")) {
+        continue;
+      }
       if (name == "MUSIC_U" && !value.empty()) {
         remove_cookie("MUSIC_A");
       }

@@ -179,21 +179,6 @@ Result<ImportedSessionInfo> CloudMusicClient::import_local_client_session(
   BMN_TRY_ASSIGN(auto info,
                  cookie_jar_->import_netease_client_cookies(ncm_data_dir));
 
-  HttpConfig cfg = http_.config();
-  if (!info.app_ver.empty()) {
-    cfg.app_ver_full = info.app_ver;
-  }
-  if (!info.device_id.empty()) {
-    cfg.device_id = info.device_id;
-  }
-  if (!info.client_sign.empty()) {
-    cfg.client_sign = info.client_sign;
-  }
-  if (!info.os_ver.empty()) {
-    cfg.os_ver = info.os_ver;
-  }
-  http_.set_config(std::move(cfg));
-
   const std::filesystem::path base_dir =
       ncm_data_dir.empty() ? CookieJar::default_netease_data_dir()
                            : ncm_data_dir;

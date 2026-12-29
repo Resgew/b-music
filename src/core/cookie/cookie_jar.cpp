@@ -1,5 +1,6 @@
 #include <core/cookie/cookie.hpp>
 #include <core/crypto/crypto.hpp>
+#include <core/network/device_info.hpp>
 
 #include <algorithm>
 #include <array>
@@ -204,33 +205,24 @@ void CookieJar::init_defaults() {
 }
 
 void CookieJar::init_defaults_unlocked() {
+  const auto &dev = local_device_info();
   cookies_.clear();
   cookies_.push_back({"__remember_me", "true", std::nullopt, {}, "/", false});
-  cookies_.push_back({"deviceId",
-                      "85AB8BCFA09AAC6B2AB29B93E50D6106B4F62F1D00FF20E0DCB8",
-                      std::nullopt,
-                      {},
-                      "/",
-                      false});
-  cookies_.push_back({"osver",
-                      "Microsoft-Windows-10-Home-China-build-22621-64bit",
-                      std::nullopt,
-                      {},
-                      "/",
-                      false});
+  cookies_.push_back({"deviceId", dev.device_id, std::nullopt, {}, "/", false});
+  cookies_.push_back({"osver", dev.os_ver, std::nullopt, {}, "/", false});
   cookies_.push_back(
-      {"appver", "2.10.11.201538", std::nullopt, {}, "/", false});
+      {"clientSign", dev.client_sign, std::nullopt, {}, "/", false});
+  cookies_.push_back({"appver",
+                      std::string(kDefaultAppVerFull),
+                      std::nullopt,
+                      {},
+                      "/",
+                      false});
   cookies_.push_back({"channel", "netease", std::nullopt, {}, "/", false});
   cookies_.push_back({"ntes_kaola_ad", "1", std::nullopt, {}, "/", false});
-  cookies_.push_back({"NMTID",
-                      "00O32WKpzDkizLXCkO0in9gTPrjP8MAAAGJ3_q0hg",
-                      std::nullopt,
-                      {},
-                      "/",
-                      false});
+  cookies_.push_back({"NMTID", dev.nmtid, std::nullopt, {}, "/", false});
   cookies_.push_back({"WEVNSM", "1.0.0", std::nullopt, {}, "/", false});
-  cookies_.push_back(
-      {"WNMCID", "ymuzcu.1691681952443.01.0", std::nullopt, {}, "/", false});
+  cookies_.push_back({"WNMCID", dev.wnmcid, std::nullopt, {}, "/", false});
   cookies_.push_back(
       {"MUSIC_A", std::string(kAnonymousToken), std::nullopt, {}, "/", false});
   cookies_.push_back({"os", "pc", std::nullopt, {}, "/", false});

@@ -4,6 +4,7 @@
 #include <core/base/types.hpp>
 #include <core/cookie/cookie.hpp>
 #include <core/crypto/crypto.hpp>
+#include <core/network/device_info.hpp>
 
 #include <cstdint>
 #include <filesystem>
@@ -40,15 +41,11 @@ struct HttpConfig {
   bool verify_tls = true;
   std::string proxy_url;
   bool disable_proxy = false;
-  std::string app_ver = "2.10.11";
-  std::string app_ver_full = "3.1.44.205670";
-  std::string device_id =
-      "85AB8BCFA09AAC6B2AB29B93E50D6106B4F62F1D00E04C8E4D0B";
-  std::string os_ver = "Microsoft-Windows-10-Home-China-build-22621-64bit";
-  std::string client_sign =
-      "A0:29:42:EA:F5:F6@@@303030305F303030305F303030305F303030315F363437395F41"
-      "3741305F464132305F304430462@@@@@@916b3d6e-c58d-47f7-a316-8f753e2a075a312"
-      "44077e6f6945327b380d9d975dbb7";
+  std::string app_ver{kDefaultAppVer};
+  std::string app_ver_full{kDefaultAppVerFull};
+  std::string device_id;
+  std::string os_ver;
+  std::string client_sign;
   std::string real_ip;
   bool auto_save_cookies = false;
   std::filesystem::path cookie_file_path;
