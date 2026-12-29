@@ -231,7 +231,7 @@ namespace Library {
                 });
     }
 
-    void like(std::int64_t song, bool on, const std::string&) {
+    void like(std::int64_t song, bool on) {
         if (on) {
             likedSongs.insert(song);
         } else {

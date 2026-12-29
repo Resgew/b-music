@@ -711,6 +711,13 @@ namespace PlayerBar {
         LikeHold inlineLikeHold;
         LikeHold overflowLikeHold;
 
+        void clearCurrentState() {
+            inlineLikeHold.reset();
+            overflowLikeHold.reset();
+            overflowItems.clear();
+            closeOverflow();
+        }
+
         bool updateLikeHold(LikeHold& hold, std::int64_t songId, bool holding, float& squeeze) {
             squeeze = 0.0f;
             if (!holding || songId <= 0) {
@@ -768,7 +775,7 @@ namespace PlayerBar {
                 if (!Account::signedIn()) {
                     LoginDialog::open();
                 } else {
-                    Library::like(song.id, !liked, song.name);
+                    Library::like(song.id, !liked);
                 }
             }
         }
@@ -1094,7 +1101,7 @@ namespace PlayerBar {
                         closeOverflow();
                         LoginDialog::open();
                     } else {
-                        Library::like(overflowSong.id, !liked, overflowSong.name);
+                        Library::like(overflowSong.id, !liked);
                     }
                     break;
                 case Tool::Comment:
@@ -1221,8 +1228,7 @@ namespace PlayerBar {
                     drawInlineTool(visible[(size_t) i], *currentSong, x, cy, blocked);
                     currentSong = Player::current();
                     if (currentSong == nullptr) {
-                        overflowItems.clear();
-                        closeOverflow();
+                        clearCurrentState();
                         return;
                     }
                     firstVisibleX = x;
@@ -1564,9 +1570,7 @@ namespace PlayerBar {
     void draw() {
         const MusicSearch::Song* song = Player::current();
         if (song == nullptr) {
-            inlineLikeHold.reset();
-            overflowLikeHold.reset();
-            closeOverflow();
+            clearCurrentState();
         }
         bool blocked = false;
         if (docked()) {
@@ -1589,7 +1593,7 @@ namespace PlayerBar {
             if (song != nullptr) {
                 right(*song, cx + CONTROLS_HALF + ZONE_GAP, x + w - PAD - 6.0f, cy, blocked);
             } else {
-                closeOverflow();
+                clearCurrentState();
             }
             line(x, y, w, blocked);
             return;
@@ -1616,7 +1620,7 @@ namespace PlayerBar {
         if (song != nullptr) {
             right(*song, cx + CONTROLS_HALF + ZONE_GAP, x + w - PAD, cy, blocked);
         } else {
-            closeOverflow();
+            clearCurrentState();
         }
         band(x, y, w, blocked);
     }
