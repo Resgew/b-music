@@ -243,7 +243,15 @@ Result<crypto::XeapiPublicKey> HttpClient::load_local_xeapi_public_key(
   }
   std::ostringstream oss;
   oss << ifs.rdbuf();
-  const auto parsed = nlohmann::json::parse(oss.str(), nullptr, false);
+  std::string raw_text = trim_ascii(oss.str());
+  if (!raw_text.empty() && raw_text.front() != '{') {
+    if (auto decoded = crypto::base64_decode(raw_text);
+        decoded && !decoded->empty()) {
+      raw_text.assign(reinterpret_cast<const char *>(decoded->data()),
+                      decoded->size());
+    }
+  }
+  const auto parsed = nlohmann::json::parse(raw_text, nullptr, false);
   if (parsed.is_discarded() || !parsed.is_object()) {
     return make_error(Errc::JsonParseError, "Invalid Aegis pubkey JSON",
                       target.string());
@@ -289,22 +297,124 @@ void HttpClient::clear_xeapi_session() {
 
 std::string HttpClient::choose_user_agent(UserAgentType ua,
                                           std::string_view app_ver) {
+  const std::string_view resolved_ver =
+      app_ver.empty() ? kDefaultAppVerFull : app_ver;
   switch (ua) {
   case UserAgentType::Pc:
-    return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_6) "
-           "AppleWebKit/605.1.15 "
-           "(KHTML, like Gecko) Version/13.1.2 Safari/605.1.15";
+#if defined(_WIN32)
+    return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+           "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+#elif defined(__APPLE__)
+    return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+           "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 "
+           "Safari/537.36";
+#else
+    return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+           "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+#endif
   case UserAgentType::Mobile:
     return "Mozilla/5.0 (iPhone; CPU iPhone OS 13_5_1 like Mac OS X) "
            "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/13.1.1 "
            "Mobile/15E148 Safari/604.1";
   case UserAgentType::Client:
+#if defined(_WIN32)
     return "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 "
            "(KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 "
            "NeteaseMusicDesktop/" +
-           std::string(app_ver);
+           std::string(resolved_ver);
+#elif defined(__APPLE__)
+    return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+           "AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 "
+           "Chrome/91.0.4472.164 NeteaseMusicDesktop/" +
+           std::string(resolved_ver);
+#else
+    return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+           "(KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 "
+           "NeteaseMusicDesktop/" +
+           std::string(resolved_ver);
+#endif
   }
   return "Mozilla/5.0";
+}
+
+void HttpClient::ensure_anonymous_session(const HttpConfig &cfg,
+                                          std::string_view app_ver) {
+  if (!cookie_jar_) {
+    return;
+  }
+  if (const auto mu = cookie_jar_->cookie_value("MUSIC_U");
+      mu.has_value() && !mu->empty()) {
+    return;
+  }
+  if (const auto ma = cookie_jar_->cookie_value("MUSIC_A", "/");
+      ma.has_value() && !ma->empty()) {
+    return;
+  }
+
+  std::lock_guard<std::mutex> lock(anon_mutex_);
+  if (const auto mu = cookie_jar_->cookie_value("MUSIC_U");
+      mu.has_value() && !mu->empty()) {
+    return;
+  }
+  if (const auto ma = cookie_jar_->cookie_value("MUSIC_A", "/");
+      ma.has_value() && !ma->empty()) {
+    return;
+  }
+
+  const auto now = std::chrono::steady_clock::now();
+  if (now < anon_retry_after_) {
+    return;
+  }
+  anon_retry_after_ = now + std::chrono::seconds(60);
+
+  constexpr std::string_view kAnonUrl =
+      "https://music.163.com/eapi/register/anonimous";
+  constexpr std::string_view kAnonApiPath = "/api/register/anonimous";
+
+  const std::string dev_id =
+      resolve_header_field(cfg.device_id, *cookie_jar_, "deviceId", kAnonUrl,
+                           local_device_info().device_id);
+  nlohmann::json obj = nlohmann::json::object();
+  obj["username"] = crypto::anonymous_username(dev_id);
+  obj["e_r"] = false;
+  obj["https"] = "true";
+  obj["header"] = build_client_header_json(cfg, *cookie_jar_, kAnonUrl, {});
+
+  auto enc_body = crypto::eapi_encrypt_request(kAnonApiPath, obj.dump());
+  if (!enc_body) {
+    return;
+  }
+
+  std::vector<std::pair<std::string, std::string>> headers;
+  headers.emplace_back("Accept", "*/*");
+  headers.emplace_back("User-Agent",
+                       choose_user_agent(UserAgentType::Client, app_ver));
+  if (!cfg.real_ip.empty()) {
+    headers.emplace_back("X-Real-IP", cfg.real_ip);
+    headers.emplace_back("X-Forwarded-For", cfg.real_ip);
+  }
+  headers.emplace_back("Content-Type", "application/x-www-form-urlencoded");
+  headers.emplace_back("Origin", "orpheus://orpheus");
+  headers.emplace_back(
+      "MConfig-Info",
+      "{\"IuRPVVmc3WWul9fT\":{\"version\":401408,\"appver\":\"" +
+          std::string(app_ver) + "\"}}");
+  headers.emplace_back("MG-Product-Name", "music");
+  headers.emplace_back("Nm-GCore-Status", "1");
+
+  auto resp = raw_request(HttpMethod::Post, kAnonUrl, *enc_body, headers, true);
+  if (!resp || resp->status_code != 200) {
+    return;
+  }
+
+  if (const auto any_ma = cookie_jar_->cookie_value("MUSIC_A");
+      any_ma.has_value() && !any_ma->empty()) {
+    if (const auto root_ma = cookie_jar_->cookie_value("MUSIC_A", "/");
+        !root_ma.has_value() || root_ma->empty()) {
+      cookie_jar_->set_cookie("MUSIC_A", *any_ma, "/", ".music.163.com", false);
+    }
+    anon_retry_after_ = {};
+  }
 }
 
 Result<HttpResponse> HttpClient::raw_request(
@@ -443,6 +553,9 @@ Result<HttpResponse> HttpClient::api_request(const ApiRequestOptions &options) {
   const HttpConfig cfg = config();
   const std::string app_ver =
       resolve_app_ver(cfg, cookie_jar_.get(), options.url);
+  if (options.api_path != "/api/register/anonimous") {
+    ensure_anonymous_session(cfg, app_ver);
+  }
   std::string body_data;
   std::vector<std::pair<std::string, std::string>> headers;
 

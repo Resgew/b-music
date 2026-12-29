@@ -155,8 +155,24 @@ ApiRequestOptions CloudMusicClient::make_endpoint_options(
 
 Result<std::string>
 CloudMusicClient::login_anonymous(std::string_view device_id) {
+  std::string resolved_dev(device_id);
+  if (resolved_dev.empty()) {
+    const auto cfg = http_.config();
+    if (!cfg.device_id.empty()) {
+      resolved_dev = cfg.device_id;
+    } else if (cookie_jar_) {
+      if (const auto cookie_dev = cookie_jar_->cookie_value("deviceId");
+          cookie_dev.has_value() && !cookie_dev->empty()) {
+        resolved_dev = *cookie_dev;
+      }
+    }
+    if (resolved_dev.empty()) {
+      resolved_dev = local_device_info().device_id;
+    }
+  }
+
   nlohmann::json data;
-  data["username"] = crypto::anonymous_username(device_id);
+  data["username"] = crypto::anonymous_username(resolved_dev);
 
   ApiRequestOptions opts = make_endpoint_options(
       "/api/register/anonimous", data.dump(), default_crypto_, false);
@@ -170,6 +186,16 @@ CloudMusicClient::login_anonymous(std::string_view device_id) {
     return make_error(Errc::ApiError,
                       j_str(doc, "message", "Anonymous login failed"),
                       resp.body, code);
+  }
+  if (cookie_jar_) {
+    if (const auto any_ma = cookie_jar_->cookie_value("MUSIC_A");
+        any_ma.has_value() && !any_ma->empty()) {
+      if (const auto root_ma = cookie_jar_->cookie_value("MUSIC_A", "/");
+          !root_ma.has_value() || root_ma->empty()) {
+        cookie_jar_->set_cookie("MUSIC_A", *any_ma, "/", ".music.163.com",
+                                false);
+      }
+    }
   }
   return resp.body;
 }
@@ -372,6 +398,7 @@ Result<bool> CloudMusicClient::logout() {
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   cookie_jar_->remove_cookie("MUSIC_U");
   cookie_jar_->remove_cookie("__csrf");
+  cookie_jar_->remove_cookie("MUSIC_A");
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "logout"));
   return j_int(doc, "code", -1) == 200;
 }
@@ -2043,7 +2070,9 @@ CloudMusicClient::refresh_xeapi_public_key(std::string_view online_api_path) {
   if (loaded) {
     return loaded;
   }
-  return http_.xeapi_public_key();
+  auto fallback = crypto::xeapi_default_public_key();
+  http_.set_xeapi_public_key(fallback);
+  return fallback;
 }
 
 Result<HttpResponse>

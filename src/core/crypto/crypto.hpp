@@ -179,6 +179,7 @@ xeapi_parse_pubkey_response(std::string_view response_json,
 std::string cloudmusic_dll_encode_id(std::string_view device_id);
 std::string anonymous_username(std::string_view device_id = {});
 std::string watchman_generate_otp();
-std::string watchman_generate_token(std::string_view otp = {});
+std::string watchman_generate_token(std::string_view otp = {},
+                                    std::string_view did = {});
 
 }

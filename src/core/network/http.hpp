@@ -6,6 +6,7 @@
 #include <core/crypto/crypto.hpp>
 #include <core/network/device_info.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -109,15 +110,21 @@ public:
 
   Result<HttpResponse> api_request(const ApiRequestOptions &options);
 
-  [[nodiscard]] static std::string choose_user_agent(UserAgentType ua,
-                                                     std::string_view app_ver);
+  [[nodiscard]] static std::string
+  choose_user_agent(UserAgentType ua,
+                    std::string_view app_ver = kDefaultAppVerFull);
 
 private:
+  void ensure_anonymous_session(const HttpConfig &cfg,
+                                std::string_view app_ver);
+
   mutable std::mutex mutex_;
   HttpConfig config_;
   std::shared_ptr<CookieJar> cookie_jar_;
   crypto::XeapiPublicKey xeapi_pubkey_;
   crypto::XeapiSession xeapi_session_;
+  std::mutex anon_mutex_;
+  std::chrono::steady_clock::time_point anon_retry_after_{};
 };
 
 }

@@ -623,6 +623,10 @@ Result<void> CookieJar::import_session_json(std::string_view json_text) {
            name == "appver" || name == "NMTID" || name == "WNMCID")) {
         continue;
       }
+      if (name == "MUSIC_A" &&
+          value.starts_with("bf8bfeabb1aa84f9c8c3906c04a04fb8")) {
+        continue;
+      }
       if (name == "MUSIC_U" && !value.empty()) {
         remove_cookie("MUSIC_A");
       }
@@ -649,6 +653,9 @@ Result<void> CookieJar::import_session_json(std::string_view json_text) {
         set_login_session(val);
       } else if (it.key() == "MUSIC_R_U") {
         set_login_session({}, {}, val);
+      } else if (it.key() == "MUSIC_A" &&
+                 val.starts_with("bf8bfeabb1aa84f9c8c3906c04a04fb8")) {
+        continue;
       } else {
         set_cookie(it.key(), val, "/");
       }

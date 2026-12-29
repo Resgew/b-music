@@ -1,6 +1,7 @@
 #include <core/client/json_helpers.hpp>
 #include <core/crypto/crypto.hpp>
 #include <core/im/nim_chatroom.hpp>
+#include <core/network/device_info.hpp>
 #include <core/network/http.hpp>
 #include <core/network/websocket.hpp>
 
@@ -26,9 +27,6 @@ using Shared = NimChatroom::Shared;
 
 constexpr std::string_view LBS_URL = "https://lbs.netease.im/lbs/webconf.jsp";
 constexpr std::string_view DEFAULT_LINK = "weblink.netease.im:443";
-constexpr std::string_view USER_AGENT =
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, "
-    "like Gecko) Chrome/120.0.0.0 Safari/537.36";
 constexpr std::string_view FRAME_MARK = "\xEF\xBF\xBD";
 constexpr long HEARTBEAT_MS = 30000;
 constexpr long IDLE_LIMIT_MS = 100000;
@@ -99,9 +97,10 @@ std::vector<std::string> split_frames(const std::string &text) {
 }
 
 nlohmann::json im_login(const Shared &shared, const std::string &session) {
+  const auto &dev = local_device_info();
   nlohmann::json login;
   login["3"] = 16;
-  login["4"] = "Windows 10 64-bit";
+  login["4"] = dev.os_ver;
   login["6"] = "92120";
   login["8"] = 1;
   login["9"] = 1;
@@ -113,7 +112,7 @@ nlohmann::json im_login(const Shared &shared, const std::string &session) {
   login["38"] = "";
   login["40"] = "9.21.20";
   login["41"] = 100;
-  login["42"] = std::string(USER_AGENT);
+  login["42"] = HttpClient::choose_user_agent(UserAgentType::Pc);
   login["44"] = "BROWSER";
   login["112"] = 0;
   login["1000"] = shared.credentials.token;
@@ -134,7 +133,9 @@ Result<std::vector<std::string>> lbs_links(const Shared &shared) {
   url += "&sv=92120&pv=1&networkType=0&hostEnv=BROWSER&k=";
   url += shared.credentials.app_key;
   std::vector<std::string> links;
-  auto response = http.raw_request(HttpMethod::Get, url);
+  const std::vector<std::pair<std::string, std::string>> hdrs = {
+      {"User-Agent", HttpClient::choose_user_agent(UserAgentType::Pc)}};
+  auto response = http.raw_request(HttpMethod::Get, url, {}, hdrs);
   if (response && response->status_code == 200) {
     const auto doc = nlohmann::json::parse(response->body, nullptr, false);
     if (!doc.is_discarded() && doc.contains("common") &&
@@ -188,7 +189,10 @@ Result<void> open_link(WebSocket &socket, const std::string &link,
                          .count();
   const std::string url = "https://" + host + ":" + std::to_string(port) +
                           "/socket.io/1/?t=" + std::to_string(stamp);
-  BMN_TRY_ASSIGN(const auto handshake, http.raw_request(HttpMethod::Get, url));
+  const std::vector<std::pair<std::string, std::string>> hdrs = {
+      {"User-Agent", HttpClient::choose_user_agent(UserAgentType::Pc)}};
+  BMN_TRY_ASSIGN(const auto handshake,
+                 http.raw_request(HttpMethod::Get, url, {}, hdrs));
   if (handshake.status_code != 200) {
     return nim_error("handshake rejected", handshake.status_code);
   }
@@ -520,7 +524,10 @@ void NimChatroom::start(NimCredentials credentials, std::string chatroom_id,
   shared->credentials = std::move(credentials);
   shared->chatroom_id = std::move(chatroom_id);
   shared->nickname = std::move(nickname);
-  shared->device_id = random_hex(16);
+  const auto &dev = local_device_info();
+  shared->device_id = dev.device_id.empty()
+                          ? random_hex(16)
+                          : crypto::md5_hex("nim:" + dev.device_id, false);
   shared->handler = std::move(handler);
   shared->state = NimChatroomState::Connecting;
   shared_ = shared;

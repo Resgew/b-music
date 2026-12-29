@@ -20,12 +20,6 @@ namespace b_music_base_ncm {
 
 namespace {
 
-constexpr std::string_view kAnonymousToken =
-    "bf8bfeabb1aa84f9c8c3906c04a04fb864322804c83f5d607e91a04eae463c9436bd1a17ec"
-    "353cf780b396507a3f7464e8a60f4bbc019437993166e004087dd32d1490298caf655c2353"
-    "e58daa0bc13cc7d5c198250968580b12c1b8817e3f5c807e650dd04abd3fb8130b7ae43fcc"
-    "5b";
-
 std::string trim_copy(std::string_view sv) {
   std::size_t start = 0;
   while (start < sv.size() &&
@@ -164,6 +158,22 @@ std::string format_http_date_ms(std::int64_t epoch_ms) {
 }
 
 std::string derive_cookie_file_key() {
+  const auto &dev = local_device_info();
+  const char *proc_id = std::getenv("PROCESSOR_IDENTIFIER");
+  const char *comp_name = std::getenv("COMPUTERNAME");
+  std::string seed = dev.device_id;
+  if (proc_id != nullptr && *proc_id != '\0') {
+    seed += "|";
+    seed += proc_id;
+  }
+  if (comp_name != nullptr && *comp_name != '\0') {
+    seed += "|";
+    seed += comp_name;
+  }
+  return crypto::md5_hex(seed, false).substr(8, 16);
+}
+
+std::string derive_legacy_cookie_file_key() {
   const char *proc_id = std::getenv("PROCESS_IDENTIFIER");
   const char *comp_name = std::getenv("COMPUTERNAME");
   const std::string seed =
@@ -223,8 +233,6 @@ void CookieJar::init_defaults_unlocked() {
   cookies_.push_back({"NMTID", dev.nmtid, std::nullopt, {}, "/", false});
   cookies_.push_back({"WEVNSM", "1.0.0", std::nullopt, {}, "/", false});
   cookies_.push_back({"WNMCID", dev.wnmcid, std::nullopt, {}, "/", false});
-  cookies_.push_back(
-      {"MUSIC_A", std::string(kAnonymousToken), std::nullopt, {}, "/", false});
   cookies_.push_back({"os", "pc", std::nullopt, {}, "/", false});
 }
 
@@ -548,8 +556,15 @@ CookieJar::load_encrypted_file(const std::filesystem::path &file_path) {
     return make_error(Errc::IoFailure, "Cookie file is empty", target.string());
   }
   const std::string key = derive_cookie_file_key();
-  BMN_TRY_ASSIGN(const auto plain, crypto::weapi_aes_decrypt(cipher_text, key));
-  add_cookies(plain);
+  auto plain = crypto::weapi_aes_decrypt(cipher_text, key);
+  if (!plain) {
+    plain =
+        crypto::weapi_aes_decrypt(cipher_text, derive_legacy_cookie_file_key());
+  }
+  if (!plain) {
+    return plain.error();
+  }
+  add_cookies(*plain);
   return Result<void>::ok();
 }
 
