@@ -316,6 +316,10 @@ namespace SettingsScreen::detail {
                                                   {Player::Taste::Explore, "没听过的歌"}});
                                      },
                                      "漫游 推荐 口味 熟悉 探索 roam taste", DEVICE_W),
+                             Row::toggle(
+                                     "settings#playReport", "上报听歌记录", [] { return Player::playReport(); },
+                                     [](bool on) { Player::setPlayReport(on); },
+                                     "听歌 记录 上报 打卡 排行 历史 最近播放 report history"),
                      };
                  }},
                 {"playback.source", "音源",
@@ -361,7 +365,7 @@ namespace SettingsScreen::detail {
                                      "settings#localHijackReport", "播放本地文件时上报听歌记录",
                                      [] { return Player::localHijackReport(); },
                                      [](bool on) { Player::setLocalHijackReport(on); },
-                                     "本地 文件 听歌 记录 上报 打卡 排行 report"),
+                                     "本地 文件 听歌 记录 上报 打卡 排行 report", Player::playReport),
                      };
                  }},
         };

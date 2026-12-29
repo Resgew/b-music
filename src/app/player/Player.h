@@ -115,6 +115,8 @@ namespace Player {
     bool neteaseAudio();
     const std::string& likes();
 
+    bool playReport();
+    void setPlayReport(bool value);
     LocalHijackMode localHijackMode();
     void setLocalHijackMode(LocalHijackMode value);
     const char* localHijackModeName(LocalHijackMode value);

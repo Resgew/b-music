@@ -514,6 +514,7 @@ Result<HttpResponse> HttpClient::api_request(const ApiRequestOptions &options) {
   if (!options.os.empty() && cookie_jar_) {
     std::string cookie;
     bool replaced = false;
+    bool appver_replaced = false;
     const std::string stored = cookie_jar_->request_cookie_header(options.url);
     std::size_t start = 0;
     while (start <= stored.size()) {
@@ -523,6 +524,9 @@ Result<HttpResponse> HttpClient::api_request(const ApiRequestOptions &options) {
       if (part.starts_with("os=")) {
         part = "os=" + options.os;
         replaced = true;
+      } else if (part.starts_with("appver=") && !cfg.app_ver_full.empty()) {
+        part = "appver=" + cfg.app_ver_full;
+        appver_replaced = true;
       }
       if (!part.empty()) {
         cookie += cookie.empty() ? part : "; " + part;
@@ -534,6 +538,10 @@ Result<HttpResponse> HttpClient::api_request(const ApiRequestOptions &options) {
     }
     if (!replaced) {
       cookie += cookie.empty() ? "os=" + options.os : "; os=" + options.os;
+    }
+    if (!appver_replaced && !cfg.app_ver_full.empty()) {
+      cookie += cookie.empty() ? "appver=" + cfg.app_ver_full
+                               : "; appver=" + cfg.app_ver_full;
     }
     headers.emplace_back("Cookie", cookie);
     jar_cookies = false;

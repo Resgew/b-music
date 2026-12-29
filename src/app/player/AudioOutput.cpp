@@ -403,11 +403,12 @@ namespace AudioOutput {
             }
         }
 
-        int renderLane(MediaSession& session, Lane& lane, float* target, int frames, double rate) {
+        int renderLane(MediaSession& session, Lane& lane, float* target, int frames, double rate, bool countTime) {
             double before = lanePosition(session, lane, rate);
             double tempo = (lane.shaped ? tempoAt(lane.shape.tempo, before) : 1.0) * speed.load();
             int got = 0;
-            if (lane.stretch.active() || std::fabs(tempo - 1.0) > TEMPO_EPSILON) {
+            bool stretched = lane.stretch.active() || std::fabs(tempo - 1.0) > TEMPO_EPSILON;
+            if (stretched) {
                 got = lane.stretch.render(session, target, frames, tempo, (int) rate);
             } else {
                 got = session.pull(target, frames);
@@ -417,6 +418,9 @@ namespace AudioOutput {
             }
             if (lane.shaped) {
                 applyShape(lane, target, got, before, lanePosition(session, lane, rate), rate);
+            }
+            if (countTime) {
+                session.recordRendered(got, rate, stretched ? tempo : 1.0);
             }
             return got;
         }
@@ -437,7 +441,7 @@ namespace AudioOutput {
                 spare.resize((size_t) frames * 2);
             }
             double before = lanePosition(lead, leadLane, rate);
-            int produced = renderLane(lead, leadLane, out, frames, rate);
+            int produced = renderLane(lead, leadLane, out, frames, rate, true);
             double after = lanePosition(lead, leadLane, rate);
             if (incoming) {
                 int offset = incomingLive ? 0 : -1;
@@ -448,7 +452,7 @@ namespace AudioOutput {
                     offset = std::clamp((int) std::lround(share * produced), 0, frames);
                 }
                 if (offset >= 0 && offset < frames) {
-                    int extra = renderLane(*incoming, incomingLane, spare.data(), frames - offset, rate);
+                    int extra = renderLane(*incoming, incomingLane, spare.data(), frames - offset, rate, true);
                     for (int i = 0; i < extra * 2; i++) {
                         out[(size_t) offset * 2 + (size_t) i] += spare[(size_t) i];
                     }
@@ -456,7 +460,7 @@ namespace AudioOutput {
                 }
             }
             if (outgoing && !outgoingDone) {
-                int extra = renderLane(*outgoing, outgoingLane, spare.data(), frames, rate);
+                int extra = renderLane(*outgoing, outgoingLane, spare.data(), frames, rate, false);
                 for (int i = 0; i < extra * 2; i++) {
                     out[i] += spare[(size_t) i];
                 }
@@ -701,12 +705,16 @@ namespace AudioOutput {
                         stretchSeeks = session->seeks();
                     }
                     double pace = speed.load();
-                    if (mainStretch.active() || std::fabs(pace - 1.0) > TEMPO_EPSILON) {
+                    bool stretched = mainStretch.active() || std::fabs(pace - 1.0) > TEMPO_EPSILON;
+                    if (stretched) {
                         pulled = mainStretch.render(*session, samples, (int) frameCount, pace, (int) frameRate);
                     } else {
                         pulled = session->pull(samples, (int) frameCount);
                     }
                     mainLag = mainStretch.backlog() / frameRate;
+                    if (pulled > 0) {
+                        session->recordRendered(pulled, frameRate, stretched ? pace : 1.0);
+                    }
                 }
             }
             AudioPulse::feed(samples, (int) frameCount, (int) target->sampleRate);

@@ -1994,6 +1994,7 @@ Result<bool> CloudMusicClient::post_client_log(std::string_view logs_json) {
   opts.ua = UserAgentType::Client;
   opts.url = "https://clientlog.music.163.com/eapi/feedback/weblog";
   opts.os = "osx";
+  opts.encrypted_response = false;
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "post_client_log"));
   return j_int(doc, "code", -1) == 200;

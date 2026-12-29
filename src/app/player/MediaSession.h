@@ -22,6 +22,11 @@ public:
         std::vector<std::uint8_t> rgba;
     };
 
+    struct PlayedTime {
+        double realSeconds = 0.0;
+        double contentSeconds = 0.0;
+    };
+
     MediaSession(std::string url, std::int64_t size, int sampleRate, bool video, double start, bool analyse = true);
     ~MediaSession();
     MediaSession(const MediaSession&) = delete;
@@ -33,6 +38,8 @@ public:
     static void reap(bool wait);
 
     int pull(float* output, int frames);
+    void recordRendered(int outputFrames, double outputRate, double tempo = 1.0);
+    PlayedTime takePlayed();
     void setPaused(bool paused);
     bool paused() const;
     void seek(double seconds);
@@ -98,6 +105,8 @@ private:
     std::atomic<double> seekTarget{0.0};
     std::atomic<double> clockBase{0.0};
     std::atomic<std::int64_t> played{0};
+    std::atomic<std::uint64_t> renderedNs{0};
+    std::atomic<std::uint64_t> contentNs{0};
     std::atomic<double> length{0.0};
     double skipUntil = -1.0;
     std::thread worker;
