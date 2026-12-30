@@ -2,6 +2,7 @@
 #include "app/music/Account.h"
 #include "app/music/MusicApi.h"
 #include "app/player/AudioOutput.h"
+#include "app/player/EmotionPresets.h"
 #include "app/player/Player.h"
 #include "app/system/Config.h"
 #include "app/system/Notices.h"
@@ -19,7 +20,16 @@ namespace SoundEffects {
         using Clock = std::chrono::steady_clock;
         using Preset = b_music_base_ncm::audio::EffectPreset;
         using Permit = b_music_base_ncm::SoundEffectPermit;
+        using Material = b_music_base_ncm::MasterSoundMaterial;
         constexpr std::int64_t SMART = 200;
+        constexpr const char* DEFAULT_STYLE = "通透";
+        constexpr std::pair<Preference, const char*> PREFERENCE_KEYS[] = {{Preference::Bass, "bass"},
+                                                                         {Preference::Treble, "treble"},
+                                                                         {Preference::Vocal, "vocal"},
+                                                                         {Preference::Vibe, "vibe"},
+                                                                         {Preference::Live, "live"}};
+        constexpr const char* EMOTION_NAMES[] = {"默认", "狂欢", "热血", "活力", "欢快", "甜蜜", "自信", "浪漫",
+                                                 "放松", "治愈", "平静", "思念", "孤独", "悲伤", "苦情", "抑郁"};
         constexpr int SVIP = 15;
         constexpr std::chrono::seconds RETRY{60};
         constexpr std::chrono::hours RECHECK{6};
@@ -29,6 +39,13 @@ namespace SoundEffects {
             Item item;
             std::vector<std::uint8_t> data;
             std::shared_ptr<const Preset> preset;
+            Material material;
+            std::shared_ptr<const std::string> emotions;
+        };
+
+        struct Analysis {
+            Tuning tuning;
+            std::string parameters;
         };
 
         List effects;
@@ -43,17 +60,32 @@ namespace SoundEffects {
         Clock::time_point retryAt;
         Clock::time_point checkAt;
         std::vector<std::uint8_t> smartData;
-        std::int64_t smartSong = 0;
+        std::int64_t followedSong = -1;
+        Material material;
+        std::shared_ptr<const std::string> emotions;
+        Analysis analysis;
+        bool analyzed = false;
+        bool spatial = false;
+        std::vector<Preference> wishes;
 
         void save() {
-            Config::data()["soundEffect"] = {{"enabled", on}, {"id", chosen}, {"name", chosenName}};
+            auto keys = nlohmann::json::array();
+            for (const auto& [value, key] : PREFERENCE_KEYS) {
+                if (std::find(wishes.begin(), wishes.end(), value) != wishes.end()) {
+                    keys.push_back(key);
+                }
+            }
+            Config::data()["soundEffect"] = {
+                    {"enabled", on}, {"id", chosen}, {"name", chosenName}, {"preferences", keys}};
             Config::save();
         }
 
         void silence() {
             applied = 0;
             smartData.clear();
-            smartSong = 0;
+            followedSong = -1;
+            analysis = {};
+            analyzed = false;
             AudioOutput::setEffect(nullptr);
         }
 
@@ -76,6 +108,19 @@ namespace SoundEffects {
             Loaded out;
             BMN_TRY_ASSIGN(out.permit, client.check_sound_effect(id));
             if (!out.permit.can_use) {
+                return out;
+            }
+            if (id == MASTER || id == EMOTION) {
+                out.item.id = id;
+                out.item.name = id == MASTER ? MASTER_NAME : EMOTION_NAME;
+                if (id == MASTER) {
+                    BMN_TRY_ASSIGN(out.material, client.get_master_sound_material());
+                } else if (out.emotions = EmotionPresets::load(); !out.emotions) {
+                    return out;
+                }
+                if (byUser) {
+                    (void) client.register_sound_effect_use(id);
+                }
                 return out;
             }
             if (item.link.empty()) {
@@ -131,8 +176,23 @@ namespace SoundEffects {
                             }
                             return;
                         }
+                        if (id == EMOTION && !result->emotions) {
+                            std::string text = EmotionPresets::installed()
+                                    ? "网易云音乐客户端里没有情绪调音师的数据，请更新客户端"
+                                    : "使用情绪调音师需要先安装网易云音乐客户端";
+                            if (!byUser) {
+                                on = false;
+                                silence();
+                                save();
+                                text += "，音效已关闭";
+                            }
+                            Notices::add(Notices::Kind::Failed, text, 5000);
+                            return;
+                        }
                         silence();
                         applied = id;
+                        material = std::move(result->material);
+                        emotions = std::move(result->emotions);
                         checkAt = Clock::now() + RECHECK;
                         smartData = std::move(result->data);
                         if (result->preset) {
@@ -157,13 +217,125 @@ namespace SoundEffects {
                     });
         }
 
+        MusicApi::Result<Analysis> analyze(MusicApi::Client& client, std::int64_t kind, std::int64_t id) {
+            Analysis out;
+            if (kind == EMOTION) {
+                BMN_TRY_ASSIGN(out.parameters, client.get_emotion_features(id));
+                return out;
+            }
+            BMN_TRY_ASSIGN(const auto effect, client.get_master_sound_effect(id));
+            if (effect.link.empty()) {
+                return out;
+            }
+            BMN_TRY_ASSIGN(const auto data, client.download_sound_effect(effect));
+            BMN_TRY_ASSIGN(const auto file, b_music_base_ncm::audio::decode_effect_file(data));
+            if (file.kind != b_music_base_ncm::audio::EffectFileKind::Parameters) {
+                return out;
+            }
+            out.tuning.style = effect.name;
+            out.tuning.brief = effect.brief;
+            out.parameters.assign(file.data.begin(), file.data.end());
+            return out;
+        }
+
+        void install(const std::string& parameters) {
+            if (auto preset = b_music_base_ncm::audio::parse_effect_parameters(parameters)) {
+                AudioOutput::setEffect(std::make_shared<const Preset>(std::move(*preset)));
+            } else {
+                AudioOutput::setEffect(nullptr);
+            }
+        }
+
+        void applyEmotion() {
+            analysis.tuning.emotion = -1;
+            analysis.tuning.style.clear();
+            if (analysis.parameters.empty() || !emotions) {
+                AudioOutput::setEffect(nullptr);
+                return;
+            }
+            auto effect =
+                    b_music_base_ncm::audio::compose_emotion_effect(analysis.parameters, *emotions, spatial);
+            if (!effect) {
+                AudioOutput::setEffect(nullptr);
+                return;
+            }
+            analysis.tuning.emotion = effect->emotion;
+            analysis.tuning.style = EMOTION_NAMES[effect->emotion];
+            install(effect->parameters);
+        }
+
+        void applyMaster() {
+            namespace audio = b_music_base_ncm::audio;
+            auto compose = [] {
+                return audio::compose_master_effect(analysis.parameters, material.base, material.options, wishes,
+                                                    spatial);
+            };
+            auto merged = compose();
+            if (!merged) {
+                analysis.parameters.clear();
+                analysis.tuning.style = DEFAULT_STYLE;
+                analysis.tuning.brief.clear();
+                merged = compose();
+            }
+            if (merged) {
+                install(*merged);
+            }
+        }
+
+        void applyAnalysis() {
+            if (applied == EMOTION) {
+                applyEmotion();
+            } else {
+                applyMaster();
+            }
+        }
+
+        void analysisReady(std::int64_t id, Analysis value) {
+            analysis = std::move(value);
+            analysis.tuning.song = id;
+            if (applied == MASTER && analysis.parameters.empty()) {
+                analysis.tuning.style = DEFAULT_STYLE;
+            }
+            analyzed = true;
+            applyAnalysis();
+        }
+
+        void followAnalysis() {
+            const MusicSearch::Song* song = Player::current();
+            std::int64_t id = song != nullptr && song->id > 0 ? song->id : 0;
+            bool surround = Player::level() == "sky";
+            bool changed = surround != spatial;
+            spatial = surround;
+            if (id == followedSong) {
+                if (changed && analyzed) {
+                    applyAnalysis();
+                }
+                return;
+            }
+            followedSong = id;
+            analysis = {};
+            analyzed = false;
+            if (id == 0) {
+                analysisReady(id, {});
+                return;
+            }
+            MusicApi::request<Analysis>(
+                    [id, kind = applied](MusicApi::Client& client) { return analyze(client, kind, id); },
+                    [id, kind = applied, ticket = serial](MusicApi::Result<Analysis> result) {
+                        if (ticket != serial || applied != kind || id != followedSong) {
+                            return;
+                        }
+                        analysisReady(id, result ? std::move(*result) : Analysis{});
+                    });
+        }
+
         void followSong() {
             const MusicSearch::Song* song = Player::current();
             std::int64_t id = song != nullptr && song->id > 0 ? song->id : 0;
-            if (id == smartSong) {
+            if (id == followedSong) {
                 return;
             }
-            smartSong = id;
+            followedSong = id;
             if (id == 0) {
                 AudioOutput::setEffect(nullptr);
                 return;
@@ -177,7 +349,7 @@ namespace SoundEffects {
                         return b_music_base_ncm::audio::load_effect_preset(data, key);
                     },
                     [id, ticket = serial](MusicApi::Result<Preset> result) {
-                        if (ticket != serial || applied != SMART || id != smartSong) {
+                        if (ticket != serial || applied != SMART || id != followedSong) {
                             return;
                         }
                         AudioOutput::setEffect(result ? std::make_shared<const Preset>(std::move(*result)) : nullptr);
@@ -237,6 +409,22 @@ namespace SoundEffects {
         activate(id, true);
     }
 
+    const Tuning& tuning() {
+        return analysis.tuning;
+    }
+
+    const std::vector<Preference>& preferences() {
+        return wishes;
+    }
+
+    void setPreferences(std::vector<Preference> values) {
+        wishes = std::move(values);
+        save();
+        if (applied == MASTER && analyzed) {
+            applyMaster();
+        }
+    }
+
     void setEnabled(bool value) {
         if (value) {
             if (!on) {
@@ -256,6 +444,7 @@ namespace SoundEffects {
         on = false;
         chosen = 0;
         chosenName.clear();
+        wishes.clear();
         const auto& data = Config::data();
         auto item = data.find("soundEffect");
         if (item == data.end() || !item->is_object()) {
@@ -267,6 +456,15 @@ namespace SoundEffects {
         chosen = id != item->end() && id->is_number_integer() ? id->get<std::int64_t>() : 0;
         chosenName = name != item->end() && name->is_string() ? name->get<std::string>() : std::string();
         on = chosen > 0 && state != item->end() && *state == true;
+        auto keys = item->find("preferences");
+        if (keys == item->end() || !keys->is_array()) {
+            return;
+        }
+        for (const auto& [value, key] : PREFERENCE_KEYS) {
+            if (std::find(keys->begin(), keys->end(), key) != keys->end()) {
+                wishes.push_back(value);
+            }
+        }
     }
 
     void poll() {
@@ -297,6 +495,8 @@ namespace SoundEffects {
         }
         if (applied == SMART) {
             followSong();
+        } else if (applied == MASTER || applied == EMOTION) {
+            followAnalysis();
         }
     }
 }

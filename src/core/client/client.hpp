@@ -150,6 +150,9 @@ public:
   Result<std::vector<std::uint8_t>>
   download_sound_effect(const SoundEffectInfo &effect);
   Result<std::string> get_smart_sound_key(std::int64_t song_id);
+  Result<SoundEffectInfo> get_master_sound_effect(std::int64_t song_id);
+  Result<MasterSoundMaterial> get_master_sound_material();
+  Result<std::string> get_emotion_features(std::int64_t song_id);
   Result<SongWikiSummary> get_song_wiki_summary(std::int64_t song_id);
   Result<SongRedCount> get_song_red_count(std::int64_t song_id);
 

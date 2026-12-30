@@ -242,7 +242,7 @@ namespace CoverCache {
         if (stop.stop_requested() || (!source.starts_with("https://") && !source.starts_with("http://"))) {
             return {};
         }
-        auto url = pixels > 0 ? sized(source, pixels, tall) : canonical(source);
+        auto url = pixels < 0 ? source : pixels > 0 ? sized(source, pixels, tall) : canonical(source);
         std::promise<Result> promise;
         std::shared_future<Result> pending;
         {

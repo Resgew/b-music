@@ -191,10 +191,48 @@ namespace {
         std::vector<float> weights;
     };
 
-    std::vector<Tap> taps(int from, int to) {
+    float lanczos(float distance) {
+        constexpr float PI = 3.14159265f;
+        constexpr float LOBES = 3.0f;
+        if (distance < 0.0001f) {
+            return 1.0f;
+        }
+        if (distance >= LOBES) {
+            return 0.0f;
+        }
+        float angle = PI * distance;
+        return LOBES * std::sin(angle) * std::sin(angle / LOBES) / (angle * angle);
+    }
+
+    void sharpen(Pixels& image) {
+        constexpr float AMOUNT = 0.8f;
+        constexpr int KERNEL[] = {1, 2, 1};
+        const std::vector<unsigned char> source = image.rgba;
+        for (int y = 0; y < image.height; y++) {
+            for (int x = 0; x < image.width; x++) {
+                size_t at = ((size_t) y * image.width + x) * 4;
+                for (int c = 0; c < 3; c++) {
+                    int sum = 0;
+                    for (int dy = -1; dy <= 1; dy++) {
+                        for (int dx = -1; dx <= 1; dx++) {
+                            int nx = std::clamp(x + dx, 0, image.width - 1);
+                            int ny = std::clamp(y + dy, 0, image.height - 1);
+                            sum += source[((size_t) ny * image.width + nx) * 4 + c] * KERNEL[dx + 1] * KERNEL[dy + 1];
+                        }
+                    }
+                    float value = source[at + c];
+                    value += (value - (float) sum / 16.0f) * AMOUNT;
+                    image.rgba[at + c] = (unsigned char) std::lround(std::clamp(value, 0.0f, 255.0f));
+                }
+            }
+        }
+    }
+
+    std::vector<Tap> taps(int from, int to, bool crisp) {
         std::vector<Tap> out((size_t) to);
         float scale = (float) from / (float) to;
-        float radius = std::max(1.0f, scale);
+        float spread = std::max(1.0f, scale);
+        float radius = crisp ? spread * 3.0f : spread;
         for (int i = 0; i < to; i++) {
             float center = (i + 0.5f) * scale;
             int first = std::max(0, (int) std::floor(center - radius));
@@ -203,7 +241,8 @@ namespace {
             tap.first = first;
             float total = 0.0f;
             for (int k = first; k <= last; k++) {
-                float weight = std::max(0.0f, 1.0f - std::fabs((k + 0.5f - center) / radius));
+                float distance = std::fabs(k + 0.5f - center) / spread;
+                float weight = crisp ? lanczos(distance) : std::max(0.0f, 1.0f - distance);
                 tap.weights.push_back(weight);
                 total += weight;
             }
@@ -220,7 +259,8 @@ namespace {
     }
 }
 
-Pixels Pixels::resized(const Pixels& source, int x, int y, int w, int h, int width, int height) {
+Pixels Pixels::resized(const Pixels& source, int x, int y, int w, int h, int width, int height,
+                       bool crisp) {
     Pixels out;
     x = std::clamp(x, 0, source.width);
     y = std::clamp(y, 0, source.height);
@@ -242,8 +282,8 @@ Pixels Pixels::resized(const Pixels& source, int x, int y, int w, int h, int wid
             to[3] = in[3];
         }
     }
-    std::vector<Tap> across = taps(w, width);
-    std::vector<Tap> down = taps(h, height);
+    std::vector<Tap> across = taps(w, width, crisp);
+    std::vector<Tap> down = taps(h, height, crisp);
     std::vector<float> rows((size_t) width * h * 4);
     for (int row = 0; row < h; row++) {
         const float* in = premultiplied.data() + (size_t) row * w * 4;
@@ -281,6 +321,9 @@ Pixels Pixels::resized(const Pixels& source, int x, int y, int w, int h, int wid
             }
             to[3] = (unsigned char) std::lround(alpha);
         }
+    }
+    if (crisp && width > w) {
+        sharpen(out);
     }
     return out;
 }

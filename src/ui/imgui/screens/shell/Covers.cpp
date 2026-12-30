@@ -38,6 +38,7 @@ namespace Covers {
             std::array<uint32_t, 4> colors{};
             CoverPalette::Colors palette{};
             bool ambient = false;
+            bool original = false;
             int tall = 0;
             std::vector<uint32_t> extra;
         };
@@ -108,7 +109,7 @@ namespace Covers {
             return bestId;
         }
 
-        std::shared_ptr<Pixels> shrink(const std::shared_ptr<const Pixels>& decoded, int pixels, int tall) {
+        std::shared_ptr<Pixels> shrink(const std::shared_ptr<const Pixels>& decoded, int pixels, int tall, bool crisp) {
             if (!decoded || decoded->width <= 0 || decoded->height <= 0) {
                 return nullptr;
             }
@@ -121,7 +122,7 @@ namespace Covers {
             }
             int x = (decoded->width - cropW) / 2;
             int y = (decoded->height - cropH) / 2;
-            auto out = std::make_shared<Pixels>(Pixels::resized(*decoded, x, y, cropW, cropH, pixels, outH));
+            auto out = std::make_shared<Pixels>(Pixels::resized(*decoded, x, y, cropW, cropH, pixels, outH, crisp));
             return out->rgba.empty() ? nullptr : out;
         }
 
@@ -270,19 +271,21 @@ namespace Covers {
             int pixels = found->second.pixels;
             int tall = found->second.tall;
             bool ambient = found->second.ambient;
+            bool original = found->second.original;
             tasks->run(
-                    [key, url, pixels, tall, ambient](std::stop_token stop) -> AsyncTasks::Continuation {
+                    [key, url, pixels, tall, ambient, original](std::stop_token stop) -> AsyncTasks::Continuation {
                         std::vector<std::shared_ptr<Pixels>> images;
                         uint32_t tint = 0;
                         std::array<uint32_t, 4> colors{};
                         CoverPalette::Colors palette{};
-                        if (auto source = CoverCache::load(url, stop, pixels, tall)) {
+                        if (auto source = CoverCache::load(url, stop, original ? -1 : pixels, tall)) {
                             if (ambient) {
                                 images = ambientImages(source->pixels, colors);
                                 if (!images.empty()) {
                                     palette = CoverPalette::extract(*images.front());
                                 }
-                            } else if (std::shared_ptr<Pixels> image = shrink(source->pixels, pixels, tall)) {
+                            } else if (std::shared_ptr<Pixels> image =
+                                               shrink(source->pixels, pixels, tall, original)) {
                                 images.push_back(image);
                             }
                             if (!images.empty()) {
@@ -376,6 +379,29 @@ namespace Covers {
         }
         touch(key, found->second);
         return found->second.state == State::Ready ? found->second.id : fallbackTexture(url, true, bucketW);
+    }
+
+    uint32_t original(const std::string& url, int width, int height) {
+        if (url.empty() || width <= 0 || height <= 0) {
+            return 0;
+        }
+        std::string key = "original" + std::to_string(width) + "x" + std::to_string(height) + "#" + url;
+        auto found = entries.find(key);
+        if (found == entries.end()) {
+            Entry entry;
+            entry.url = url;
+            entry.pixels = width;
+            entry.tall = height;
+            entry.original = true;
+            entry.used = ++clock;
+            entry.seen = frame;
+            entries.emplace(key, std::move(entry));
+            indexKey(url, key);
+            queue.push_back(key);
+            return fallbackTexture(url, true, width);
+        }
+        touch(key, found->second);
+        return found->second.state == State::Ready ? found->second.id : fallbackTexture(url, true, width);
     }
 
     bool ready(const std::string& source, int pixels) {

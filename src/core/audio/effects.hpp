@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -112,6 +113,22 @@ struct EffectPreset {
   std::optional<double> rotation_seconds;
 };
 
+enum class MasterPreference { Bass, Treble, Vocal, Vibe, Live };
+
+struct EmotionEffect {
+  int emotion = 0;
+  std::string parameters;
+};
+
+Result<std::string>
+compose_master_effect(std::string_view song_json, std::string_view base_json,
+                      std::string_view options_json,
+                      std::span<const MasterPreference> preferences,
+                      bool spatial);
+Result<std::string> extract_emotion_presets(std::string_view script);
+Result<EmotionEffect> compose_emotion_effect(std::string_view song_json,
+                                             std::string_view presets_json,
+                                             bool spatial);
 Result<EffectFile> decode_effect_file(std::span<const std::uint8_t> data);
 Result<EffectPreset> parse_effect_parameters(std::string_view json,
                                              std::string_view style = {});

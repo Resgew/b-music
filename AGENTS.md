@@ -47,6 +47,8 @@ flowchart TD
 | `src/core/audio/fingerprint.cpp` | 听歌识曲音频指纹：8 kHz 单声道 PCM 经 Hamming 窗 + KISS FFT 对数谱峰值提取，序列化后 Zlib 压缩 + AES-128-ECB 加密 + Base64，与网易云 `afp.wasm` 输出逐字节一致 |
 | `src/core/audio/effects.cpp` | 网易云音效：解析 `.ncae` 文件（参数 JSON 或脉冲响应 WAV），按压缩、均衡、卷积、立体声增强、混响、延迟、旋转、限幅的顺序处理双声道音频；没有 `aev2` 外层的文件只读 `eq`、`bt`、`se`、`rvb`、`rotate`，与原版一致。仓库不放任何音效文件，运行时按当前账号的权益下载 |
 | `src/core/audio/head_response.hpp` | 旋转音效用的头部响应数据，来自 MIT KEMAR 公开测量，由脚本生成，不要手改 |
+| `src/core/audio/master_effect.cpp` | AI调音大师：把歌曲自己的音效参数、“通透”底子和用户偏好合成一份参数，照网易云 `compose-effect.js` 重写。底子和偏好参数由 `get_master_sound_material` 从官方地址下载，不要写进代码 |
+| `src/core/audio/emotion_effect.cpp` | 情绪调音师：按歌曲标签或音频特征判断情绪，再按曲风选模板。模板由 `src/app/player/EmotionPresets.cpp` 从本机网易云客户端的 `package/orpheus.ntpk` 读取（`extract_emotion_presets` 解析其中的 JS），不要写进仓库；没装客户端时横幅隐藏 |
 | `src/core/audio/automix.cpp` | 智能过渡（AutoMix）过渡方案计算：照网易云混合页 JS（webpack 模块 1366 `automixEffect`，非 App 内分支）逐项重写，按曲风、节奏、人声、氛围、伴奏、静音依次选策略，输出两首歌的音量曲线、高低通截止频率曲线、A 的变速曲线和 B 的起播点；非 MSVC 编译需 `-ffp-contract=off` 才与原版逐项一致 |
 | `src/core/crypto/ncm_crypto.cpp` | 网易云三大协议（`WEAPI`、`EAPI`、`XEAPI`）、公钥验签、`Watchman` 反作弊令牌、匿名登录 `deviceId` 编码 |
 | `src/core/cookie/cookie_jar.cpp` | 线程安全多路径 `CookieJar`（支持同 Cookie 名不同 `Path` 精确路由）及 `.yklcook` 加密持久化 |

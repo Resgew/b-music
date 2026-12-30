@@ -1,5 +1,6 @@
 #include "json_helpers.hpp"
 
+#include <core/audio/effects.hpp>
 #include <core/audio/fingerprint.hpp>
 #include <core/client/client.hpp>
 #include <core/crypto/crypto.hpp>
@@ -2676,6 +2677,84 @@ CloudMusicClient::get_smart_sound_key(std::int64_t song_id) {
   }
   if (doc.contains("data") && doc["data"].is_object()) {
     return j_str(doc["data"], "soundKey");
+  }
+  return std::string{};
+}
+
+Result<SoundEffectInfo>
+CloudMusicClient::get_master_sound_effect(std::int64_t song_id) {
+  nlohmann::json data;
+  data["songIds"] = nlohmann::json::array({song_id});
+  const auto opts = make_endpoint_options(
+      "/api/vip-rights/svip/sound/effect/get", data.dump(), default_crypto_);
+  BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
+  BMN_TRY_ASSIGN(const auto doc,
+                 parse_response_json(resp, "get_master_sound_effect"));
+  const int code = j_int(doc, "code", -1);
+  if (code != 200) {
+    return make_error(Errc::ApiError,
+                      j_str(doc, "message", "Master sound request failed"),
+                      resp.body, code);
+  }
+  SoundEffectInfo out{};
+  out.id = song_id;
+  if (doc.contains("data") && doc["data"].is_array() && !doc["data"].empty()) {
+    const auto &item = doc["data"][0];
+    out.name = j_str(item, "baseName");
+    out.brief = j_str(item, "shortText");
+    out.description = j_str(item, "longText");
+    if (item.is_object() && item.contains("effect")) {
+      out.link = j_str(item["effect"], "url");
+      out.md5 = j_str(item["effect"], "md5");
+    }
+  }
+  return out;
+}
+
+Result<MasterSoundMaterial> CloudMusicClient::get_master_sound_material() {
+  const auto load = [this](const char *link,
+                           const char *md5) -> Result<std::string> {
+    SoundEffectInfo file{};
+    file.link = link;
+    file.md5 = md5;
+    BMN_TRY_ASSIGN(const auto data, download_sound_effect(file));
+    BMN_TRY_ASSIGN(const auto decoded, audio::decode_effect_file(data));
+    return std::string(decoded.data.begin(), decoded.data.end());
+  };
+  MasterSoundMaterial out{};
+  BMN_TRY_ASSIGN(
+      out.base,
+      load("https://d2.music.126.net/dmusic/obj/w5zCg8OAw6HDjzjDgMK_/"
+           "62585077490/d304/ad18/501b/a94beb00c4a298aafb55d76cce1f491b.data"
+           "?download=effect_master_ncae_20250915",
+           "a94beb00c4a298aafb55d76cce1f491b"));
+  BMN_TRY_ASSIGN(
+      out.options,
+      load("https://d2.music.126.net/dmusic/obj/w5zCg8OAw6HDjzjDgMK_/"
+           "62316193532/981d/97b6/8e40/d79417b1e6a0c01144b874dfd87359fa.data"
+           "?download=effect_diy_ncae",
+           "d79417b1e6a0c01144b874dfd87359fa"));
+  return out;
+}
+
+Result<std::string>
+CloudMusicClient::get_emotion_features(std::int64_t song_id) {
+  nlohmann::json data;
+  data["songIds"] = nlohmann::json::array({song_id});
+  const auto opts = make_endpoint_options(
+      "/api/vip-rights/emotion/audio/effect/get", data.dump(), default_crypto_);
+  BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
+  BMN_TRY_ASSIGN(const auto doc,
+                 parse_response_json(resp, "get_emotion_features"));
+  const int code = j_int(doc, "code", -1);
+  if (code != 200) {
+    return make_error(Errc::ApiError,
+                      j_str(doc, "message", "Emotion sound request failed"),
+                      resp.body, code);
+  }
+  if (doc.contains("data") && doc["data"].is_array() && !doc["data"].empty() &&
+      doc["data"][0].is_object()) {
+    return doc["data"][0].dump();
   }
   return std::string{};
 }

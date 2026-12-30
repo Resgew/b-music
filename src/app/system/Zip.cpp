@@ -66,12 +66,14 @@ std::optional<ZipReader> ZipReader::open(const std::filesystem::path& path) {
     std::uint16_t count = u16(record + 10);
     std::uint32_t directorySize = u32(record + 12);
     std::uint32_t directoryOffset = u32(record + 16);
+    std::uint64_t recordOffset = length - tail + (std::uint64_t) (record - buffer.data());
     if (count == 0xFFFF || directorySize == WIDE || directoryOffset == WIDE ||
-        (std::uint64_t) directoryOffset + directorySize > length) {
+        (std::uint64_t) directoryOffset + directorySize > recordOffset) {
         return std::nullopt;
     }
+    std::uint64_t prefix = recordOffset - directorySize - directoryOffset;
     std::vector<unsigned char> directory(directorySize);
-    if (directorySize > 0 && !readAt(in, directoryOffset, directory.data(), directorySize)) {
+    if (directorySize > 0 && !readAt(in, prefix + directoryOffset, directory.data(), directorySize)) {
         return std::nullopt;
     }
     ZipReader reader;
@@ -98,6 +100,7 @@ std::optional<ZipReader> ZipReader::open(const std::filesystem::path& path) {
         if (item.entry.compressedSize == WIDE || item.entry.size == WIDE || item.offset == WIDE) {
             return std::nullopt;
         }
+        item.offset += prefix;
         item.entry.name.assign((const char*) header + CENTRAL_SIZE, nameLength);
         item.entry.directory = !item.entry.name.empty() && item.entry.name.back() == '/';
         reader.items.push_back(std::move(item));

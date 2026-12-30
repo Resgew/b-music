@@ -621,6 +621,11 @@ struct SoundEffectInfo {
   bool can_use = false;
 };
 
+struct MasterSoundMaterial {
+  std::string base;
+  std::string options;
+};
+
 struct SoundEffectPermit {
   int vip_type = 0;
   int use_type = 0;

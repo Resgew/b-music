@@ -14,6 +14,7 @@
 #include "ui/imgui/panel/UiTheme.h"
 #include "ui/imgui/panel/UiWidgets.h"
 #include "ui/imgui/screens/music/MusicRows.h"
+#include "ui/imgui/screens/settings/EffectBanners.h"
 #include "ui/imgui/screens/shell/Covers.h"
 #include "ui/imgui/screens/shell/Dialog.h"
 #include "ui/imgui/screens/shell/Page.h"
@@ -203,7 +204,7 @@ namespace EqualizerDialog {
                 if (!opened || !NewUi::rawHit(areaX, areaY, areaW, areaH)) {
                     return false;
                 }
-                if (tab == Effects && UiOverlays::top() == this) {
+                if (tab == Effects && !EffectBanners::editing() && UiOverlays::top() == this) {
                     scrollTarget = std::clamp(scrollTarget - (float) amount * WHEEL_STEP, 0.0f, scrollMax);
                 }
                 return true;
@@ -361,7 +362,9 @@ namespace EqualizerDialog {
             std::vector<Place> places;
             std::vector<Title> titles;
             float width = right - left;
-            float cursor = SECTION_PAD;
+            titles.push_back({"SVIP 尊享音效", SECTION_PAD});
+            float bannerY = SECTION_PAD + SECTION_H + SECTION_GAP;
+            float cursor = bannerY + EffectBanners::HEIGHT + SECTION_PAD;
             float cellW = (width - CARD_GAP * (float) (COLUMNS - 1)) / (float) COLUMNS;
             float halfW = (width - CARD_GAP) * 0.5f;
             for (bool featured : {true, false}) {
@@ -401,6 +404,7 @@ namespace EqualizerDialog {
                 UiRender::textLine(title.text, left, shift + title.y, SECTION_H, UiTheme::textMuted(), UiFont::MEDIUM,
                                    UiWidgets::TEXT_CONTROL);
             }
+            if (float y = shift + bannerY; y + EffectBanners::HEIGHT > top) EffectBanners::draw(left, y, width, inside);
             for (size_t i = 0; i < places.size(); ++i) {
                 const auto& place = places[i];
                 float y = shift + place.y;
@@ -491,9 +495,14 @@ namespace EqualizerDialog {
         }
 
         void body(float x, float y, float w, float h) {
-            header(x, y, w);
+            bool editing = tab == Effects && EffectBanners::editing();
+            if (!editing) header(x, y, w);
             if (Page::iconButton("eq#close", Icon::CLOSE, "关闭", x + w - 42.0f, y + 13.0f)) {
                 UiOverlays::close(&layer);
+                return;
+            }
+            if (editing) {
+                EffectBanners::editor(x, y, w, h);
                 return;
             }
             float left = x + Dialog::PAD;
@@ -515,8 +524,9 @@ namespace EqualizerDialog {
                 NewUi::clickConsumed = true;
             }
             if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-                if (UiOverlays::top() == this) UiOverlays::close(this);
-                else UiOverlays::closeAbove(this);
+                if (UiOverlays::top() != this) UiOverlays::closeAbove(this);
+                else if (tab == Effects && EffectBanners::editing()) EffectBanners::closeEditor();
+                else UiOverlays::close(this);
                 if (!opened) return;
             }
             float open = UiState::motionFrom("eq#open", 1.0f, 12.0f, 0.0f);
@@ -551,6 +561,7 @@ namespace EqualizerDialog {
         layer.bottom = bottom;
         layer.opened = true;
         UiState::put("eq#open", 0.f);
+        EffectBanners::reset();
         name = library().saved.contains(library().selected) ? library().selected : "";
         deleting = false;
         dragging = -1;
