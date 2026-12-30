@@ -259,7 +259,7 @@ namespace MiniBar {
                         MiniPlayer::leave();
                         LoginDialog::open();
                     } else {
-                        Library::like(song->id, !liked, song->name);
+                        Library::like(song->id, !liked);
                     }
                 }
             } else {

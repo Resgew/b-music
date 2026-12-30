@@ -452,7 +452,7 @@ namespace TaskbarControls {
             case ID_LIKE: {
                 const auto* song = MediaControls::playback().song;
                 if (song != nullptr && song->id > 0 && Account::signedIn()) {
-                    Library::like(song->id, !Library::likes(song->id), song->name);
+                    Library::like(song->id, !Library::likes(song->id));
                 }
                 break;
             }

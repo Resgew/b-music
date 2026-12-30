@@ -332,6 +332,7 @@ namespace NewUi {
                        float bottom, float minWidth = 160.0f);
     void closeMenu();
     void menuLayer();
+    void paintMenu(float open, float pivotX, float pivotY, const std::function<void()>& paint);
 
     void openLink(const std::string& url);
     void markDoc(const std::string& target, const std::string& text, float anchorX, float rowY);

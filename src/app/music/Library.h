@@ -20,7 +20,7 @@ namespace Library {
     bool likes(std::int64_t song);
     std::int64_t sample();
     void likeMany(const std::vector<std::int64_t>& songs, bool on);
-    void like(std::int64_t song, bool on, const std::string& name = std::string());
+    void like(std::int64_t song, bool on);
     bool owns(std::int64_t playlist);
     bool subscribes(std::int64_t playlist);
     void subscribe(const Playlist& playlist, bool on);

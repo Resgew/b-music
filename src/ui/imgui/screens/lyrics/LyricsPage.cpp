@@ -8,6 +8,7 @@
 #include "app/player/AudioPulse.h"
 #include "app/player/Player.h"
 #include "app/system/Config.h"
+#include "app/system/Json.h"
 #include "app/system/Notices.h"
 #include "app/system/Platform.h"
 #include "app/system/Text.h"
@@ -195,8 +196,32 @@ namespace LyricsPage {
         int coverPreviousPixels = 0;
         float coverMix = 1.0f;
         float heartHold = -1.0f;
+        int remainingTimeState = -1;
         TitleSelection detailsTitle;
         TitleSelection dockTitle;
+
+        bool showRemainingTime() {
+            if (remainingTimeState < 0) {
+                remainingTimeState = Json::boolean(Config::data(), "lyricRemainingTime", false) ? 1 : 0;
+            }
+            return remainingTimeState == 1;
+        }
+
+        void setShowRemainingTime(bool on) {
+            remainingTimeState = on ? 1 : 0;
+            Config::data()["lyricRemainingTime"] = on;
+            Config::save();
+        }
+
+        std::string rightClock(double shownTime, double duration, bool remaining) {
+            if (!remaining) {
+                return PlayerBar::clock(duration);
+            }
+            long long totalSec = duration > 0.0 ? (long long) std::floor(duration) : 0;
+            long long elapsedSec = shownTime > 0.0 ? (long long) std::floor(shownTime) : 0;
+            long long remainSec = std::max(0LL, totalSec - elapsedSec);
+            return "-" + PlayerBar::clock((double) remainSec);
+        }
 
         uint32_t white(float alpha) {
             int a = (int) std::lround(std::clamp(alpha, 0.0f, 1.0f) * 255.0f);
@@ -590,17 +615,52 @@ namespace LyricsPage {
             if (hovered && NewUi::rightClick) {
                 NewUi::rightClick = false;
             }
-            double shownTime = seekDrag.active ? seekDrag.value * duration : position;
+            bool previewing = seekDrag.active || released || (hovered && !NewUi::mouseDown);
+            double shownTime = position;
+            if (seekDrag.active || released) {
+                shownTime = seekDrag.value * duration;
+            } else if (hovered && !NewUi::mouseDown) {
+                shownTime = std::clamp((NewUi::mouseX - x) / std::max(w, 1.0f), 0.0f, 1.0f) * duration;
+            }
+            float previewLit = UiState::motion("lyrics#seekPreview", previewing ? 1.0f : 0.0f, 16.0f);
             std::string elapsed = PlayerBar::clock(shownTime);
-            std::string total = PlayerBar::clock(duration);
+            bool remaining = showRemainingTime();
+            std::string rightText = rightClock(shownTime, duration, remaining);
             float timeY = y + TRACK + 6.0f;
-            UiRender::textLine(elapsed, x, timeY, 16.0f, white(0.55f), UiFont::MEDIUM, TIME_SIZE);
-            float totalW = UiFont::width(total, UiFont::MEDIUM, TIME_SIZE);
-            UiRender::textLine(total, x + w - totalW, timeY, 16.0f, white(0.55f), UiFont::MEDIUM, TIME_SIZE);
+            float elapsedW = UiFont::width(elapsed, UiFont::MEDIUM, TIME_SIZE);
+            UiRender::textLine(elapsed, x, timeY, 16.0f, white(0.55f + 0.35f * previewLit), UiFont::MEDIUM, TIME_SIZE);
+            float rightW = UiFont::width(rightText, UiFont::MEDIUM, TIME_SIZE);
+            float rightX = x + w - rightW;
+            float timeHitY = std::max(timeY, hitY + TRACK_HIT);
+            float timeHitH = timeY + 16.0f - timeHitY + 2.0f;
+            float timeHitX = rightX - 4.0f;
+            float timeHitW = rightW + 8.0f;
+            bool timeUsable = !blocked && !seekDrag.active && !released;
+            bool timeHovered = timeUsable && NewUi::hit(timeHitX, timeHitY, timeHitW, timeHitH);
+            if (timeUsable && NewUi::click(timeHitX, timeHitY, timeHitW, timeHitH)) {
+                remaining = !remaining;
+                setShowRemainingTime(remaining);
+                UiSound::request(UiSound::TICK);
+                rightText = rightClock(shownTime, duration, remaining);
+                rightW = UiFont::width(rightText, UiFont::MEDIUM, TIME_SIZE);
+                rightX = x + w - rightW;
+                timeHitX = rightX - 4.0f;
+                timeHitW = rightW + 8.0f;
+            }
+            float timeLit = UiState::motion("lyrics#remaining", timeHovered ? 1.0f : 0.0f, 18.0f);
+            float rightLit = remaining ? std::max(timeLit, previewLit) : timeLit;
+            UiRender::textLine(rightText, rightX, timeY, 16.0f, white(0.55f + 0.35f * rightLit), UiFont::MEDIUM,
+                               TIME_SIZE);
+            if (timeHovered) {
+                UiCursor::hand();
+                if (NewUi::rightClick) {
+                    NewUi::rightClick = false;
+                }
+            }
             if (released) {
                 Player::seek(seekDrag.value * duration);
             }
-            return {x + UiFont::width(elapsed, UiFont::MEDIUM, TIME_SIZE), x + w - totalW, hitY + TRACK_HIT};
+            return {x + elapsedW, rightX, hitY + TRACK_HIT};
         }
 
         void heart(const MusicSearch::Song& song, float cx, float cy, bool blocked) {
@@ -648,7 +708,7 @@ namespace LyricsPage {
                 if (!Account::signedIn()) {
                     LoginDialog::open();
                 } else {
-                    Library::like(song.id, !liked, song.name);
+                    Library::like(song.id, !liked);
                 }
             }
         }
@@ -1055,10 +1115,11 @@ namespace LyricsPage {
             UiRender::alphaMul = pageAlpha * (1.0f - eased);
             details(*song, cx, top, size, blocked || eased > 0.5f, dt, &titleShortcut);
             UiRender::alphaMul = pageAlpha;
+            song = Player::current();
         } else {
             detailsTitle.clearSelection();
         }
-        if (eased > 0.001f) {
+        if (eased > 0.001f && song != nullptr) {
             UiRender::alphaMul = pageAlpha * eased;
             dock(*song, w, h, blocked || eased < 0.5f, dt, &titleShortcut);
             UiRender::alphaMul = pageAlpha;

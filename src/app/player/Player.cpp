@@ -202,9 +202,9 @@ namespace Player {
         std::shared_ptr<MediaSession> fading;
         bool automixEnabled = false;
         PreviousAction prevAction = PreviousAction::Restart;
-        bool reportEnabled = true;
         LocalHijackMode hijackMode = LocalHijackMode::Always;
-        bool hijackReportEnabled = true;
+        bool playReportEnabled = false;
+        bool hijackReportEnabled = false;
         bool official = false;
 
         struct SavedQueue {
@@ -681,6 +681,10 @@ namespace Player {
             return value ? qualityName(*value) : "";
         }
 
+        bool reportingActive() {
+            return playReportEnabled && !trialClip && (!hijackedNow || hijackReportEnabled);
+        }
+
         void resetHeardState() {
             heardAudio = 0.0;
             heardElapsed = 0.0;
@@ -691,7 +695,7 @@ namespace Player {
 
         void harvestHeard(bool stopClock) {
             const auto now = std::chrono::steady_clock::now();
-            const bool allowed = reportEnabled && !trialClip && (!hijackedNow || hijackReportEnabled);
+            const bool allowed = reportingActive();
             double audioSec = session ? session->takePlayedAudio() : 0.0;
             double elapsedSec = 0.0;
             if (playingSince) {
@@ -718,7 +722,7 @@ namespace Player {
             if (activeReport) {
                 return activeReport;
             }
-            if (!reportEnabled || heardId <= 0 || (heardAudio <= 0.0 && heardElapsed <= 0.0) || !Account::signedIn() ||
+            if (!playReportEnabled || heardId <= 0 || (heardAudio <= 0.0 && heardElapsed <= 0.0) || !Account::signedIn() ||
                 !MusicApi::ready()) {
                 return nullptr;
             }
@@ -765,7 +769,7 @@ namespace Player {
             }
             auto state = std::move(activeReport);
             resetHeardState();
-            if (!reportEnabled || !state || !validReason || seconds < least) {
+            if (!playReportEnabled || !state || !validReason || seconds < least) {
                 return;
             }
             if (!Account::signedIn() || Account::profile().userId != state->userId ||
@@ -791,8 +795,7 @@ namespace Player {
         }
 
         void announce() {
-            if (!reportEnabled || activeReport || status != State::Playing || trialClip ||
-                (hijackedNow && !hijackReportEnabled)) {
+            if (!reportingActive() || activeReport || status != State::Playing) {
                 return;
             }
             (void) startReportSession();
@@ -1312,8 +1315,8 @@ namespace Player {
             data["playbackSpeed"] = playbackSpeed;
             data["automix"] = automixEnabled;
             data["previousAction"] = (int) prevAction;
-            data["playReport"] = reportEnabled;
             data["localHijackMode"] = (int) hijackMode;
+            data["playReport"] = playReportEnabled;
             data["localHijackReport"] = hijackReportEnabled;
             data["volumeBalance"] = balanceEnabled;
             data["outputDevice"] = outputName;
@@ -1474,7 +1477,6 @@ namespace Player {
                 fresh = false;
                 failures = 0;
                 reshuffle();
-                Notices::add(Notices::Kind::Info, playMode == Mode::Heart ? "已开启心动模式" : "已开启漫游模式", 2500);
                 if (keep) {
                     saveQueue();
                 } else {
@@ -2034,10 +2036,10 @@ namespace Player {
         automixEnabled = data.value("automix", false);
         prevAction = (PreviousAction) std::clamp(data.value("previousAction", (int) PreviousAction::Restart), 0,
                                                  PREVIOUS_ACTION_COUNT - 1);
-        reportEnabled = data.value("playReport", true);
         hijackMode = (LocalHijackMode) std::clamp(data.value("localHijackMode", (int) LocalHijackMode::QualityMatch), 0,
                                                   LOCAL_HIJACK_MODE_COUNT - 1);
-        hijackReportEnabled = data.value("localHijackReport", true);
+        playReportEnabled = data.value("playReport", false);
+        hijackReportEnabled = data.value("localHijackReport", false);
         failedLocalPaths.clear();
         failedLocalPathsRev = 0;
         dlCacheFailedRev = 0;
@@ -3039,24 +3041,6 @@ namespace Player {
         return likeLabel;
     }
 
-    bool playReport() {
-        return reportEnabled;
-    }
-
-    void setPlayReport(bool value) {
-        if (value == reportEnabled) {
-            return;
-        }
-        reportEnabled = value;
-        if (!reportEnabled) {
-            if (session) {
-                (void) session->takePlayedAudio();
-            }
-            resetHeardState();
-        }
-        persist();
-    }
-
     LocalHijackMode localHijackMode() {
         return hijackMode;
     }
@@ -3079,6 +3063,22 @@ namespace Player {
         return LOCAL_HIJACK_MODE_NAMES[idx];
     }
 
+    bool playReport() {
+        return playReportEnabled;
+    }
+
+    void setPlayReport(bool value) {
+        if (value == playReportEnabled) {
+            return;
+        }
+        playReportEnabled = value;
+        if (session) {
+            (void) session->takePlayedAudio();
+        }
+        resetHeardState();
+        persist();
+    }
+
     bool localHijackReport() {
         return hijackReportEnabled;
     }
@@ -3088,6 +3088,10 @@ namespace Player {
             return;
         }
         hijackReportEnabled = value;
+        if (session) {
+            (void) session->takePlayedAudio();
+        }
+        resetHeardState();
         persist();
     }
 

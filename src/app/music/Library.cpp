@@ -24,8 +24,6 @@ namespace Library {
         constexpr int PAGE_SIZE = 100;
         constexpr int MAX_PLAYLISTS = 2000;
         constexpr int LIKED_TYPE = 5;
-        constexpr size_t NAME_LIMIT = 18;
-        constexpr long long UNDO_MS = 6000;
 
         std::vector<Playlist> createdList;
         std::vector<Playlist> subscribedList;
@@ -37,19 +35,6 @@ namespace Library {
             bool readable = !error.message.empty() && (unsigned char) error.message[0] >= 0x80;
             return error.code == b_music_base_ncm::Errc::ApiError && readable ? error.message
                                                                               : MusicApi::describe(error);
-        }
-
-        std::string brief(const std::string& name) {
-            size_t count = 0;
-            size_t at = 0;
-            while (at < name.size() && count < NAME_LIMIT) {
-                at++;
-                while (at < name.size() && ((unsigned char) name[at] & 0xC0) == 0x80) {
-                    at++;
-                }
-                count++;
-            }
-            return at < name.size() ? name.substr(0, at) + "\xE2\x80\xA6" : name;
         }
     }
 
@@ -253,15 +238,11 @@ namespace Library {
                 });
     }
 
-    void like(std::int64_t song, bool on, const std::string& name) {
+    void like(std::int64_t song, bool on) {
         if (on) {
             likedSongs.insert(song);
-        } else if (likedSongs.erase(song) > 0) {
-            std::string title = brief(name);
-            Notices::offer(
-                    Notices::Kind::Info,
-                    title.empty() ? std::string("已取消喜欢") : "已取消喜欢《" + title + "》", "撤销",
-                    "已恢复喜欢", [song] { like(song, true); }, UNDO_MS);
+        } else {
+            likedSongs.erase(song);
         }
         int serial = generation;
         std::int64_t uid = Account::profile().userId;

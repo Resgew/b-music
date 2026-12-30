@@ -2,23 +2,33 @@
 #include "app/player/AudioOutput.h"
 #include "app/player/EqPresets.h"
 #include "app/system/Notices.h"
+#include "ui/imgui/overlay/UiOverlays.h"
+#include "ui/imgui/panel/Icon.h"
 #include "ui/imgui/panel/NewUi.h"
 #include "ui/imgui/panel/UiFont.h"
 #include "ui/imgui/panel/UiInput.h"
 #include "ui/imgui/panel/UiRender.h"
+#include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/panel/UiTheme.h"
+#include "ui/imgui/panel/UiWidgets.h"
 #include "ui/imgui/screens/shell/Dialog.h"
+#include "ui/imgui/screens/shell/Page.h"
 #include "ui/imgui/screens/shell/Segments.h"
 #include "ui/imgui/value/Bind.h"
 #include "ui/imgui/widget/SelectWidget.h"
 #include "ui/imgui/widget/TextFieldWidget.h"
 
+#include "imgui.h"
+
+#include <algorithm>
+#include <cmath>
 #include <format>
 
 namespace EqualizerDialog {
     namespace {
         using EqPresets::library;
         constexpr auto NAME = "eq#name";
+        constexpr float HEIGHT = 450.f;
         std::string name;
         int dragging = -1;
         bool deleting = false;
@@ -46,10 +56,9 @@ namespace EqualizerDialog {
                             UiFont::MEDIUM, 12);
         }
 
-        void sliders(float x, float y, float width) {
+        void sliders(float x, float y, float width, float half) {
             auto& lib = library();
             auto& s = lib.current;
-            constexpr float half = 80;
             float step = (width - 58) / s.bands;
             for (int i = -2; i <= 2; ++i) {
                 float line = y + i * half / 2;
@@ -86,8 +95,27 @@ namespace EqualizerDialog {
             }
         }
 
+        struct EqLayer final : Overlay {
+            bool opened = false;
+            float right = 0, bottom = 0;
+
+            bool isOpen() override { return opened; }
+            void draw() override;
+            void release() override {
+                if (!opened) return;
+                opened = false;
+                if (NewUi::textEditing == NAME) NewUi::cancelTextEdit();
+                if (dragging >= 0) persist();
+                dragging = -1;
+            }
+        } layer;
+
         void body(float x, float y, float w, float h) {
-            if (Dialog::header("eq", "均衡器 (EQ)", x, y, w)) return;
+            UiRender::textLine("均衡器 (EQ)", x + Dialog::PAD, y + 15, 24, UiTheme::textPrimary(), UiFont::BOLD, 15);
+            if (Page::iconButton("eq#close", Icon::CLOSE, "关闭", x + w - 42, y + 13)) {
+                UiOverlays::close(&layer);
+                return;
+            }
             auto& lib = library();
             auto& s = lib.current;
             float left = x + Dialog::PAD, width = w - 2 * Dialog::PAD, top = y + Dialog::HEADER;
@@ -116,7 +144,9 @@ namespace EqualizerDialog {
                 s.enabled = !s.enabled;
                 apply();
             }
-            sliders(left, top + 160, width);
+            float compact = HEIGHT - h;
+            sliders(left, top + 160 - compact * 0.5f, width, 80 - compact * 0.5f);
+            top -= compact;
             auto binding = std::make_shared<TextBinding>(NAME, [] { return name; },
                     [](const std::string& text) { name = text; }, "输入自定义预设名称");
             binding->limit = 24;
@@ -151,17 +181,51 @@ namespace EqualizerDialog {
                          left, Dialog::footerTop(y, h) + 5, width - 210, reserved);
             int action = Dialog::footer(x, y, w, h, {{"eq#reset", "重置"}, {"eq#done", "完成", true}});
             if (action == 0) choose("平直");
-            if (action == 1) Dialog::close();
+            if (action == 1) UiOverlays::close(&layer);
+        }
+
+        void EqLayer::draw() {
+            if (!opened) return;
+            if (UiOverlays::top() != this && NewUi::pendingClick && !NewUi::clickConsumed &&
+                !UiOverlays::blocks(NewUi::mouseX, NewUi::mouseY)) {
+                UiOverlays::closeAbove(this);
+                NewUi::clickConsumed = true;
+            }
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+                if (UiOverlays::top() == this) UiOverlays::close(this);
+                else UiOverlays::closeAbove(this);
+                if (!opened) return;
+            }
+            float open = UiState::motionFrom("eq#open", 1.0f, 12.0f, 0.0f);
+            float w = std::min(800.f, NewUi::limitX() - 12.f);
+            float h = std::clamp(bottom - 6.f, 410.f, HEIGHT);
+            float x = std::clamp(right - w, 6.f, std::max(6.f, NewUi::limitX() - w - 6.f));
+            float y = std::clamp(bottom - h, 6.f, std::max(6.f, NewUi::limitY() - h - 6.f));
+            NewUi::markOverlayUnion(x, y, w, h);
+            NewUi::markAbove(x, y, w, h);
+            NewUi::paintMenu(open, x + w, y + h, [&] {
+                UiWidgets::GlassScope glass(NewUi::overlayGlass);
+                if (NewUi::overlayGlass) {
+                    UiWidgets::glassPanel(x, y, w, h, 14.0f);
+                } else {
+                    UiWidgets::menuPanel(x, y, w, h);
+                }
+                body(x, y, w, h);
+            });
         }
     }
 
-    void open() {
+    bool isOpen() { return layer.opened; }
+
+    void open(float right, float bottom) {
+        UiOverlays::addLayerBefore(&layer, UiOverlays::sub);
+        UiOverlays::openOn(nullptr, &layer);
+        layer.right = right;
+        layer.bottom = bottom;
+        layer.opened = true;
+        UiState::put("eq#open", 0.f);
         name = library().saved.contains(library().selected) ? library().selected : "";
         deleting = false;
         dragging = -1;
-        Dialog::open("eq", 800, 450, body, [] {
-            if (dragging >= 0) persist();
-            dragging = -1;
-        });
     }
 }
