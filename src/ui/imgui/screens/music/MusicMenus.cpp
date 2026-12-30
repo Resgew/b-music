@@ -121,14 +121,26 @@ namespace MusicMenus {
             }
             return items;
         }
+
+        void openCollect(std::int64_t song, float x, float y, bool above) {
+            if (song <= 0) {
+                return;
+            }
+            auto ids = std::make_shared<const std::vector<std::int64_t>>(std::vector<std::int64_t>{song});
+            if (above) {
+                NewUi::openMenuAbove("song#collect", collectItems(ids), x, y, WIDTH);
+            } else {
+                NewUi::openMenu("song#collect", collectItems(ids), x, y, WIDTH);
+            }
+        }
     }
 
     void collect(std::int64_t song, float x, float y) {
-        if (song <= 0) {
-            return;
-        }
-        auto ids = std::make_shared<const std::vector<std::int64_t>>(std::vector<std::int64_t>{song});
-        NewUi::openMenu("song#collect", collectItems(ids), x, y, WIDTH);
+        openCollect(song, x, y, false);
+    }
+
+    void collectAbove(std::int64_t song, float right, float bottom) {
+        openCollect(song, right, bottom, true);
     }
 
     void batch(std::shared_ptr<const Batch> data, Operation action, float x, float y, float width) {
@@ -365,7 +377,7 @@ namespace MusicMenus {
                         items.push_back(ActionMenuItem::make("从歌单中删除", Icon::TRASH,
                                                              [target, playlist] {
                                                                  if (playlist == Library::liked()) {
-                                                                     Library::like(target.id, false, target.name);
+                                                                     Library::like(target.id, false);
                                                                  } else {
                                                                      Playlists::removeTracks(playlist, {target.id});
                                                                  }

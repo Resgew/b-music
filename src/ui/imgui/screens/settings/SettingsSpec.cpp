@@ -23,7 +23,7 @@ namespace SettingsScreen::spec {
     }
 
     Row Row::toggle(std::string id, std::string label, std::function<bool()> read, std::function<void(bool)> write,
-                    std::string keywords, std::function<bool()> visible) {
+                    std::string keywords, std::function<bool()> visible, std::function<bool()> enabled) {
         Row row;
         row.id = std::move(id);
         row.label = std::move(label);
@@ -32,9 +32,16 @@ namespace SettingsScreen::spec {
         row.visible = std::move(visible);
         std::string controlId = row.id;
         std::string text = row.label;
-        row.draw = [controlId, text, read = std::move(read), write = std::move(write)](float y, bool blocked) {
+        row.draw = [controlId, text, read = std::move(read), write = std::move(write),
+                    enabled = std::move(enabled)](float y, bool blocked) {
+            bool off = enabled && !enabled();
+            float alpha = UiRender::alphaMul;
+            if (off) {
+                UiRender::alphaMul *= 0.45f;
+            }
             ::Page::label(text, y);
-            detail::toggle(controlId, read, write, y, blocked);
+            detail::toggle(controlId, read, write, y, blocked || off);
+            UiRender::alphaMul = alpha;
         };
         return row;
     }

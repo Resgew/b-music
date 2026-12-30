@@ -25,7 +25,7 @@ namespace SettingsScreen::spec {
 
         static Row toggle(std::string id, std::string label, std::function<bool()> read,
                           std::function<void(bool)> write, std::string keywords = {},
-                          std::function<bool()> visible = {});
+                          std::function<bool()> visible = {}, std::function<bool()> enabled = {});
         static Row select(std::string id, std::string label, std::function<std::shared_ptr<Choice>()> choice,
                           std::string keywords = {}, float width = 180.0f, std::function<bool()> visible = {});
         static Row customSelect(std::string id, std::string label, std::string keywords, SelectDraw draw,

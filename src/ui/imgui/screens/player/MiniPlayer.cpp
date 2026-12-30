@@ -471,7 +471,7 @@ namespace MiniPlayer {
             }
             UiSound::request(UiSound::TICK);
             if (Account::signedIn()) {
-                Library::like(song->id, !liked, song->name);
+                Library::like(song->id, !liked);
             } else {
                 leave();
                 LoginDialog::open();
@@ -1090,6 +1090,7 @@ namespace MiniPlayer {
                 }
                 UiRender::alphaMul = saved;
             }
+            song = Player::current();
             drawTransportFooter(song, w, h, 1.0f, true, controlsBlocked);
             if (mode != Mode::Cover) {
                 drawVolumePopover(h, controlsBlocked);
@@ -1267,6 +1268,7 @@ namespace MiniPlayer {
             advanceScenes();
             if (coverMix < 1.0f) {
                 drawCardMode(song, w, cardH, radius, blocked || mode == Mode::Cover);
+                song = Player::current();
             }
             if (coverMix > 0.0f) {
                 float saved = UiRender::alphaMul;

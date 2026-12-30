@@ -171,7 +171,8 @@ namespace Player {
         bool automixEnabled = false;
         PreviousAction prevAction = PreviousAction::Restart;
         LocalHijackMode hijackMode = LocalHijackMode::Always;
-        bool hijackReportEnabled = true;
+        bool playReportEnabled = false;
+        bool hijackReportEnabled = false;
         bool official = false;
 
         struct SavedQueue {
@@ -645,12 +646,16 @@ namespace Player {
             return value ? qualityName(*value) : "";
         }
 
+        bool reportingActive() {
+            return playReportEnabled && (!hijackedNow || hijackReportEnabled);
+        }
+
         void report(const char* end) {
             std::int64_t id = heardId;
             int seconds = (int) std::lround(heard);
             bool local = heardLocal;
             heard = 0.0;
-            if (hijackedNow && !hijackReportEnabled) {
+            if (!reportingActive()) {
                 return;
             }
             double least = std::string_view(end) == "playend" ? FINISH_SECONDS : REPORT_SECONDS;
@@ -666,13 +671,13 @@ namespace Player {
         }
 
         void announce() {
-            if (hijackedNow && !hijackReportEnabled) {
-                return;
-            }
             if (announced || heardId <= 0 || status != State::Playing || !Account::signedIn()) {
                 return;
             }
             announced = true;
+            if (!reportingActive()) {
+                return;
+            }
             std::int64_t id = heardId;
             MusicApi::request<bool>([id](MusicApi::Client& client) { return client.notify_music_play_start(id, 0); },
                                     [](MusicApi::Result<bool>) {});
@@ -685,7 +690,7 @@ namespace Player {
             announce();
             double now = session->position();
             double step = now - heardAt;
-            if (status == State::Playing && step > 0.0 && step < 5.0) {
+            if (reportingActive() && status == State::Playing && step > 0.0 && step < 5.0) {
                 heard += step;
             }
             heardAt = now;
@@ -1183,6 +1188,7 @@ namespace Player {
             data["automix"] = automixEnabled;
             data["previousAction"] = (int) prevAction;
             data["localHijackMode"] = (int) hijackMode;
+            data["playReport"] = playReportEnabled;
             data["localHijackReport"] = hijackReportEnabled;
             data["volumeBalance"] = balanceEnabled;
             data["outputDevice"] = outputName;
@@ -1340,7 +1346,6 @@ namespace Player {
                 fresh = false;
                 failures = 0;
                 reshuffle();
-                Notices::add(Notices::Kind::Info, playMode == Mode::Heart ? "已开启心动模式" : "已开启漫游模式", 2500);
                 if (keep) {
                     saveQueue();
                 } else {
@@ -1898,7 +1903,8 @@ namespace Player {
                                                  PREVIOUS_ACTION_COUNT - 1);
         hijackMode = (LocalHijackMode) std::clamp(data.value("localHijackMode", (int) LocalHijackMode::QualityMatch), 0,
                                                   LOCAL_HIJACK_MODE_COUNT - 1);
-        hijackReportEnabled = data.value("localHijackReport", true);
+        playReportEnabled = data.value("playReport", false);
+        hijackReportEnabled = data.value("localHijackReport", false);
         failedLocalPaths.clear();
         failedLocalPathsRev = 0;
         dlCacheFailedRev = 0;
@@ -2914,6 +2920,20 @@ namespace Player {
         return LOCAL_HIJACK_MODE_NAMES[idx];
     }
 
+    bool playReport() {
+        return playReportEnabled;
+    }
+
+    void setPlayReport(bool value) {
+        if (value == playReportEnabled) {
+            return;
+        }
+        playReportEnabled = value;
+        heard = 0.0;
+        heardAt = session ? session->position() : 0.0;
+        persist();
+    }
+
     bool localHijackReport() {
         return hijackReportEnabled;
     }
@@ -2923,6 +2943,8 @@ namespace Player {
             return;
         }
         hijackReportEnabled = value;
+        heard = 0.0;
+        heardAt = session ? session->position() : 0.0;
         persist();
     }
 
