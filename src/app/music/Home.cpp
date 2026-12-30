@@ -143,7 +143,7 @@ namespace Home {
             radarState.loading = true;
             int serial = generation;
             MusicApi::request<b_music_base_ncm::PlaylistDetail>(
-                    [](MusicApi::Client& client) { return client.get_playlist_detail(RADAR); },
+                    [](MusicApi::Client& client) { return client.get_private_radar_playlist(); },
                     [serial](MusicApi::Result<b_music_base_ncm::PlaylistDetail> result) {
                         if (serial != generation) {
                             return;
@@ -153,6 +153,7 @@ namespace Home {
                         if (!result) {
                             return;
                         }
+                        radarState.id = result->id > 0 ? result->id : RADAR;
                         radarState.name = result->name;
                         radarState.cover = result->cover_img_url;
                         size_t bar = result->name.find('|');
@@ -164,7 +165,7 @@ namespace Home {
                         radarState.songs.clear();
                         for (const b_music_base_ncm::MusicDetail& song : result->tracks) {
                             MusicSearch::Song track = MusicSearch::songFrom(song);
-                            track.sourceId = RADAR;
+                            track.sourceId = radarState.id;
                             track.sourceType = "list";
                             radarState.songs.push_back(std::move(track));
                         }

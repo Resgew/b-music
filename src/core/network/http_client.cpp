@@ -87,20 +87,49 @@ std::string generate_request_id() {
   return std::to_string(now_sec);
 }
 
-bool response_looks_like_json(const HttpResponse &resp) noexcept {
+bool bytes_are_json_container(std::span<const std::uint8_t> bytes) {
   std::size_t idx = 0;
-  while (idx < resp.raw_bytes.size() &&
-         std::isspace(resp.raw_bytes[idx]) != 0) {
+  while (idx < bytes.size() && std::isspace(bytes[idx]) != 0) {
     ++idx;
   }
-  return idx < resp.raw_bytes.size() &&
-         (resp.raw_bytes[idx] == '{' || resp.raw_bytes[idx] == '[');
+  if (idx >= bytes.size() || (bytes[idx] != '{' && bytes[idx] != '[')) {
+    return false;
+  }
+  return nlohmann::json::accept(bytes.begin(), bytes.end());
+}
+
+bool response_looks_like_json(const HttpResponse &resp) {
+  return bytes_are_json_container(resp.raw_bytes);
+}
+
+bool response_is_route_missing(const HttpResponse &resp) {
+  const auto doc = nlohmann::json::parse(resp.body, nullptr, false);
+  if (doc.is_discarded() || !doc.is_object()) {
+    return false;
+  }
+  const auto code_it = doc.find("code");
+  if (code_it == doc.end() || !code_it->is_number_integer() ||
+      code_it->get<int>() != 404) {
+    return false;
+  }
+  std::string msg;
+  if (const auto it = doc.find("message"); it != doc.end() && it->is_string()) {
+    msg = it->get<std::string>();
+  } else if (const auto it2 = doc.find("msg");
+             it2 != doc.end() && it2->is_string()) {
+    msg = it2->get<std::string>();
+  }
+  const std::string lower = to_lower_ascii(msg);
+  return msg.find("\xE6\x8E\xA5\xE5\x8F\xA3") != std::string::npos ||
+         lower.find("not found") != std::string::npos ||
+         lower.find("no such") != std::string::npos;
 }
 
 ApiRequestOptions build_degraded_eapi_options(const ApiRequestOptions &orig,
                                               std::string_view reason) {
   ApiRequestOptions out = orig;
   out.crypto = EncryptionMode::Eapi;
+  out.ua = UserAgentType::Client;
 
   std::string_view subpath = orig.api_path;
   if (subpath.starts_with("/api/")) {
@@ -124,6 +153,36 @@ ApiRequestOptions build_degraded_eapi_options(const ApiRequestOptions &orig,
   }
   out.extra_headers.emplace_back("X-Client-Enc-State", "DEGRADE");
   out.extra_headers.emplace_back("X-Degrade-Reason", std::string(reason));
+  return out;
+}
+
+ApiRequestOptions build_degraded_weapi_options(const ApiRequestOptions &orig) {
+  ApiRequestOptions out = orig;
+  out.crypto = EncryptionMode::Weapi;
+  out.ua = UserAgentType::Pc;
+  out.encrypted_response = false;
+
+  std::string_view subpath = orig.api_path;
+  if (subpath.starts_with("/api/")) {
+    subpath.remove_prefix(5);
+  } else if (subpath.starts_with("/")) {
+    subpath.remove_prefix(1);
+  }
+
+  std::string query_suffix;
+  if (const auto qpos = orig.url.find('?'); qpos != std::string::npos) {
+    query_suffix = orig.url.substr(qpos);
+  }
+  out.url =
+      "https://music.163.com/weapi/" + std::string(subpath) + query_suffix;
+
+  out.extra_headers.erase(
+      std::remove_if(out.extra_headers.begin(), out.extra_headers.end(),
+                     [](const std::pair<std::string, std::string> &kv) {
+                       return kv.first == "X-Client-Enc-State" ||
+                              kv.first == "X-Degrade-Reason";
+                     }),
+      out.extra_headers.end());
   return out;
 }
 
@@ -645,25 +704,56 @@ Result<HttpResponse> HttpClient::api_request(const ApiRequestOptions &options) {
   if (options.api_path != "/api/register/anonimous") {
     ensure_anonymous_session(cfg, app_ver);
   }
-  if (options.crypto != EncryptionMode::Xeapi) {
+  if (!options.allow_degrade || (options.crypto != EncryptionMode::Xeapi &&
+                                 options.crypto != EncryptionMode::Eapi)) {
     return execute_api_request(options, cfg, app_ver);
   }
-  if (is_xeapi_globally_degraded()) {
-    const auto degraded = build_degraded_eapi_options(options, "GlobalDegrade");
-    return execute_api_request(degraded, cfg, app_ver);
+
+  std::optional<Result<HttpResponse>> xe_attempt;
+  std::string eapi_reason = "SingleDegrade";
+  if (options.crypto == EncryptionMode::Xeapi) {
+    if (is_xeapi_globally_degraded()) {
+      eapi_reason = "GlobalDegrade";
+    } else {
+      auto xe_resp = execute_api_request(options, cfg, app_ver);
+      const bool xe_ok = xe_resp && xe_resp->status_code == 200 &&
+                         response_looks_like_json(*xe_resp);
+      record_xeapi_outcome(xe_ok);
+      if (xe_ok && !response_is_route_missing(*xe_resp)) {
+        return xe_resp;
+      }
+      xe_attempt.emplace(std::move(xe_resp));
+    }
   }
-  auto resp = execute_api_request(options, cfg, app_ver);
-  if (resp && resp->status_code == 200 && response_looks_like_json(*resp)) {
-    record_xeapi_outcome(true);
-    return resp;
+
+  const ApiRequestOptions eapi_opts =
+      options.crypto == EncryptionMode::Xeapi
+          ? build_degraded_eapi_options(options, eapi_reason)
+          : options;
+  auto ea_resp = execute_api_request(eapi_opts, cfg, app_ver);
+  const bool ea_ok = ea_resp && ea_resp->status_code == 200 &&
+                     response_looks_like_json(*ea_resp);
+  if (ea_ok && !response_is_route_missing(*ea_resp)) {
+    return ea_resp;
   }
-  record_xeapi_outcome(false);
-  const auto degraded = build_degraded_eapi_options(options, "SingleDegrade");
-  auto fallback = execute_api_request(degraded, cfg, app_ver);
-  if (fallback) {
-    return fallback;
+
+  const ApiRequestOptions weapi_opts = build_degraded_weapi_options(options);
+  auto we_resp = execute_api_request(weapi_opts, cfg, app_ver);
+  const bool we_ok = we_resp && we_resp->status_code == 200 &&
+                     response_looks_like_json(*we_resp);
+  if (we_ok) {
+    return we_resp;
   }
-  return resp;
+  if (ea_resp) {
+    return ea_resp;
+  }
+  if (xe_attempt.has_value() && *xe_attempt) {
+    return std::move(*xe_attempt);
+  }
+  if (we_resp) {
+    return we_resp;
+  }
+  return ea_resp;
 }
 
 Result<HttpResponse>
@@ -844,15 +934,8 @@ HttpClient::execute_api_request(const ApiRequestOptions &options,
   if ((options.crypto == EncryptionMode::Eapi ||
        options.crypto == EncryptionMode::Xeapi) &&
       !resp.raw_bytes.empty()) {
-    std::size_t first_non_ws = 0;
-    while (first_non_ws < resp.raw_bytes.size() &&
-           std::isspace(resp.raw_bytes[first_non_ws]) != 0) {
-      ++first_non_ws;
-    }
-    const bool looks_json = first_non_ws < resp.raw_bytes.size() &&
-                            (resp.raw_bytes[first_non_ws] == '{' ||
-                             resp.raw_bytes[first_non_ws] == '[');
-    if (!looks_json && (resp.raw_bytes.size() % 16 == 0)) {
+    if (!bytes_are_json_container(resp.raw_bytes) &&
+        (resp.raw_bytes.size() % 16 == 0)) {
       auto dec = crypto::eapi_decrypt_response(resp.raw_bytes);
       if (dec) {
         resp.decrypted = true;

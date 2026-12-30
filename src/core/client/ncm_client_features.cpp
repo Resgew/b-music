@@ -636,7 +636,7 @@ CloudMusicClient::update_playlist_cover(std::int64_t playlist_id,
   alloc_req["type"] = "other";
 
   const auto alloc_opts = make_endpoint_options(
-      "/api/nos/token/alloc", alloc_req.dump(), EncryptionMode::Weapi, false);
+      "/api/nos/token/alloc", alloc_req.dump(), default_crypto(), false);
   BMN_TRY_ASSIGN(const auto alloc_resp, http_.api_request(alloc_opts));
   BMN_TRY_ASSIGN(const auto alloc_doc,
                  parse_response_json(alloc_resp, "cover_nos_alloc"));
@@ -676,6 +676,7 @@ CloudMusicClient::update_playlist_cover(std::int64_t playlist_id,
   op_opts.url =
       "https://music.163.com/upload/img/op?id=" + crypto::url_encode(doc_id) +
       "&op=" + op;
+  op_opts.allow_degrade = false;
   BMN_TRY_ASSIGN(const auto op_resp, http_.api_request(op_opts));
   BMN_TRY_ASSIGN(const auto op_doc,
                  parse_response_json(op_resp, "cover_img_op"));
@@ -692,9 +693,8 @@ CloudMusicClient::update_playlist_cover(std::int64_t playlist_id,
   nlohmann::json cover_req;
   cover_req["id"] = playlist_id;
   cover_req["coverImgId"] = img_id;
-  const auto cover_opts =
-      make_endpoint_options("/api/playlist/cover/update", cover_req.dump(),
-                            EncryptionMode::Weapi, false);
+  const auto cover_opts = make_endpoint_options(
+      "/api/playlist/cover/update", cover_req.dump(), default_crypto(), false);
   BMN_TRY_ASSIGN(const auto cover_resp, http_.api_request(cover_opts));
   BMN_TRY_ASSIGN(const auto cover_doc,
                  parse_response_json(cover_resp, "update_playlist_cover"));
@@ -718,7 +718,7 @@ CloudMusicClient::get_hot_dj_radios(int limit, int offset) {
   data["offset"] = offset;
 
   const auto opts = make_endpoint_options("/api/djradio/hot/v1", data.dump(),
-                                          EncryptionMode::Weapi, false);
+                                          default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "get_hot_dj_radios"));
@@ -760,8 +760,8 @@ CloudMusicClient::get_dj_programs(std::int64_t radio_id, int limit, int offset,
   data["offset"] = offset;
   data["asc"] = asc;
 
-  const auto opts = make_endpoint_options(
-      "/api/dj/program/byradio", data.dump(), EncryptionMode::Weapi, false);
+  const auto opts = make_endpoint_options("/api/dj/program/byradio",
+                                          data.dump(), default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "get_dj_programs"));
 
@@ -783,7 +783,7 @@ CloudMusicClient::get_dj_program_detail(std::int64_t program_id) {
   data["id"] = program_id;
 
   const auto opts = make_endpoint_options("/api/dj/program/detail", data.dump(),
-                                          EncryptionMode::Weapi, false);
+                                          default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "get_dj_program_detail"));
@@ -803,7 +803,7 @@ Result<bool> CloudMusicClient::subscribe_dj_radio(std::int64_t radio_id,
   const std::string path =
       subscribe ? "/api/djradio/sub" : "/api/djradio/unsub";
   const auto opts =
-      make_endpoint_options(path, data.dump(), EncryptionMode::Weapi, false);
+      make_endpoint_options(path, data.dump(), default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "subscribe_dj_radio"));
@@ -886,7 +886,7 @@ CloudMusicClient::get_subscribed_dj_radios(int limit, int offset) {
 
 Result<std::vector<DjCategory>> CloudMusicClient::get_dj_categories() {
   const auto opts = make_endpoint_options("/api/djradio/category/get", "{}",
-                                          EncryptionMode::Weapi, false);
+                                          default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "get_dj_categories"));
@@ -924,7 +924,7 @@ CloudMusicClient::get_dj_category_radios(std::int64_t category_id, int limit,
   data["offset"] = offset;
 
   const auto opts = make_endpoint_options("/api/djradio/hot", data.dump(),
-                                          EncryptionMode::Weapi, false);
+                                          default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "get_dj_category_radios"));
@@ -986,7 +986,7 @@ Result<MvDetailResult> CloudMusicClient::get_mv_detail(std::int64_t mv_id) {
   data["id"] = mv_id;
 
   const auto opts = make_endpoint_options("/api/v1/mv/detail", data.dump(),
-                                          EncryptionMode::Weapi, false);
+                                          default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "get_mv_detail"));
 
@@ -1020,7 +1020,7 @@ CloudMusicClient::get_similar_mvs(std::int64_t mv_id) {
   data["mvid"] = mv_id;
 
   const auto opts = make_endpoint_options("/api/discovery/simiMV", data.dump(),
-                                          EncryptionMode::Weapi, false);
+                                          default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "get_similar_mvs"));
 
@@ -1043,9 +1043,8 @@ Result<MvListResult> CloudMusicClient::get_subscribed_mvs(int limit,
   data["offset"] = offset;
   data["total"] = true;
 
-  const auto opts =
-      make_endpoint_options("/api/cloudvideo/allvideo/sublist", data.dump(),
-                            EncryptionMode::Weapi, false);
+  const auto opts = make_endpoint_options("/api/cloudvideo/allvideo/sublist",
+                                          data.dump(), default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "get_subscribed_mvs"));
@@ -1090,7 +1089,7 @@ Result<bool> CloudMusicClient::subscribe_mv(std::int64_t mv_id,
 
   const std::string path = subscribe ? "/api/mv/sub" : "/api/mv/unsub";
   const auto opts =
-      make_endpoint_options(path, data.dump(), EncryptionMode::Weapi, false);
+      make_endpoint_options(path, data.dump(), default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "subscribe_mv"));
   return j_int(doc, "code", -1) == 200;
@@ -1102,9 +1101,8 @@ Result<MvPlayUrl> CloudMusicClient::get_mv_play_url(std::int64_t mv_id,
   data["id"] = mv_id;
   data["r"] = resolution;
 
-  const auto opts =
-      make_endpoint_options("/api/song/enhance/play/mv/url", data.dump(),
-                            EncryptionMode::Weapi, false);
+  const auto opts = make_endpoint_options("/api/song/enhance/play/mv/url",
+                                          data.dump(), default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "get_mv_play_url"));
 
@@ -1128,8 +1126,8 @@ CloudMusicClient::get_song_mlogs(std::int64_t song_id, int limit) {
   data["rcmdType"] = 20;
   data["limit"] = limit;
 
-  const auto opts = make_endpoint_options(
-      "/api/mlog/rcmd/feed/list", data.dump(), EncryptionMode::Weapi, false);
+  const auto opts = make_endpoint_options("/api/mlog/rcmd/feed/list",
+                                          data.dump(), default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "get_song_mlogs"));
 
@@ -1172,7 +1170,7 @@ Result<MvPlayUrl> CloudMusicClient::get_mlog_play_url(std::string_view mlog_id,
   data["type"] = 1;
 
   const auto opts = make_endpoint_options("/api/mlog/detail/v1", data.dump(),
-                                          EncryptionMode::Weapi, false);
+                                          default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "get_mlog_play_url"));
@@ -1205,7 +1203,7 @@ Result<EventListResult> CloudMusicClient::get_events(int limit,
   data["getcounts"] = true;
 
   const auto opts = make_endpoint_options("/api/v1/event/get", data.dump(),
-                                          EncryptionMode::Weapi, false);
+                                          default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "get_events"));
 
@@ -1230,7 +1228,7 @@ Result<bool> CloudMusicClient::like_resource(std::string_view thread_id,
 
   const std::string path = like ? "/api/resource/like" : "/api/resource/unlike";
   const auto opts =
-      make_endpoint_options(path, data.dump(), EncryptionMode::Weapi, false);
+      make_endpoint_options(path, data.dump(), default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "like_resource"));
   return j_int(doc, "code", -1) == 200;
@@ -1248,8 +1246,8 @@ Result<bool> CloudMusicClient::share_resource(std::string_view type,
     data["id"] = "";
   }
 
-  const auto opts = make_endpoint_options(
-      "/api/share/friends/resource", data.dump(), EncryptionMode::Weapi, false);
+  const auto opts = make_endpoint_options("/api/share/friends/resource",
+                                          data.dump(), default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "share_resource"));
   const int code = j_int(doc, "code", -1);
@@ -1264,8 +1262,8 @@ Result<bool> CloudMusicClient::share_resource(std::string_view type,
 
 Result<UserDetailResult> CloudMusicClient::get_user_detail(std::int64_t uid) {
   const auto opts =
-      make_endpoint_options("/api/v1/user/detail/" + std::to_string(uid), "{}",
-                            EncryptionMode::Weapi, false);
+      make_endpoint_options("/api/w/v1/user/detail/" + std::to_string(uid),
+                            "{}", default_crypto_, false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "get_user_detail"));
 
@@ -1414,8 +1412,8 @@ CloudMusicClient::update_user_profile(const UserProfileUpdate &profile) {
   data["province"] = profile.province;
   data["city"] = profile.city;
 
-  const auto opts = make_endpoint_options(
-      "/api/user/profile/update", data.dump(), EncryptionMode::Weapi, false);
+  const auto opts = make_endpoint_options("/api/user/profile/update",
+                                          data.dump(), default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "update_user_profile"));
@@ -1483,7 +1481,7 @@ CloudMusicClient::update_user_avatar(const std::filesystem::path &image_file,
   alloc_req["type"] = "image";
 
   const auto alloc_opts = make_endpoint_options(
-      "/api/nos/token/alloc", alloc_req.dump(), EncryptionMode::Weapi, false);
+      "/api/nos/token/alloc", alloc_req.dump(), default_crypto(), false);
   BMN_TRY_ASSIGN(const auto alloc_resp, http_.api_request(alloc_opts));
   BMN_TRY_ASSIGN(const auto alloc_doc,
                  parse_response_json(alloc_resp, "avatar_nos_alloc"));
@@ -1518,9 +1516,8 @@ CloudMusicClient::update_user_avatar(const std::filesystem::path &image_file,
                             "&imgSize=" + std::to_string(img_size) +
                             "&imgX=" + std::to_string(img_x) +
                             "&imgY=" + std::to_string(img_y);
-  ApiRequestOptions commit_opts =
-      make_endpoint_options("/api/user/avatar/upload/v1", commit_req.dump(),
-                            EncryptionMode::Weapi, false);
+  ApiRequestOptions commit_opts = make_endpoint_options(
+      "/api/user/avatar/upload/v1", commit_req.dump(), default_crypto(), false);
   if (commit_opts.crypto == EncryptionMode::Weapi) {
     commit_opts.url =
         "https://music.163.com/weapi/user/avatar/upload/v1" + query;
@@ -1548,7 +1545,7 @@ CloudMusicClient::get_user_follows(std::int64_t uid, int limit, int offset) {
 
   const auto opts =
       make_endpoint_options("/api/user/getfollows/" + std::to_string(uid),
-                            data.dump(), EncryptionMode::Weapi, false);
+                            data.dump(), default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "get_user_follows"));
 
@@ -1572,7 +1569,7 @@ Result<UserListPage> CloudMusicClient::get_user_followers(std::int64_t uid,
 
   const auto opts =
       make_endpoint_options("/api/user/getfolloweds/" + std::to_string(uid),
-                            data.dump(), EncryptionMode::Weapi, false);
+                            data.dump(), default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "get_user_followers"));
@@ -1595,8 +1592,7 @@ Result<bool> CloudMusicClient::follow_user(std::int64_t uid, bool follow) {
   const std::string path =
       (follow ? "/api/user/follow/" : "/api/user/delfollow/") +
       std::to_string(uid);
-  const auto opts =
-      make_endpoint_options(path, "{}", EncryptionMode::Weapi, false);
+  const auto opts = make_endpoint_options(path, "{}", default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "follow_user"));
   return j_int(doc, "code", -1) == 200;
@@ -1644,8 +1640,8 @@ CloudMusicClient::get_recent_played_songs(int limit) {
   nlohmann::json data;
   data["limit"] = limit;
 
-  const auto opts = make_endpoint_options(
-      "/api/play-record/song/list", data.dump(), EncryptionMode::Weapi, false);
+  const auto opts = make_endpoint_options("/api/play-record/song/list",
+                                          data.dump(), default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "get_recent_played_songs"));
@@ -2082,7 +2078,7 @@ CloudMusicClient::get_private_messages(int limit, int offset) {
   data["total"] = true;
 
   const auto opts = make_endpoint_options("/api/msg/private/users", data.dump(),
-                                          EncryptionMode::Weapi, false);
+                                          default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "get_private_messages"));
@@ -2123,7 +2119,7 @@ CloudMusicClient::send_private_text(std::span<const std::int64_t> user_ids,
   data["userIds"] = arr.dump();
 
   const auto opts = make_endpoint_options("/api/msg/private/send", data.dump(),
-                                          EncryptionMode::Weapi, false);
+                                          default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "send_private_text"));
@@ -2139,8 +2135,8 @@ CloudMusicClient::get_private_message_history(std::int64_t uid, int limit,
   data["time"] = before_time > 0 ? before_time : -1;
   data["total"] = "true";
 
-  const auto opts = make_endpoint_options(
-      "/api/msg/private/history", data.dump(), EncryptionMode::Weapi, false);
+  const auto opts = make_endpoint_options("/api/msg/private/history",
+                                          data.dump(), default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "get_private_message_history"));
@@ -2190,7 +2186,7 @@ CloudMusicClient::send_private_song(std::span<const std::int64_t> user_ids,
   data["userIds"] = arr.dump();
 
   const auto opts = make_endpoint_options("/api/msg/private/send", data.dump(),
-                                          EncryptionMode::Weapi, false);
+                                          default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "send_private_song"));
@@ -2212,7 +2208,7 @@ CloudMusicClient::send_private_playlist(std::span<const std::int64_t> user_ids,
   data["userIds"] = arr.dump();
 
   const auto opts = make_endpoint_options("/api/msg/private/send", data.dump(),
-                                          EncryptionMode::Weapi, false);
+                                          default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "send_private_playlist"));
@@ -2234,7 +2230,7 @@ CloudMusicClient::send_private_album(std::span<const std::int64_t> user_ids,
   data["userIds"] = arr.dump();
 
   const auto opts = make_endpoint_options("/api/msg/private/send", data.dump(),
-                                          EncryptionMode::Weapi, false);
+                                          default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "send_private_album"));
@@ -2252,7 +2248,7 @@ CloudMusicClient::get_msg_comments(std::int64_t uid, int limit,
 
   const auto opts =
       make_endpoint_options("/api/v1/user/comments/" + std::to_string(uid),
-                            data.dump(), EncryptionMode::Weapi, false);
+                            data.dump(), default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "get_msg_comments"));
 
@@ -2305,7 +2301,7 @@ Result<MsgForwardListResult> CloudMusicClient::get_msg_forwards(int limit,
   data["total"] = "true";
 
   const auto opts = make_endpoint_options("/api/forwards/get", data.dump(),
-                                          EncryptionMode::Weapi, false);
+                                          default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "get_msg_forwards"));
 
@@ -2447,7 +2443,7 @@ CloudMusicClient::get_msg_notices(int limit, std::int64_t last_time) {
   data["time"] = last_time;
 
   const auto opts = make_endpoint_options("/api/msg/notices", data.dump(),
-                                          EncryptionMode::Weapi, false);
+                                          default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "get_msg_notices"));
 
@@ -2484,8 +2480,8 @@ CloudMusicClient::get_msg_notices(int limit, std::int64_t last_time) {
 }
 
 Result<MsgUnreadCountResult> CloudMusicClient::get_msg_unread_count() {
-  const auto opts = make_endpoint_options("/api/pl/count", "{}",
-                                          EncryptionMode::Weapi, false);
+  const auto opts =
+      make_endpoint_options("/api/pl/count", "{}", default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "get_msg_unread_count"));
@@ -2511,7 +2507,7 @@ CloudMusicClient::get_notifications(int limit, std::int64_t last_time) {
   data["time"] = last_time;
 
   const auto opts = make_endpoint_options("/api/msg/notices", data.dump(),
-                                          EncryptionMode::Weapi, false);
+                                          default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   return resp.body;
 }

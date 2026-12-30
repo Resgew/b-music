@@ -70,6 +70,7 @@ struct ApiRequestOptions {
   UserAgentType ua = UserAgentType::Client;
   bool need_anti_cheat_token = false;
   bool encrypted_response = false;
+  bool allow_degrade = true;
   std::vector<std::pair<std::string, std::string>> extra_headers;
   std::string os;
 };

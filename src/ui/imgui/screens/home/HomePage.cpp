@@ -181,7 +181,7 @@ namespace HomePage {
             if (hit != Hit::None && !signedIn) {
                 LoginDialog::open();
             } else if (hit == Hit::Open) {
-                MainWindow::showPlaylist(Home::RADAR);
+                MainWindow::showPlaylist(radar.id > 0 ? radar.id : Home::RADAR);
             }
         }
 
