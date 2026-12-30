@@ -1,5 +1,6 @@
 #pragma once
 
 namespace EqualizerDialog {
-    void open();
+    void open(float right, float bottom);
+    bool isOpen();
 }

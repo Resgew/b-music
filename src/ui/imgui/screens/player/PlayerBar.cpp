@@ -636,11 +636,11 @@ namespace PlayerBar {
         }
 
         void drawEqualizerButton(float x, float cy, bool blocked) {
-            bool enabled = EqPresets::library().current.enabled;
+            bool enabled = EqPresets::library().current.enabled || EqualizerDialog::isOpen();
             if (MusicRows::shapeButton("player#eq", (int) SvgIcon::Shape::Equalizer, eqHint(), x, cy, ICON_SIZE,
                                        enabled ? UiTheme::textPrimary() : UiTheme::textMuted(), UiTheme::textPrimary(),
                                        blocked)) {
-                EqualizerDialog::open();
+                EqualizerDialog::open(x + HIT * 0.5f, cy - HIT * 0.5f - 4.0f);
             }
         }
 
@@ -911,6 +911,7 @@ namespace PlayerBar {
         bool overflowSubmenuOpen(const std::vector<Tool>& folded) {
             return (containsTool(folded, Tool::Volume) && VolumePopup::isOpen()) ||
                     (containsTool(folded, Tool::Together) && TogetherPanel::isOpen()) ||
+                    (containsTool(folded, Tool::Equalizer) && EqualizerDialog::isOpen()) ||
                     (containsTool(folded, Tool::Quality) && NewUi::menuOwner == QUALITY_MENU) ||
                     (containsTool(folded, Tool::Speed) && NewUi::menuOwner == SPEED_MENU);
         }
@@ -1001,7 +1002,7 @@ namespace PlayerBar {
                 case Tool::DesktopLyrics: DesktopLyrics::setEnabled(!DesktopLyrics::enabled()); break;
                 case Tool::Equalizer:
                     closeOverflow();
-                    EqualizerDialog::open();
+                    EqualizerDialog::open(overflowAnchorX + HIT * 0.5f, overflowAnchorBottom + 2.0f);
                     break;
                 case Tool::Like:
                     if (!Account::signedIn()) {
@@ -1395,6 +1396,10 @@ namespace PlayerBar {
                                    ICON_SIZE, queueOpen ? hover : rest, hover, blocked)) {
             QueuePanel::toggle();
         }
+    }
+
+    std::string equalizerHint() {
+        return eqHint();
     }
 
     std::string qualityHint() {

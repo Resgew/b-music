@@ -1234,8 +1234,13 @@ namespace NewUi {
         float pixel = UiRender::pixelScale();
         UiRender::offsetY = savedOffsetY + std::round((1.0f - eased) * 8.0f * UiRender::uiScale * pixel) / pixel;
 
-        UiRender::shadow(px, py, sizeX, sizeY, 12, 9.0f, 4.0f, UiTheme::shadow());
-        UiWidgets::overlayPanel(px, py, sizeX, sizeY, 12, UiTheme::surface(), 0xF);
+        UiWidgets::GlassScope glass(overlayGlass);
+        if (overlayGlass) {
+            UiWidgets::glassPanel(px, py, sizeX, sizeY, 12);
+        } else {
+            UiRender::shadow(px, py, sizeX, sizeY, 12, 9.0f, 4.0f, UiTheme::shadow());
+            UiWidgets::overlayPanel(px, py, sizeX, sizeY, 12, UiTheme::surface(), 0xF);
+        }
         UiRender::alphaMul = savedAlpha * UiRender::contentFade(open);
 
         if (popupOpen) {
@@ -2227,6 +2232,11 @@ namespace NewUi {
                 UiRender::clamp(menuFromCorner ? menuX - sizeX : menuX, 6.0f, std::max(6.0f, limitX() - sizeX - 6.0f));
         float py =
                 UiRender::clamp(menuFromCorner ? menuY - sizeY : menuY, 6.0f, std::max(6.0f, limitY() - sizeY - 6.0f));
+        paintMenu(open, menuFromCorner ? px + sizeX : px, menuFromCorner ? py + sizeY : py,
+                  [&] { contextMenu.bounds(px, py, 0, 0).paint(); });
+    }
+
+    void paintMenu(float open, float pivotX, float pivotY, const std::function<void()>& paint) {
         float eased = 1.0f - (float) std::pow(1.0f - open, 3.0);
         float savedAlpha = UiRender::alphaMul;
         float savedScale = UiRender::scaleFactor;
@@ -2234,9 +2244,9 @@ namespace NewUi {
         float savedPivotY = UiRender::pivotY;
         UiRender::alphaMul = savedAlpha * open;
         UiRender::scaleFactor = savedScale * UiRender::lerp(0.965f, 1.0f, eased);
-        UiRender::pivotX = (menuFromCorner ? px + sizeX : px) * UiRender::uiScale;
-        UiRender::pivotY = (menuFromCorner ? py + sizeY : py) * UiRender::uiScale;
-        contextMenu.bounds(px, py, 0, 0).paint();
+        UiRender::pivotX = pivotX * UiRender::uiScale;
+        UiRender::pivotY = pivotY * UiRender::uiScale;
+        paint();
         UiRender::alphaMul = savedAlpha;
         UiRender::scaleFactor = savedScale;
         UiRender::pivotX = savedPivotX;
