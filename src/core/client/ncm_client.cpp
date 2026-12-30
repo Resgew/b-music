@@ -2159,11 +2159,9 @@ Result<bool> CloudMusicClient::notify_music_play_start(std::int64_t id,
   return post_client_log(nlohmann::json::array({std::move(entry)}).dump());
 }
 
-Result<bool> CloudMusicClient::notify_music_play_done(std::int64_t id,
-                                                      int played_sec,
-                                                      std::string_view end,
-                                                      bool local,
-                                                      std::int64_t source_id) {
+Result<bool> CloudMusicClient::notify_music_play_done(
+    std::int64_t id, int played_sec, std::string_view end, bool local,
+    std::int64_t source_id, std::string_view source_type) {
   const std::string source = source_id > 0 ? std::to_string(source_id) : "";
   nlohmann::json action_json;
   action_json["download"] = local ? 1 : 0;
@@ -2173,7 +2171,8 @@ Result<bool> CloudMusicClient::notify_music_play_done(std::int64_t id,
   action_json["time"] = std::max(1, played_sec);
   action_json["type"] = "song";
   action_json["wifi"] = 0;
-  action_json["source"] = "list";
+  action_json["source"] =
+      source_type.empty() ? std::string("list") : std::string(source_type);
   action_json["mainsite"] = "1";
   action_json["mainsiteWeb"] = "1";
   action_json["content"] = source.empty() ? "" : "id=" + source;

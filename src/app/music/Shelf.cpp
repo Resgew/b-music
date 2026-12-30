@@ -193,7 +193,9 @@ namespace Shelf {
                     recentState.items.clear();
                     for (const b_music_base_ncm::RecentSongItem& item : *result) {
                         if (item.song.song_id > 0) {
-                            recentState.items.push_back({MusicSearch::songFrom(item.song), item.play_time});
+                            MusicSearch::Song track = MusicSearch::songFrom(item.song);
+                            track.sourceType = "history";
+                            recentState.items.push_back({std::move(track), item.play_time});
                         }
                     }
                     recentState.loaded = true;

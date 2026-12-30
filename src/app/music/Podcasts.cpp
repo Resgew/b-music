@@ -75,6 +75,8 @@ namespace Podcasts {
             }
             song.copyright = MusicSearch::Copyright::Exempt;
             song.copyrightSession = 0;
+            song.sourceId = program.radioId;
+            song.sourceType = "djradio";
             program.song = std::move(song);
             return program;
         }

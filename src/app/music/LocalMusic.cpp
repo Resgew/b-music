@@ -378,6 +378,7 @@ namespace LocalMusic {
             song.album = file.tagAlbum;
             song.durationMs = file.durationMs;
             song.file = file.path;
+            song.sourceType = "local";
             return song;
         }
 

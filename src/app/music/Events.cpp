@@ -61,6 +61,7 @@ namespace Events {
             item.resourceId = event.resource_id;
             if (event.has_song) {
                 item.song = MusicSearch::songFrom(event.song);
+                item.song.sourceType = "event";
                 item.resourceName = item.song.name;
                 item.resourceCover = item.song.cover;
                 item.resourceDetail = item.song.artists;

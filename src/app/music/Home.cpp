@@ -85,7 +85,9 @@ namespace Home {
                                     section.playlists.push_back(playlistOf(item));
                                 }
                                 for (const b_music_base_ncm::MusicDetail& song : block.songs) {
-                                    section.songs.push_back(MusicSearch::songFrom(song));
+                                    MusicSearch::Song track = MusicSearch::songFrom(song);
+                                    track.sourceType = "newsong";
+                                    section.songs.push_back(std::move(track));
                                 }
                                 if (section.title.empty()) {
                                     section.title =
@@ -126,7 +128,9 @@ namespace Home {
                         }
                         dailyState.songs.clear();
                         for (const b_music_base_ncm::MusicDetail& song : *result) {
-                            dailyState.songs.push_back(MusicSearch::songFrom(song));
+                            MusicSearch::Song track = MusicSearch::songFrom(song);
+                            track.sourceType = "dailySongRecommend";
+                            dailyState.songs.push_back(std::move(track));
                         }
                         dailyState.loaded = true;
                     });
@@ -159,7 +163,10 @@ namespace Home {
                         radarState.hint = hint;
                         radarState.songs.clear();
                         for (const b_music_base_ncm::MusicDetail& song : result->tracks) {
-                            radarState.songs.push_back(MusicSearch::songFrom(song));
+                            MusicSearch::Song track = MusicSearch::songFrom(song);
+                            track.sourceId = RADAR;
+                            track.sourceType = "list";
+                            radarState.songs.push_back(std::move(track));
                         }
                     });
         }

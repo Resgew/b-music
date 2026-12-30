@@ -48,7 +48,10 @@ namespace Users {
                         entry.songs.clear();
                         entry.counts.clear();
                         for (const b_music_base_ncm::PlayRecordItem& item : *result) {
-                            entry.songs.push_back(MusicSearch::songFrom(item.song));
+                            MusicSearch::Song track = MusicSearch::songFrom(item.song);
+                            track.sourceId = id;
+                            track.sourceType = "user";
+                            entry.songs.push_back(std::move(track));
                             entry.counts.push_back(item.play_count);
                         }
                     });

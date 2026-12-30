@@ -236,6 +236,7 @@ namespace MessagesPage {
                 song.name = content.name;
                 song.artists = content.detail;
                 song.cover = content.cover;
+                song.sourceType = "msg";
                 Player::playNow(song);
             } else if (content.kind == "album") {
                 MainWindow::showAlbum(content.resource);

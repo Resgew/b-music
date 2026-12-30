@@ -30,6 +30,8 @@ namespace MusicSearch {
         bool vip = false;
         std::vector<std::string> lyric;
         std::string file;
+        std::int64_t sourceId = 0;
+        std::string sourceType;
         Copyright copyright = Copyright::Unknown;
         std::uint64_t copyrightSession = 0;
     };

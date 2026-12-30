@@ -399,7 +399,8 @@ public:
   Result<bool> notify_music_play_done(std::int64_t id, int played_sec,
                                       std::string_view end = "playend",
                                       bool local = false,
-                                      std::int64_t source_id = 0);
+                                      std::int64_t source_id = 0,
+                                      std::string_view source_type = "list");
 
   Result<crypto::XeapiPublicKey>
   refresh_xeapi_public_key(std::string_view online_api_path = {});

@@ -89,6 +89,8 @@ namespace Player {
         double seekValue = 0.0;
         double resumeAt = 0.0;
         std::int64_t heardId = 0;
+        std::int64_t heardSourceId = 0;
+        std::string heardSourceType;
         bool heardLocal = false;
         bool hijackedNow = false;
         std::string hijackedPath;
@@ -116,6 +118,8 @@ namespace Player {
         std::unordered_map<std::int64_t, std::vector<CachedDownloadItem>> dlUnindexedBySong;
         struct ActiveReport {
             std::int64_t songId = 0;
+            std::int64_t sourceId = 0;
+            std::string sourceType;
             std::int64_t userId = 0;
             std::uint64_t apiSession = 0;
             std::mutex lock;
@@ -720,6 +724,8 @@ namespace Player {
             }
             auto state = std::make_shared<ActiveReport>();
             state->songId = heardId;
+            state->sourceId = heardSourceId;
+            state->sourceType = heardSourceType;
             state->userId = Account::profile().userId;
             state->apiSession = MusicApi::sessionId();
             activeReport = state;
@@ -728,7 +734,7 @@ namespace Player {
             MusicApi::post(
                     [state, guard](MusicApi::Client& client, std::stop_token) -> AsyncTasks::Continuation {
                         if (MusicApi::sessionId() == state->apiSession) {
-                            (void) client.notify_music_play_start(state->songId, 0);
+                            (void) client.notify_music_play_start(state->songId, state->sourceId);
                         }
                         {
                             std::lock_guard<std::mutex> lock(state->lock);
@@ -777,7 +783,8 @@ namespace Player {
                         if (MusicApi::sessionId() != state->apiSession) {
                             return nullptr;
                         }
-                        (void) client.notify_music_play_done(state->songId, seconds, reason, local, 0);
+                        (void) client.notify_music_play_done(state->songId, seconds, reason, local, state->sourceId,
+                                                             state->sourceType);
                         return nullptr;
                     },
                     nullptr);
@@ -837,6 +844,8 @@ namespace Player {
             release();
             resetHeardState();
             heardId = 0;
+            heardSourceId = 0;
+            heardSourceType.clear();
             status = State::Paused;
             resumeAt = 0.0;
             failures = 0;
@@ -1237,12 +1246,16 @@ namespace Player {
             if (index >= list.size()) {
                 resetHeardState();
                 heardId = 0;
+                heardSourceId = 0;
+                heardSourceType.clear();
                 status = State::Idle;
                 return;
             }
             at = index;
             resumeAt = startAt;
             heardId = list[at].id;
+            heardSourceId = list[at].sourceId;
+            heardSourceType = list[at].sourceType;
             heardLocal = !list[at].file.empty();
             hijackedNow = false;
             hijackedPath.clear();
@@ -1413,7 +1426,8 @@ namespace Player {
             return false;
         }
 
-        void adopt(MusicApi::Result<std::vector<b_music_base_ncm::MusicDetail>> result) {
+        void adopt(MusicApi::Result<std::vector<b_music_base_ncm::MusicDetail>> result, std::int64_t reportSourceId,
+                   std::string_view reportSourceType) {
             std::vector<MusicSearch::Song> songs;
             bool first = !engaged;
             bool keep = first && !fresh && at < list.size();
@@ -1424,6 +1438,8 @@ namespace Player {
                     if (song.id <= 0 || (first ? song.id == playing : queued(song.id))) {
                         continue;
                     }
+                    song.sourceId = reportSourceId;
+                    song.sourceType = std::string(reportSourceType);
                     songs.push_back(std::move(song));
                 }
             }
@@ -1481,13 +1497,6 @@ namespace Player {
                 return;
             }
             int serial = ++sourceTicket;
-            auto done = [serial](MusicApi::Result<std::vector<b_music_base_ncm::MusicDetail>> result) {
-                if (serial != sourceTicket) {
-                    return;
-                }
-                fetching = false;
-                adopt(std::move(result));
-            };
             if (playMode == Mode::Heart) {
                 std::int64_t liked = Library::liked();
                 std::int64_t seed = at < list.size() && list[at].id > 0 ? list[at].id : Library::sample();
@@ -1498,13 +1507,26 @@ namespace Player {
                 fetching = true;
                 MusicApi::request<std::vector<b_music_base_ncm::MusicDetail>>(
                         [liked, seed](MusicApi::Client& client) { return client.get_intelligence_songs(liked, seed); },
-                        done);
+                        [serial, liked](MusicApi::Result<std::vector<b_music_base_ncm::MusicDetail>> result) {
+                            if (serial != sourceTicket) {
+                                return;
+                            }
+                            fetching = false;
+                            adopt(std::move(result), liked, "list");
+                        });
                 return;
             }
             fetching = true;
             std::string key = TASTE_KEYS[(int) roamTaste];
             MusicApi::request<std::vector<b_music_base_ncm::MusicDetail>>(
-                    [key](MusicApi::Client& client) { return client.get_personal_fm(key); }, done);
+                    [key](MusicApi::Client& client) { return client.get_personal_fm(key); },
+                    [serial](MusicApi::Result<std::vector<b_music_base_ncm::MusicDetail>> result) {
+                        if (serial != sourceTicket) {
+                            return;
+                        }
+                        fetching = false;
+                        adopt(std::move(result), 0, "userfm");
+                    });
         }
 
         void tend() {
@@ -1778,6 +1800,8 @@ namespace Player {
             at = target;
             resumeAt = 0.0;
             heardId = list[at].id;
+            heardSourceId = list[at].sourceId;
+            heardSourceType = list[at].sourceType;
             bool toLocal = blend.localHijack || blend.localDirect;
             heardLocal = toLocal;
             hijackedNow = blend.localHijack;
@@ -1940,6 +1964,8 @@ namespace Player {
             official = saved.official;
             heardLocal = saved.local;
             heardId = 0;
+            heardSourceId = 0;
+            heardSourceType.clear();
             status = list.empty() ? State::Idle : State::Paused;
             if (resume && saved.playing && !list.empty()) {
                 load(at, saved.position, true);
@@ -2373,6 +2399,10 @@ namespace Player {
             bool same = song.id > 0 ? list[i].id == song.id && list[i].file == song.file
                                     : !song.file.empty() && list[i].file == song.file;
             if (same) {
+                if (song.sourceId > 0 || !song.sourceType.empty()) {
+                    list[i].sourceId = song.sourceId;
+                    list[i].sourceType = song.sourceType;
+                }
                 jump(i);
                 return;
             }
@@ -2530,6 +2560,8 @@ namespace Player {
         at = 0;
         resumeAt = 0.0;
         heardId = 0;
+        heardSourceId = 0;
+        heardSourceType.clear();
         status = State::Idle;
         saveQueue();
     }
