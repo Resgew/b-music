@@ -121,21 +121,6 @@ namespace SettingsScreen::detail {
 
         const char* effectKeywords(const char* key) {
             std::string_view sv(key);
-            if (sv == "lyricBackgroundMotion") {
-                return "背景 流动 动画 全屏 background motion";
-            }
-            if (sv == "lyricBackgroundPulse") {
-                return "背景 节拍 跳动 律动 pulse beat";
-            }
-            if (sv == "lyricBackgroundVoice") {
-                return "背景 流体 沙面 沙纹 歌声 人声 音高 起伏 voice pitch";
-            }
-            if (sv == "lyricBackgroundGlint") {
-                return "背景 流体 沙粒 高音 闪光 treble glint";
-            }
-            if (sv == "lyricBackgroundSwell") {
-                return "背景 流体 音量 响度 亮度 流速 volume loudness";
-            }
             if (sv == "lyricWordHighlight") {
                 return "逐字 逐字歌词 卡拉OK 高亮 word highlight";
             }
@@ -148,26 +133,21 @@ namespace SettingsScreen::detail {
             if (sv == "lyricFoldBacking") {
                 return "副歌词 和声 背景人声 折叠 展开 backing vocal fold";
             }
-            if (sv == "lyricCoverSpring") {
-                return "封面 缩放 动画 cover spring";
-            }
             return "";
         }
 
-        void appendEffectRows(std::vector<Row>& rows, LyricsAppearance::Part part) {
+        std::vector<Row> scrollLyricEffectRows() {
+            std::vector<Row> rows;
             for (const auto& effect : LyricsAppearance::effects) {
-                if (effect.part != part) {
+                if (effect.part != LyricsAppearance::Part::Lyrics) {
                     continue;
                 }
                 rows.push_back(Row::toggle(
                         std::string("settings#") + effect.key, effect.label,
                         [effect] { return LyricsAppearance::options().*effect.value; },
-                        [effect](bool on) { LyricsAppearance::setEffect(effect, on); }, effectKeywords(effect.key),
-                        [effect] {
-                            return !effect.fluidOnly ||
-                                    LyricsAppearance::options().background == LyricsAppearance::Background::Fluid;
-                        }));
+                        [effect](bool on) { LyricsAppearance::setEffect(effect, on); }, effectKeywords(effect.key)));
             }
+            return rows;
         }
 
         std::string folderText() {
@@ -498,55 +478,12 @@ namespace SettingsScreen::detail {
                                          [] { return DesktopLyrics::supported(); }),
                      };
                  }},
-                {"lyrics.scroll", "滚动歌词效果",
+                {"lyrics.scroll", "滚动歌词效果", scrollLyricEffectRows},
+                {"lyrics.desktop", "桌面歌词",
                  [] {
-                     std::vector<Row> rows;
-                     appendEffectRows(rows, LyricsAppearance::Part::Lyrics);
-                     return rows;
-                 }},
-                {"lyrics.fullscreen", "全屏播放器",
-                 [] {
-                     using namespace LyricsAppearance;
-                     std::vector<Row> rows = {
-                             Row::select(
-                                     "settings#lyricBackground", "全屏背景",
-                                     [] {
-                                         return ModeBinding::mapped<Background>("settings#lyricBackground",
-                                                                                [] { return options().background; },
-                                                                                setBackground,
-                                                                                {{Background::Classic, "封面模糊"},
-                                                                                 {Background::Fluid, "流体配色"},
-                                                                                 {Background::Solid, "纯色"}});
-                                     },
-                                     "全屏 背景 封面模糊 流体配色 纯色 background"),
-                     };
-                     appendEffectRows(rows, LyricsAppearance::Part::Background);
-                     appendEffectRows(rows, LyricsAppearance::Part::Cover);
-                     return rows;
-                 }},
-        };
-    }
-
-    std::vector<Group> desktopLyricsGroups() {
-        return {
-                {"desktop.show", "显示",
-                 [] {
-                     return std::vector<Row>{
-                             Row::toggle(
-                                     "settings#desktopLyrics", "显示桌面歌词", [] { return DesktopLyrics::enabled(); },
-                                     [](bool on) { DesktopLyrics::setEnabled(on); }, "桌面歌词 开关 desktop lyrics"),
-                             Row::toggle(
-                                     "settings#desktopLocked", "锁定桌面歌词", [] { return DesktopLyrics::locked(); },
-                                     [](bool on) { DesktopLyrics::setLocked(on); }, "锁定 穿透 桌面歌词 lock"),
-                             Row::toggle(
-                                     "settings#desktopYield", "全屏时隐藏",
-                                     [] { return DesktopLyrics::hiddenOnFullscreen(); },
-                                     [](bool on) { DesktopLyrics::setHiddenOnFullscreen(on); },
-                                     "全屏 隐藏 桌面歌词 fullscreen hide"),
-                     };
-                 }},
-                {"desktop.layout", "排版",
-                 [] {
+                     if (!DesktopLyrics::supported()) {
+                         return std::vector<Row>{};
+                     }
                      return std::vector<Row>{
                              Row::select(
                                      "settings#desktopLines", "显示行数",
@@ -556,7 +493,7 @@ namespace SettingsScreen::detail {
                                                  [](int count) { DesktopLyrics::setLines(count); },
                                                  {{1, "1 句"}, {2, "2 句"}, {3, "3 句"}, {5, "5 句"}});
                                      },
-                                     "行数 桌面歌词 lines"),
+                                     "行数 排版 desktop lyrics lines"),
                              Row::select(
                                      "settings#desktopAlign", "对齐方式",
                                      [] {
@@ -567,7 +504,19 @@ namespace SettingsScreen::detail {
                                                   {DesktopLyrics::ALIGN_CENTER, "居中"},
                                                   {DesktopLyrics::ALIGN_RIGHT, "右对齐"}});
                                      },
-                                     "对齐 左对齐 居中 右对齐 桌面歌词 align"),
+                                     "对齐 左对齐 居中 右对齐 排版 desktop lyrics align"),
+                             Row::toggle(
+                                     "settings#desktopLyrics", "显示桌面歌词", [] { return DesktopLyrics::enabled(); },
+                                     [](bool on) { DesktopLyrics::setEnabled(on); }, "开关 desktop lyrics"),
+                             Row::toggle(
+                                     "settings#desktopLocked", "锁定桌面歌词", [] { return DesktopLyrics::locked(); },
+                                     [](bool on) { DesktopLyrics::setLocked(on); },
+                                     "显示 锁定 穿透 desktop lyrics lock"),
+                             Row::toggle(
+                                     "settings#desktopYield", "全屏时隐藏",
+                                     [] { return DesktopLyrics::hiddenOnFullscreen(); },
+                                     [](bool on) { DesktopLyrics::setHiddenOnFullscreen(on); },
+                                     "显示 全屏 隐藏 desktop lyrics fullscreen hide"),
                      };
                  }},
         };

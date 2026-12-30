@@ -52,7 +52,6 @@ namespace SettingsScreen::detail {
 
     std::vector<spec::Group> playbackGroups();
     std::vector<spec::Group> lyricsGroups();
-    std::vector<spec::Group> desktopLyricsGroups();
     std::vector<spec::Group> downloadsGroups();
     std::vector<spec::Group> lookGroups();
     void lookBeforeRender(const std::vector<std::pair<std::string, float>>& offsets);
