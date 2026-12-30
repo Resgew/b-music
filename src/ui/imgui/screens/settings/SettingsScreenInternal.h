@@ -53,6 +53,7 @@ namespace SettingsScreen::detail {
 
     std::vector<spec::Group> playbackGroups();
     std::vector<spec::Group> lyricsGroups();
+    std::vector<spec::Group> playerGroups();
     std::vector<spec::Group> downloadsGroups();
     std::vector<spec::Group> appearanceGroups();
     std::vector<spec::Group> layoutGroups();

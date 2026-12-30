@@ -12,7 +12,6 @@
 #include "ui/imgui/panel/UiTheme.h"
 #include "ui/imgui/panel/UiWidgets.h"
 #include "ui/imgui/screens/lyrics/LyricsAppearance.h"
-#include "ui/imgui/screens/lyrics/LyricsPage.h"
 #include "ui/imgui/screens/lyrics/LyricsView.h"
 #include "ui/imgui/screens/settings/EqualizerDialog.h"
 #include "ui/imgui/screens/shell/FileDialog.h"
@@ -452,6 +451,11 @@ namespace SettingsScreen::detail {
                                      "脏话 打码 敏感词 星号 fix fuck"),
                      };
                  }},
+        };
+    }
+
+    std::vector<Group> playerGroups() {
+        return {
                 {"lyrics.view", "显示与字体",
                  [] {
                      return std::vector<Row>{
@@ -468,9 +472,6 @@ namespace SettingsScreen::detail {
                                        "字体 滚动 font scroll"),
                              Row::font("settings#motionFont", "动态歌词字体", UiFont::LYRIC_MOTION,
                                        "字体 动态 font motion"),
-                             Row::toggle(
-                                     "settings#lyricRemainingTime", "进度条显示剩余时间", LyricsPage::remainingTime,
-                                     LyricsPage::setRemainingTime, "剩余时间 倒计时 进度条 时间 remaining time"),
                      };
                  }},
                 {"lyrics.scroll", "滚动歌词效果", scrollLyricEffectRows},

@@ -215,6 +215,7 @@ namespace SettingsScreen {
         enum Section {
             SECTION_PLAYBACK,
             SECTION_LYRICS,
+            SECTION_PLAYER,
             SECTION_DOWNLOADS,
             SECTION_THEMES,
             SECTION_APPEARANCE,
@@ -235,8 +236,10 @@ namespace SettingsScreen {
             static const std::vector<spec::Page> list = {
                     {SECTION_PLAYBACK, "settings#playback", "播放", Icon::PLAY, GROUP_MUSIC, {}, {},
                      detail::playbackGroups, {}, {}},
-                    {SECTION_LYRICS, "settings#lyrics", "歌词", Icon::LYRICS, GROUP_MUSIC, {}, {}, detail::lyricsGroups,
-                     {}, {}},
+                    {SECTION_LYRICS, "settings#lyrics", "歌词解析", Icon::LYRICS, GROUP_MUSIC, {},
+                     "歌词 词源 翻译 罗马音 振假名 简繁 逐字 lyrics parse", detail::lyricsGroups, {}, {}},
+                    {SECTION_PLAYER, "settings#player", "播放器", Icon::ALBUM, GROUP_MUSIC, {},
+                     "歌词页 播放页 显示 字体 滚动 动态 背景 流体 封面 player lyrics", detail::playerGroups, {}, {}},
                     {SECTION_DOWNLOADS, "settings#downloads", "下载与本地", Icon::DOWNLOAD, GROUP_MUSIC, {}, {},
                      detail::downloadsGroups, {}, {}},
                     {SECTION_THEMES,
