@@ -295,7 +295,7 @@ namespace SongPage {
                 if (!Account::signedIn()) {
                     LoginDialog::open();
                 } else {
-                    Library::like(song.id, !liked);
+                    Library::like(song.id, !liked, song.name);
                 }
             }
             float extraX = x + playW + BUTTON_GAP + likeW + BUTTON_GAP;

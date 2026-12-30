@@ -775,7 +775,7 @@ namespace PlayerBar {
                 if (!Account::signedIn()) {
                     LoginDialog::open();
                 } else {
-                    Library::like(song.id, !liked);
+                    Library::like(song.id, !liked, song.name);
                 }
             }
         }
@@ -1102,7 +1102,7 @@ namespace PlayerBar {
                         closeOverflow();
                         LoginDialog::open();
                     } else {
-                        Library::like(overflowSong.id, !liked);
+                        Library::like(overflowSong.id, !liked, overflowSong.name);
                     }
                     break;
                 case Tool::Comment:

@@ -190,7 +190,7 @@ namespace Hotkeys {
                 }
                 return;
             }
-            Library::like(song->id, !Library::likes(song->id));
+            Library::like(song->id, !Library::likes(song->id), song->name);
         }
 
         void toggleLyrics() {

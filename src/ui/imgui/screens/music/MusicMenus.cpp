@@ -381,7 +381,7 @@ namespace MusicMenus {
                         items.push_back(ActionMenuItem::make("从歌单中删除", Icon::TRASH,
                                                              [target, playlist] {
                                                                  if (playlist == Library::liked()) {
-                                                                     Library::like(target.id, false);
+                                                                     Library::like(target.id, false, target.name);
                                                                  } else {
                                                                      Playlists::removeTracks(playlist, {target.id});
                                                                  }
