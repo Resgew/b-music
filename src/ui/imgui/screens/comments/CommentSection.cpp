@@ -62,6 +62,8 @@ namespace CommentSection {
         constexpr float COMPOSER_BOTTOM = 12.0f;
         constexpr float SEND_H = 28.0f;
         constexpr float SEND_INSET = 6.0f;
+        constexpr float SORT_H = 28.0f;
+        constexpr float SORT_GAP = 14.0f;
         constexpr float ACTION_GAP = 4.0f;
         constexpr float STATUS_H = 56.0f;
         constexpr float END_GAP = 16.0f;
@@ -646,6 +648,47 @@ namespace CommentSection {
             return COMPOSER_TOP + FIELD_H + COMPOSER_BOTTOM;
         }
 
+        bool showSortBar(const Comments::Thread& thread) {
+            return !thread.items.empty() || thread.loading || thread.page > 0 || !thread.problem.empty() ||
+                    thread.sort != Comments::Sort::Recommended;
+        }
+
+        void drawSortBar(const Scope& scope, const Comments::Thread& thread, float left, float right, float y) {
+            struct Option {
+                Comments::Sort sort;
+                const char* label;
+            };
+            static constexpr Option options[] = {
+                    {Comments::Sort::Recommended, "推荐"},
+                    {Comments::Sort::Hot, "最热"},
+                    {Comments::Sort::Latest, "最新"},
+            };
+            float x = right - RIGHT;
+            for (int i = 2; i >= 0; --i) {
+                const Option& opt = options[i];
+                bool active = thread.sort == opt.sort;
+                int weight = active ? UiFont::BOLD : UiFont::MEDIUM;
+                float w = UiFont::width(opt.label, weight, UiWidgets::TEXT_SMALL);
+                x -= w;
+                std::string id = inputOf(scope) + "#sort#" + std::to_string(i);
+                bool hovered = !scope.blocked && NewUi::hit(x - 5.0f, y, w + 10.0f, SORT_H);
+                float lit = UiState::motion(id + "#hover", hovered ? 1.0f : 0.0f, 20.0f);
+                uint32_t ink = active ? UiTheme::accentText()
+                                      : UiRender::mix(UiTheme::textFaint(), UiTheme::textPrimary(), lit);
+                UiRender::textLine(opt.label, x, y, SORT_H, ink, weight, UiWidgets::TEXT_SMALL);
+                if (hovered) {
+                    UiCursor::hand();
+                }
+                if (!scope.blocked && NewUi::click(x - 5.0f, y, w + 10.0f, SORT_H)) {
+                    UiSound::request(UiSound::TICK);
+                    Comments::setSort(scope.kind, scope.id, opt.sort);
+                }
+                if (i > 0) {
+                    x -= SORT_GAP;
+                }
+            }
+        }
+
         void message(const std::string& text, float left, float right, float y, float h) {
             float w = UiFont::width(text, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
             UiRender::textLine(text, (left + right - w) * 0.5f, y, h, UiTheme::textMuted(), UiFont::MEDIUM,
@@ -667,7 +710,7 @@ namespace CommentSection {
         settle();
         Scope scope{kind, id, true};
         const Comments::Thread& thread = Comments::thread(kind, id);
-        float total = composerHeight();
+        float total = composerHeight() + (showSortBar(thread) ? SORT_H : 0.0f);
         for (const Comments::Comment& comment : thread.items) {
             total += item(scope, comment, 0, 0.0f, 0.0f, width, false);
         }
@@ -690,6 +733,12 @@ namespace CommentSection {
                      0);
         }
         float cursor = y + composerHeight();
+        if (showSortBar(thread)) {
+            if (cursor + SORT_H >= top && cursor <= bottom) {
+                drawSortBar(scope, thread, left, right, cursor);
+            }
+            cursor += SORT_H;
+        }
         for (size_t i = 0; i < thread.items.size(); i++) {
             const Comments::Comment& comment = thread.items[i];
             float h = item(scope, comment, 0, left, cursor, width, false);

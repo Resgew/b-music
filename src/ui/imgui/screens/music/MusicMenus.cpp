@@ -246,6 +246,10 @@ namespace MusicMenus {
 
     void song(const MusicSearch::Song& song, std::int64_t playlist, float x, float y) {
         MusicSearch::Song target = song;
+        if (playlist > 0 && target.sourceId <= 0 && target.sourceType.empty()) {
+            target.sourceId = playlist;
+            target.sourceType = "list";
+        }
         NewUi::openMenu(
                 "menu#song",
                 [target, playlist] {

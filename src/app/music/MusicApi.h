@@ -14,6 +14,8 @@
 
 namespace MusicApi {
 
+    enum class Channel { Xeapi, Eapi, Weapi };
+
     using Client = b_music_base_ncm::CloudMusicClient;
     template <class T>
     using Result = b_music_base_ncm::Result<T>;
@@ -25,6 +27,8 @@ namespace MusicApi {
     bool ready();
     Client& client();
     void setClient(std::shared_ptr<Client> client);
+    Channel channel();
+    void setChannel(Channel value);
     std::uint64_t sessionId();
     void post(Work work, AsyncTasks::Failure fail);
     bool hasSession();

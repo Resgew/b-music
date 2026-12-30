@@ -50,6 +50,7 @@ enum class AudioLevel : std::uint8_t {
   Jyeffect = 5,
   Sky = 6,
   Jymaster = 7,
+  Vivid = 8,
 };
 
 enum class CommentResourceType : std::uint8_t {
@@ -64,9 +65,10 @@ enum class CommentResourceType : std::uint8_t {
 };
 
 enum class CommentSortType : int {
-  Recommended = 99,
+  Recommended = 1,
   Popular = 2,
   Latest = 3,
+  Default = 99,
 };
 
 std::string_view audio_level_to_string(AudioLevel level) noexcept;
@@ -405,7 +407,7 @@ enum class QualityAccess : std::uint8_t { Unknown, Allowed, Denied };
 
 struct AccountQualityRights {
   using Levels = std::array<QualityAccess,
-                            static_cast<std::size_t>(AudioLevel::Jymaster) + 1>;
+                            static_cast<std::size_t>(AudioLevel::Vivid) + 1>;
   Levels levels{};
   std::int64_t expires_in_ms = 0;
   bool complete = false;
@@ -577,6 +579,7 @@ struct SongQualityDetail {
   std::optional<AudioQualitySpec> jyeffect;
   std::optional<AudioQualitySpec> sky;
   std::optional<AudioQualitySpec> jymaster;
+  std::optional<AudioQualitySpec> vivid;
 };
 
 struct SongChorus {

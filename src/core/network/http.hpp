@@ -4,7 +4,10 @@
 #include <core/base/types.hpp>
 #include <core/cookie/cookie.hpp>
 #include <core/crypto/crypto.hpp>
+#include <core/network/device_info.hpp>
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -34,25 +37,24 @@ void set_global_proxy_override(GlobalProxyMode mode,
 void apply_global_proxy_to_curl(void *curl);
 
 struct HttpConfig {
-  long connect_timeout_ms = 20000;
-  long read_timeout_ms = 20000;
+  long connect_timeout_ms = 6000;
+  long read_timeout_ms = 10000;
   bool follow_redirects = true;
   bool verify_tls = true;
   std::string proxy_url;
   bool disable_proxy = false;
-  std::string app_ver = "2.10.11";
-  std::string app_ver_full = "3.1.44.205670";
-  std::string device_id =
-      "85AB8BCFA09AAC6B2AB29B93E50D6106B4F62F1D00E04C8E4D0B";
-  std::string os_ver = "Microsoft-Windows-10-Home-China-build-22621-64bit";
-  std::string client_sign =
-      "A0:29:42:EA:F5:F6@@@303030305F303030305F303030305F303030315F363437395F41"
-      "3741305F464132305F304430462@@@@@@916b3d6e-c58d-47f7-a316-8f753e2a075a312"
-      "44077e6f6945327b380d9d975dbb7";
+  std::string app_ver{kDefaultAppVer};
+  std::string app_ver_full{kDefaultAppVerFull};
+  std::string device_id;
+  std::string os_ver;
+  std::string client_sign;
   std::string real_ip;
   bool auto_save_cookies = false;
   std::filesystem::path cookie_file_path;
 };
+
+void apply_http_config_to_curl(void *curl, const HttpConfig &cfg,
+                               std::string_view url = {});
 
 struct HttpResponse {
   int status_code = 0;
@@ -72,6 +74,9 @@ struct ApiRequestOptions {
   UserAgentType ua = UserAgentType::Client;
   bool need_anti_cheat_token = false;
   bool encrypted_response = false;
+  bool allow_degrade = true;
+  long connect_timeout_ms = 0;
+  long read_timeout_ms = 0;
   std::vector<std::pair<std::string, std::string>> extra_headers;
   std::string os;
 };
@@ -108,19 +113,43 @@ public:
   Result<HttpResponse> raw_request(
       HttpMethod method, std::string_view url, std::string_view body = {},
       const std::vector<std::pair<std::string, std::string>> &headers = {},
-      bool include_cookies = false);
+      bool include_cookies = false, long connect_timeout_ms = 0,
+      long read_timeout_ms = 0);
 
   Result<HttpResponse> api_request(const ApiRequestOptions &options);
 
-  [[nodiscard]] static std::string choose_user_agent(UserAgentType ua,
-                                                     std::string_view app_ver);
+  [[nodiscard]] static std::string
+  choose_user_agent(UserAgentType ua,
+                    std::string_view app_ver = kDefaultAppVerFull);
 
 private:
+  void ensure_anonymous_session(const HttpConfig &cfg,
+                                std::string_view app_ver);
+  Result<HttpResponse> execute_api_request(const ApiRequestOptions &options,
+                                           const HttpConfig &cfg,
+                                           const std::string &app_ver);
+  bool is_xeapi_globally_degraded();
+  void record_xeapi_outcome(bool success);
+  std::uint64_t current_pool_epoch() const noexcept;
+  void *acquire_curl_handle(std::uint64_t &out_epoch);
+  void release_curl_handle(void *handle, std::uint64_t epoch, bool reusable);
+
   mutable std::mutex mutex_;
   HttpConfig config_;
+  std::atomic<std::uint64_t> config_epoch_{1};
+  std::mutex curl_pool_mutex_;
+  std::vector<void *> curl_pool_;
+  std::uint64_t curl_pool_epoch_ = 0;
   std::shared_ptr<CookieJar> cookie_jar_;
   crypto::XeapiPublicKey xeapi_pubkey_;
   crypto::XeapiSession xeapi_session_;
+  std::chrono::steady_clock::time_point xeapi_session_updated_at_{};
+  std::mutex anon_mutex_;
+  std::chrono::steady_clock::time_point anon_retry_after_{};
+  std::mutex degrade_mutex_;
+  int xeapi_failures_ = 0;
+  std::chrono::steady_clock::time_point xeapi_window_start_{};
+  std::chrono::steady_clock::time_point xeapi_degrade_until_{};
 };
 
 }

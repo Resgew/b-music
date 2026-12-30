@@ -8,6 +8,28 @@ namespace {
 
 using namespace detail;
 
+int comment_server_resource_type(CommentResourceType type) noexcept {
+  switch (type) {
+  case CommentResourceType::Song:
+    return 4;
+  case CommentResourceType::Mv:
+    return 5;
+  case CommentResourceType::Playlist:
+    return 0;
+  case CommentResourceType::Album:
+    return 3;
+  case CommentResourceType::DjProgram:
+    return 1;
+  case CommentResourceType::Video:
+    return 62;
+  case CommentResourceType::Event:
+    return 2;
+  case CommentResourceType::DjRadio:
+    return 14;
+  }
+  return 4;
+}
+
 }
 
 Result<PlaylistSummary>
@@ -106,9 +128,8 @@ Result<bool> CloudMusicClient::make_playlist_public(std::int64_t playlist_id) {
   data["id"] = playlist_id;
   data["privacy"] = 0;
 
-  const auto opts =
-      make_endpoint_options("/api/playlist/update/privacy", data.dump(),
-                            EncryptionMode::Weapi, false);
+  const auto opts = make_endpoint_options("/api/playlist/update/privacy",
+                                          data.dump(), default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "make_playlist_public"));
@@ -149,7 +170,7 @@ Result<bool> CloudMusicClient::update_playlist_track_order(
   data["trackIds"] = arr.dump();
   data["op"] = "update";
 
-  const auto opts = make_endpoint_options("/api/playlist/manipulate/tracks",
+  const auto opts = make_endpoint_options("/api/v1/playlist/manipulate/tracks",
                                           data.dump(), default_crypto_, false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
@@ -159,7 +180,7 @@ Result<bool> CloudMusicClient::update_playlist_track_order(
 
 Result<PlaylistCatalogueResult> CloudMusicClient::get_playlist_categories() {
   const auto opts = make_endpoint_options("/api/playlist/catalogue", "{}",
-                                          EncryptionMode::Weapi, false);
+                                          default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "get_playlist_categories"));
@@ -202,7 +223,7 @@ Result<PlaylistListResult> CloudMusicClient::get_top_playlists(
   data["total"] = true;
 
   const auto opts = make_endpoint_options("/api/playlist/list", data.dump(),
-                                          EncryptionMode::Weapi, false);
+                                          default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "get_top_playlists"));
@@ -228,9 +249,8 @@ CloudMusicClient::get_highquality_playlists(std::string_view cat, int limit,
   data["lasttime"] = last_time;
   data["total"] = true;
 
-  const auto opts =
-      make_endpoint_options("/api/playlist/highquality/list", data.dump(),
-                            EncryptionMode::Weapi, false);
+  const auto opts = make_endpoint_options("/api/playlist/highquality/list",
+                                          data.dump(), default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "get_highquality_playlists"));
@@ -317,7 +337,7 @@ CloudMusicClient::get_artist_albums(std::int64_t artist_id, int limit,
 
   const auto opts =
       make_endpoint_options("/api/artist/albums/" + std::to_string(artist_id),
-                            data.dump(), EncryptionMode::Weapi, false);
+                            data.dump(), default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "get_artist_albums"));
@@ -346,7 +366,7 @@ CloudMusicClient::get_artist_mvs(std::int64_t artist_id, int limit,
   data["total"] = true;
 
   const auto opts = make_endpoint_options("/api/artist/mvs", data.dump(),
-                                          EncryptionMode::Weapi, false);
+                                          default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "get_artist_mvs"));
 
@@ -363,8 +383,8 @@ Result<bool> CloudMusicClient::get_artist_followed(std::int64_t artist_id) {
   nlohmann::json data;
   data["id"] = artist_id;
 
-  const auto opts = make_endpoint_options(
-      "/api/artist/detail/dynamic", data.dump(), EncryptionMode::Weapi, false);
+  const auto opts = make_endpoint_options("/api/artist/detail/dynamic",
+                                          data.dump(), default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "get_artist_followed"));
@@ -379,7 +399,7 @@ Result<bool> CloudMusicClient::subscribe_artist(std::int64_t artist_id,
 
   const std::string path = subscribe ? "/api/artist/sub" : "/api/artist/unsub";
   const auto opts =
-      make_endpoint_options(path, data.dump(), EncryptionMode::Weapi, false);
+      make_endpoint_options(path, data.dump(), default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "subscribe_artist"));
   return j_int(doc, "code", -1) == 200;
@@ -393,7 +413,7 @@ CloudMusicClient::get_subscribed_artists(int limit, int offset) {
   data["total"] = true;
 
   const auto opts = make_endpoint_options("/api/artist/sublist", data.dump(),
-                                          EncryptionMode::Weapi, false);
+                                          default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "get_subscribed_artists"));
@@ -416,7 +436,7 @@ CloudMusicClient::get_new_albums(std::string_view area, int limit, int offset) {
   data["total"] = true;
 
   const auto opts = make_endpoint_options("/api/album/new", data.dump(),
-                                          EncryptionMode::Weapi, false);
+                                          default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "get_new_albums"));
 
@@ -439,7 +459,7 @@ Result<bool> CloudMusicClient::subscribe_album(std::int64_t album_id,
 
   const std::string path = subscribe ? "/api/album/sub" : "/api/album/unsub";
   const auto opts =
-      make_endpoint_options(path, data.dump(), EncryptionMode::Weapi, false);
+      make_endpoint_options(path, data.dump(), default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "subscribe_album"));
   return j_int(doc, "code", -1) == 200;
@@ -453,7 +473,7 @@ Result<AlbumListResult> CloudMusicClient::get_subscribed_albums(int limit,
   data["total"] = true;
 
   const auto opts = make_endpoint_options("/api/album/sublist", data.dump(),
-                                          EncryptionMode::Weapi, false);
+                                          default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "get_subscribed_albums"));
@@ -473,6 +493,31 @@ Result<AlbumListResult> CloudMusicClient::get_subscribed_albums(int limit,
 Result<TypedSearchResult>
 CloudMusicClient::search_typed(std::string_view keywords, SearchType type,
                                int limit, int offset) {
+  if (type == SearchType::Song) {
+    nlohmann::json data;
+    data["keyword"] = std::string(keywords);
+    data["scene"] = "normal";
+    data["limit"] = limit;
+    data["offset"] = offset;
+    data["needCorrect"] = true;
+
+    const auto opts = make_endpoint_options(
+        "/api/search/song/list/page", data.dump(), default_crypto_, false);
+    BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
+    BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "search_typed"));
+
+    TypedSearchResult out{};
+    out.code = j_int(doc, "code", -1);
+    out.type = type;
+    out.raw_json = resp.body;
+    if (out.code != 200) {
+      return out;
+    }
+    out.songs = parse_search_song_page(doc, limit, offset, out.total_count,
+                                       out.has_more);
+    return out;
+  }
+
   nlohmann::json data;
   data["s"] = std::string(keywords);
   data["type"] = static_cast<int>(type);
@@ -542,32 +587,94 @@ CloudMusicClient::search_typed(std::string_view keywords, SearchType type,
 }
 
 Result<std::vector<HotSearchItem>> CloudMusicClient::get_hot_search_list() {
-  const auto opts = make_endpoint_options("/api/hotsearchlist/get", "{}",
-                                          EncryptionMode::Weapi, false);
+  const auto opts = make_endpoint_options("/api/search/pc/chart/list", "{}",
+                                          default_crypto_, false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "get_hot_search_list"));
 
   std::vector<HotSearchItem> out;
-  if (doc.contains("data") && doc["data"].is_array()) {
-    for (const auto &el : doc["data"]) {
+  auto parse_hot_array = [&](const nlohmann::json &arr) {
+    if (!arr.is_array()) {
+      return;
+    }
+    for (const auto &el : arr) {
       if (!el.is_object()) {
         continue;
       }
       HotSearchItem item{};
-      item.search_word = j_str(el, "searchWord");
+      item.search_word = j_str(el, "searchWord", j_str(el, "toUserWord"));
       item.score = j_i64(el, "score", 0);
       item.content = j_str(el, "content");
       item.icon_url = j_str(el, "iconUrl");
       item.icon_type = j_int(el, "iconType", 0);
-      out.push_back(std::move(item));
+      if (!item.search_word.empty()) {
+        out.push_back(std::move(item));
+      }
     }
+  };
+
+  if (doc.contains("data") && doc["data"].is_object()) {
+    const auto &d = doc["data"];
+    std::string tab_id = "HOT_SEARCH_SONG#@#";
+    if (d.contains("tabInfo") && d["tabInfo"].is_object() &&
+        d["tabInfo"].contains("list") && d["tabInfo"]["list"].is_array() &&
+        !d["tabInfo"]["list"].empty()) {
+      bool has_song_tab = false;
+      std::string first_id;
+      for (const auto &t : d["tabInfo"]["list"]) {
+        if (!t.is_object()) {
+          continue;
+        }
+        const std::string tid = j_str(t, "id");
+        if (first_id.empty() && !tid.empty()) {
+          first_id = tid;
+        }
+        if (tid == tab_id) {
+          has_song_tab = true;
+          break;
+        }
+      }
+      if (!has_song_tab && !first_id.empty()) {
+        tab_id = std::move(first_id);
+      }
+    }
+    if (d.contains("items") && d["items"].is_object()) {
+      const auto &items = d["items"];
+      if (items.contains(tab_id) && items[tab_id].is_array()) {
+        parse_hot_array(items[tab_id]);
+      } else {
+        for (auto it = items.begin(); it != items.end(); ++it) {
+          if (it.value().is_array() && !it.value().empty()) {
+            parse_hot_array(it.value());
+            break;
+          }
+        }
+      }
+    }
+    if (out.empty() && !tab_id.empty()) {
+      nlohmann::json detail_req;
+      detail_req["id"] = tab_id;
+      const auto detail_opts =
+          make_endpoint_options("/api/search/pc/chart/detail",
+                                detail_req.dump(), default_crypto_, false);
+      if (auto dresp = http_.api_request(detail_opts)) {
+        if (auto ddoc =
+                parse_response_json(*dresp, "get_hot_search_chart_detail");
+            ddoc && ddoc->contains("data") && (*ddoc)["data"].is_object() &&
+            (*ddoc)["data"].contains("itemList")) {
+          parse_hot_array((*ddoc)["data"]["itemList"]);
+        }
+      }
+    }
+  } else if (doc.contains("data") && doc["data"].is_array()) {
+    parse_hot_array(doc["data"]);
   }
   return out;
 }
 
 Result<DefaultSearchKeyword> CloudMusicClient::get_default_search_keyword() {
-  const auto opts = make_endpoint_options("/api/search/defaultkeyword/get",
+  const auto opts = make_endpoint_options("/api/search/default/keyword/get",
                                           "{}", default_crypto_, false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
@@ -577,9 +684,14 @@ Result<DefaultSearchKeyword> CloudMusicClient::get_default_search_keyword() {
   out.code = j_int(doc, "code", -1);
   if (doc.contains("data") && doc["data"].is_object()) {
     const auto &d = doc["data"];
-    out.show_keyword = j_str(d, "showKeyword");
-    out.real_keyword = j_str(d, "realkeyword");
-    out.search_type = j_int(d, "searchType", 1);
+    const nlohmann::json *kw = &d;
+    if (d.contains("keywords") && d["keywords"].is_array() &&
+        !d["keywords"].empty() && d["keywords"][0].is_object()) {
+      kw = &d["keywords"][0];
+    }
+    out.show_keyword = j_str(*kw, "showKeyword");
+    out.real_keyword = j_str(*kw, "realkeyword");
+    out.search_type = j_int(*kw, "searchType", 1);
   }
   return out;
 }
@@ -587,19 +699,104 @@ Result<DefaultSearchKeyword> CloudMusicClient::get_default_search_keyword() {
 Result<SearchMultimatchResult>
 CloudMusicClient::get_search_multimatch(std::string_view keywords) {
   nlohmann::json data;
-  data["s"] = std::string(keywords);
-  data["type"] = 1;
+  data["keyword"] = std::string(keywords);
+  data["scene"] = "normal";
 
-  const auto opts =
-      make_endpoint_options("/api/search/suggest/multimatch", data.dump(),
-                            EncryptionMode::Weapi, false);
+  const auto opts = make_endpoint_options("/api/search/bestmatch/get",
+                                          data.dump(), default_crypto_, false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "get_search_multimatch"));
 
   SearchMultimatchResult out{};
   out.code = j_int(doc, "code", -1);
-  if (doc.contains("result") && doc["result"].is_object()) {
+  if (doc.contains("data") && doc["data"].is_object() &&
+      doc["data"].contains("resDTOList") &&
+      doc["data"]["resDTOList"].is_array()) {
+    for (const auto &entry : doc["data"]["resDTOList"]) {
+      if (!entry.is_object()) {
+        continue;
+      }
+      const nlohmann::json &dto =
+          entry.contains("resourceDTO") && entry["resourceDTO"].is_object()
+              ? entry["resourceDTO"]
+              : entry;
+      const std::string rtype =
+          j_str(dto, "resourceType",
+                j_str(dto, "type", j_str(entry, "resourceType")));
+      const nlohmann::json &base =
+          dto.contains("baseInfo") && dto["baseInfo"].is_object()
+              ? dto["baseInfo"]
+              : dto;
+      const std::int64_t dto_id = j_i64(dto, "resourceId", 0);
+      std::string ui_image;
+      if (dto.contains("uiElement") && dto["uiElement"].is_object() &&
+          dto["uiElement"].contains("image") &&
+          dto["uiElement"]["image"].is_object()) {
+        ui_image = j_str(dto["uiElement"]["image"], "imageUrl");
+      }
+
+      if (rtype == "artist") {
+        const nlohmann::json &src =
+            base.contains("artistDTO") && base["artistDTO"].is_object()
+                ? base["artistDTO"]
+                : base;
+        ArtistBrief ar = parse_artist_brief(src);
+        if (ar.id <= 0) {
+          ar.id = dto_id;
+        }
+        if (ar.pic_url.empty() && !ui_image.empty()) {
+          ar.pic_url = ui_image;
+          ar.avatar_url = ui_image;
+        }
+        if (ar.id > 0) {
+          out.artists.push_back(std::move(ar));
+        }
+      } else if (rtype == "album") {
+        const nlohmann::json &src =
+            base.contains("albumDTO") && base["albumDTO"].is_object()
+                ? base["albumDTO"]
+                : base;
+        AlbumBrief al = parse_album_brief(src);
+        if (al.id <= 0) {
+          al.id = dto_id;
+        }
+        if (al.pic_url.empty() && !ui_image.empty()) {
+          al.pic_url = ui_image;
+        }
+        if (al.id > 0) {
+          out.albums.push_back(std::move(al));
+        }
+      } else if (rtype == "playlist" || rtype == "list") {
+        const nlohmann::json &src =
+            base.contains("playlistDTO") && base["playlistDTO"].is_object()
+                ? base["playlistDTO"]
+                : base;
+        PlaylistSummary pl = parse_playlist_summary(src);
+        if (pl.id <= 0) {
+          pl.id = dto_id;
+        }
+        if (pl.cover_img_url.empty() && !ui_image.empty()) {
+          pl.cover_img_url = ui_image;
+        }
+        if (pl.id > 0) {
+          out.playlists.push_back(std::move(pl));
+        }
+      } else if (rtype == "song") {
+        const nlohmann::json &src = base.contains("simpleSongData") &&
+                                            base["simpleSongData"].is_object()
+                                        ? base["simpleSongData"]
+                                        : base;
+        MusicDetail song = parse_music_detail(src);
+        if (song.song_id <= 0) {
+          song.song_id = dto_id;
+        }
+        if (song.song_id > 0) {
+          out.songs.push_back(std::move(song));
+        }
+      }
+    }
+  } else if (doc.contains("result") && doc["result"].is_object()) {
     const auto &r = doc["result"];
     if (r.contains("artist") && r["artist"].is_array()) {
       for (const auto &a : r["artist"]) {
@@ -661,15 +858,33 @@ Result<CommentListResult> CloudMusicClient::get_comments(
     CommentResourceType type, std::int64_t resource_id, int page_no,
     int page_size, CommentSortType sort_type, std::string_view cursor,
     std::string_view thread_id) {
+  const int safe_page = std::max(1, page_no);
+  const int safe_size = std::max(1, page_size);
+  std::string resolved_cursor(cursor);
+  if (safe_page <= 1) {
+    if (resolved_cursor.empty()) {
+      resolved_cursor = "0";
+    }
+  } else if (resolved_cursor.empty() || resolved_cursor == "0") {
+    const int offset = (safe_page - 1) * safe_size;
+    if (sort_type == CommentSortType::Popular) {
+      resolved_cursor = "normalHot#" + std::to_string(offset);
+    } else if (sort_type == CommentSortType::Recommended) {
+      resolved_cursor = std::to_string(offset);
+    } else {
+      resolved_cursor = "0";
+    }
+  }
+
   nlohmann::json data;
   data["threadId"] = thread_id.empty()
                          ? make_comment_thread_id(type, resource_id)
                          : std::string(thread_id);
-  data["pageNo"] = page_no;
-  data["pageSize"] = page_size;
+  data["pageNo"] = safe_page;
+  data["pageSize"] = safe_size;
   data["showInner"] = true;
   data["sortType"] = static_cast<int>(sort_type);
-  data["cursor"] = std::string(cursor);
+  data["cursor"] = resolved_cursor;
 
   const auto opts = make_endpoint_options("/api/v2/resource/comments",
                                           data.dump(), default_crypto_, false);
@@ -686,6 +901,19 @@ Result<CommentListResult> CloudMusicClient::get_comments(
     if (d.contains("comments") && d["comments"].is_array()) {
       for (const auto &c : d["comments"]) {
         out.comments.push_back(parse_comment_item(c));
+      }
+    }
+    if ((out.cursor.empty() || out.cursor == "0") && out.has_more &&
+        !out.comments.empty()) {
+      if (sort_type == CommentSortType::Latest ||
+          sort_type == CommentSortType::Default) {
+        if (out.comments.back().time > 0) {
+          out.cursor = std::to_string(out.comments.back().time);
+        }
+      } else if (sort_type == CommentSortType::Popular) {
+        out.cursor = "normalHot#" + std::to_string(safe_page * safe_size);
+      } else {
+        out.cursor = std::to_string(safe_page * safe_size);
       }
     }
   }
@@ -747,7 +975,7 @@ Result<bool> CloudMusicClient::like_comment(CommentResourceType type,
   const std::string path =
       like ? "/api/v1/comment/like" : "/api/v1/comment/unlike";
   const auto opts =
-      make_endpoint_options(path, data.dump(), EncryptionMode::Weapi, false);
+      make_endpoint_options(path, data.dump(), default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "like_comment"));
   return j_int(doc, "code", -1) == 200;
@@ -763,14 +991,20 @@ Result<CommentItem> CloudMusicClient::add_comment(CommentResourceType type,
                          ? make_comment_thread_id(type, resource_id)
                          : std::string(thread_id);
   data["content"] = std::string(content);
+  data["resourceType"] = comment_server_resource_type(type);
+  data["resourceId"] = resource_id;
   if (reply_comment_id > 0) {
     data["commentId"] = reply_comment_id;
+  } else {
+    data["expressionPicId"] = -1;
+    data["bubbleId"] = -1;
   }
 
-  const std::string path = reply_comment_id > 0 ? "/api/resource/comments/reply"
-                                                : "/api/resource/comments/add";
+  const std::string path = reply_comment_id > 0
+                               ? "/api/v1/resource/comments/reply"
+                               : "/api/resource/comments/add";
   const auto opts =
-      make_endpoint_options(path, data.dump(), EncryptionMode::Weapi, false);
+      make_endpoint_options(path, data.dump(), default_crypto_, false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "add_comment"));
 
@@ -796,9 +1030,8 @@ Result<bool> CloudMusicClient::delete_comment(CommentResourceType type,
                          : std::string(thread_id);
   data["commentId"] = comment_id;
 
-  const auto opts =
-      make_endpoint_options("/api/resource/comments/delete", data.dump(),
-                            EncryptionMode::Weapi, false);
+  const auto opts = make_endpoint_options("/api/resource/comments/delete",
+                                          data.dump(), default_crypto(), false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "delete_comment"));
   return j_int(doc, "code", -1) == 200;

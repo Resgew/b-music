@@ -9,5 +9,6 @@
 #include <core/crypto/crypto.hpp>
 #include <core/favorite/favorite.hpp>
 #include <core/lyric/lyric.hpp>
+#include <core/network/device_info.hpp>
 #include <core/network/http.hpp>
 #include <core/unblock/unblock.hpp>

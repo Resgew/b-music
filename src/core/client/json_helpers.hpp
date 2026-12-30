@@ -353,6 +353,64 @@ inline std::vector<MusicDetail> parse_music_details(const nlohmann::json &songs,
   return out;
 }
 
+inline std::vector<MusicDetail>
+parse_search_song_page(const nlohmann::json &doc, int limit, int offset,
+                       int &total_out, bool &has_more_out) {
+  std::vector<MusicDetail> songs;
+  total_out = 0;
+  has_more_out = false;
+  if (!doc.contains("data") || !doc["data"].is_object()) {
+    return songs;
+  }
+  const auto &d = doc["data"];
+  total_out = j_int(d, "totalCount", 0);
+  has_more_out = j_bool(d, "hasMore", (offset + limit) < total_out);
+  if (!d.contains("resources") || !d["resources"].is_array()) {
+    return songs;
+  }
+  const auto &resources = d["resources"];
+  songs.reserve(resources.size());
+  for (const auto &res : resources) {
+    if (!res.is_object()) {
+      continue;
+    }
+    const nlohmann::json *base =
+        res.contains("baseInfo") && res["baseInfo"].is_object()
+            ? &res["baseInfo"]
+            : nullptr;
+    const nlohmann::json *song_data =
+        base != nullptr && base->contains("simpleSongData") &&
+                (*base)["simpleSongData"].is_object()
+            ? &(*base)["simpleSongData"]
+            : base;
+    if (song_data == nullptr) {
+      continue;
+    }
+    const nlohmann::json *priv = nullptr;
+    if (song_data->contains("privilege") &&
+        (*song_data)["privilege"].is_object()) {
+      priv = &(*song_data)["privilege"];
+    } else if (base != nullptr && base->contains("privilege") &&
+               (*base)["privilege"].is_object()) {
+      priv = &(*base)["privilege"];
+    } else if (res.contains("privilege") && res["privilege"].is_object()) {
+      priv = &res["privilege"];
+    }
+    MusicDetail detail = parse_music_detail(*song_data, priv);
+    if (detail.song_id <= 0) {
+      detail.song_id = j_i64(res, "resourceId", -1);
+    }
+    if (detail.song_id > 0) {
+      songs.push_back(std::move(detail));
+    }
+  }
+  if (songs.empty() && has_more_out) {
+    total_out = 0;
+    has_more_out = false;
+  }
+  return songs;
+}
+
 inline PlaylistSummary parse_playlist_summary(const nlohmann::json &item) {
   PlaylistSummary ps{};
   if (!item.is_object()) {
@@ -512,8 +570,16 @@ inline PlayUrlInfo parse_play_url_item(const nlohmann::json &item) {
   info.type = j_str(item, "type");
   info.encode_type = j_str(item, "encodeType");
   info.level = j_str(item, "level");
+  bool trial_by_priv = false;
+  if (item.contains("freeTrialPrivilege") &&
+      item["freeTrialPrivilege"].is_object()) {
+    const auto &ftp = item["freeTrialPrivilege"];
+    trial_by_priv = j_bool(ftp, "resConsumable", false) &&
+                    j_bool(ftp, "userConsumable", false);
+  }
   info.free_trial =
-      item.contains("freeTrialInfo") && !item["freeTrialInfo"].is_null();
+      (item.contains("freeTrialInfo") && !item["freeTrialInfo"].is_null()) ||
+      trial_by_priv;
   info.source = "ncm";
   return info;
 }

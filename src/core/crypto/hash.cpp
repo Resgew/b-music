@@ -337,4 +337,100 @@ std::vector<std::uint8_t> hkdf_sha256(std::span<const std::uint8_t> ikm,
   return okm;
 }
 
+namespace {
+
+void sha1_block(std::array<std::uint32_t, 5> &state,
+                const std::uint8_t block[64]) noexcept {
+  std::uint32_t w[80]{};
+  for (int i = 0; i < 16; ++i) {
+    w[i] = (static_cast<std::uint32_t>(block[i * 4]) << 24U) |
+           (static_cast<std::uint32_t>(block[i * 4 + 1]) << 16U) |
+           (static_cast<std::uint32_t>(block[i * 4 + 2]) << 8U) |
+           static_cast<std::uint32_t>(block[i * 4 + 3]);
+  }
+  for (int i = 16; i < 80; ++i) {
+    w[i] = rotl32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1U);
+  }
+
+  std::uint32_t a = state[0];
+  std::uint32_t b = state[1];
+  std::uint32_t c = state[2];
+  std::uint32_t d = state[3];
+  std::uint32_t e = state[4];
+
+  for (int i = 0; i < 80; ++i) {
+    std::uint32_t f = 0;
+    std::uint32_t k = 0;
+    if (i < 20) {
+      f = (b & c) | ((~b) & d);
+      k = 0x5a827999U;
+    } else if (i < 40) {
+      f = b ^ c ^ d;
+      k = 0x6ed9eba1U;
+    } else if (i < 60) {
+      f = (b & c) | (b & d) | (c & d);
+      k = 0x8f1bbcdcU;
+    } else {
+      f = b ^ c ^ d;
+      k = 0xca62c1d6U;
+    }
+    const std::uint32_t temp = rotl32(a, 5U) + f + e + k + w[i];
+    e = d;
+    d = c;
+    c = rotl32(b, 30U);
+    b = a;
+    a = temp;
+  }
+
+  state[0] += a;
+  state[1] += b;
+  state[2] += c;
+  state[3] += d;
+  state[4] += e;
+}
+
+}
+
+std::array<std::uint8_t, 20>
+sha1_bytes(std::span<const std::uint8_t> data) noexcept {
+  std::array<std::uint32_t, 5> state = {0x67452301U, 0xefcdab89U, 0x98badcfeU,
+                                        0x10325476U, 0xc3d2e1f0U};
+  const std::size_t full_blocks = data.size() / 64U;
+  for (std::size_t i = 0; i < full_blocks; ++i) {
+    sha1_block(state, data.data() + i * 64U);
+  }
+
+  std::uint8_t tail[128]{};
+  const std::size_t rem = data.size() % 64U;
+  if (rem > 0) {
+    std::memcpy(tail, data.data() + full_blocks * 64U, rem);
+  }
+  tail[rem] = 0x80U;
+
+  const std::size_t pad_blocks = (rem < 56U) ? 1U : 2U;
+  const std::uint64_t bit_len = static_cast<std::uint64_t>(data.size()) * 8ULL;
+  const std::size_t len_off = pad_blocks * 64U - 8U;
+  for (int i = 0; i < 8; ++i) {
+    tail[len_off + static_cast<std::size_t>(i)] =
+        static_cast<std::uint8_t>((bit_len >> ((7 - i) * 8)) & 0xffU);
+  }
+  for (std::size_t b = 0; b < pad_blocks; ++b) {
+    sha1_block(state, tail + b * 64U);
+  }
+
+  std::array<std::uint8_t, 20> out{};
+  for (std::size_t i = 0; i < 5; ++i) {
+    out[i * 4] = static_cast<std::uint8_t>((state[i] >> 24U) & 0xffU);
+    out[i * 4 + 1] = static_cast<std::uint8_t>((state[i] >> 16U) & 0xffU);
+    out[i * 4 + 2] = static_cast<std::uint8_t>((state[i] >> 8U) & 0xffU);
+    out[i * 4 + 3] = static_cast<std::uint8_t>(state[i] & 0xffU);
+  }
+  return out;
+}
+
+std::array<std::uint8_t, 20> sha1_bytes(std::string_view text) noexcept {
+  return sha1_bytes(
+      {reinterpret_cast<const std::uint8_t *>(text.data()), text.size()});
+}
+
 }

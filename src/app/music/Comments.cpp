@@ -104,6 +104,15 @@ namespace Comments {
             }
         }
 
+        b_music_base_ncm::CommentSortType sortTypeOf(Sort sort) {
+            switch (sort) {
+                case Sort::Hot: return b_music_base_ncm::CommentSortType::Popular;
+                case Sort::Latest: return b_music_base_ncm::CommentSortType::Latest;
+                case Sort::Recommended:
+                default: return b_music_base_ncm::CommentSortType::Recommended;
+            }
+        }
+
         std::string threadOf(Kind kind, std::int64_t id) {
             auto found = bound.find({(int) kind, id});
             return found == bound.end() ? std::string() : found->second;
@@ -222,20 +231,37 @@ namespace Comments {
         if (thread == nullptr || thread->loading || !thread->more || !MusicApi::ready()) {
             return;
         }
+        std::string cursor;
+        if (thread->page == 0) {
+            cursor = "0";
+        } else if (!thread->cursor.empty() && thread->cursor != "0") {
+            cursor = thread->cursor;
+        } else if (thread->sort == Sort::Latest) {
+            if (!thread->items.empty() && thread->items.back().time > 0) {
+                cursor = std::to_string(thread->items.back().time);
+            } else {
+                thread->more = false;
+                return;
+            }
+        } else if (thread->sort == Sort::Hot) {
+            cursor = "normalHot#" + std::to_string(thread->page * PAGE);
+        } else {
+            cursor = std::to_string(thread->page * PAGE);
+        }
         thread->loading = true;
         thread->problem.clear();
         int page = thread->page + 1;
-        std::string cursor = thread->cursor.empty() ? std::to_string(thread->page * PAGE) : thread->cursor;
+        int revision = thread->revision;
+        Sort sort = thread->sort;
         int serial = generation;
         std::string bind = threadOf(kind, id);
         MusicApi::request<b_music_base_ncm::CommentListResult>(
-                [kind, id, page, cursor, bind](MusicApi::Client& client) {
-                    return client.get_comments(resource(kind), id, page, PAGE,
-                                               b_music_base_ncm::CommentSortType::Recommended, cursor, bind);
+                [kind, id, page, sort, cursor, bind](MusicApi::Client& client) {
+                    return client.get_comments(resource(kind), id, page, PAGE, sortTypeOf(sort), cursor, bind);
                 },
-                [kind, id, serial, page](MusicApi::Result<b_music_base_ncm::CommentListResult> result) {
+                [kind, id, serial, revision, page, sort](MusicApi::Result<b_music_base_ncm::CommentListResult> result) {
                     Thread* thread = serial == generation ? find(kind, id) : nullptr;
-                    if (thread == nullptr || thread->page != page - 1) {
+                    if (thread == nullptr || thread->revision != revision || thread->page != page - 1) {
                         return;
                     }
                     thread->loading = false;
@@ -249,11 +275,38 @@ namespace Comments {
                             thread->items.push_back(convert(item, 0));
                         }
                     }
-                    thread->total = std::max(result->total_count, (int) thread->items.size());
+                    thread->total = std::max({thread->total, result->total_count, (int) thread->items.size()});
                     thread->page = page;
-                    thread->cursor = result->cursor;
+                    if (!result->cursor.empty() && result->cursor != "0") {
+                        thread->cursor = result->cursor;
+                    } else if (sort == Sort::Latest && !result->comments.empty() && result->comments.back().time > 0) {
+                        thread->cursor = std::to_string(result->comments.back().time);
+                    } else {
+                        thread->cursor = result->cursor;
+                    }
                     thread->more = result->has_more && !result->comments.empty();
                 });
+    }
+
+    void setSort(Kind kind, std::int64_t id, Sort sort) {
+        if (id <= 0) {
+            return;
+        }
+        auto [found, inserted] = threads.try_emplace({(int) kind, id});
+        Thread& target = found->second;
+        if (!inserted && target.sort == sort) {
+            return;
+        }
+        target.sort = sort;
+        target.items.clear();
+        target.floors.clear();
+        target.page = 0;
+        target.cursor.clear();
+        target.more = true;
+        target.loading = false;
+        target.problem.clear();
+        ++target.revision;
+        more(kind, id);
     }
 
     void toggleFloor(Kind kind, std::int64_t id, std::int64_t parent) {
@@ -277,12 +330,16 @@ namespace Comments {
         floor->problem.clear();
         std::int64_t cursor = floor->cursor;
         int serial = generation;
+        int revision = find(kind, id) != nullptr ? find(kind, id)->revision : 0;
         MusicApi::request<b_music_base_ncm::FloorCommentResult>(
                 [kind, id, parent, cursor, thread = threadFor(kind, id, parent)](MusicApi::Client& client) {
                     return client.get_floor_comments(resource(kind), id, parent, FLOOR_PAGE, cursor, thread);
                 },
-                [kind, id, parent, cursor, serial](MusicApi::Result<b_music_base_ncm::FloorCommentResult> result) {
-                    Floor* floor = serial == generation ? findFloor(kind, id, parent) : nullptr;
+                [kind, id, parent, cursor, serial,
+                 revision](MusicApi::Result<b_music_base_ncm::FloorCommentResult> result) {
+                    Thread* host = serial == generation ? find(kind, id) : nullptr;
+                    Floor* floor = (host != nullptr && host->revision == revision) ? findFloor(kind, id, parent)
+                                                                                   : nullptr;
                     if (floor == nullptr || floor->cursor != cursor) {
                         return;
                     }

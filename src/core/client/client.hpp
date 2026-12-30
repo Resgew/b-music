@@ -6,6 +6,7 @@
 #include <core/favorite/favorite.hpp>
 #include <core/network/http.hpp>
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -18,8 +19,8 @@ namespace b_music_base_ncm {
 
 struct ClientConfig {
   HttpConfig http{};
-  EncryptionMode default_crypto = EncryptionMode::Eapi;
-  bool encrypted_response = false;
+  EncryptionMode default_crypto = EncryptionMode::Xeapi;
+  bool encrypted_response = true;
 };
 
 class CloudMusicClient {
@@ -46,17 +47,17 @@ public:
   }
 
   [[nodiscard]] EncryptionMode default_crypto() const noexcept {
-    return default_crypto_;
+    return default_crypto_.load(std::memory_order_relaxed);
   }
   void set_default_crypto(EncryptionMode mode) noexcept {
-    default_crypto_ = mode;
+    default_crypto_.store(mode, std::memory_order_relaxed);
   }
 
   [[nodiscard]] bool encrypted_response() const noexcept {
-    return encrypted_response_;
+    return encrypted_response_.load(std::memory_order_relaxed);
   }
   void set_encrypted_response(bool enabled) noexcept {
-    encrypted_response_ = enabled;
+    encrypted_response_.store(enabled, std::memory_order_relaxed);
   }
 
   Result<std::string> login_anonymous(std::string_view device_id = {});
@@ -148,11 +149,11 @@ public:
 
   Result<PlayUrlInfo> get_song_play_url(std::int64_t id,
                                         AudioLevel level = AudioLevel::Standard,
-                                        std::string_view encode_type = "mp3");
+                                        std::string_view encode_type = "flac");
   Result<std::vector<PlayUrlInfo>>
   get_songs_play_url(std::span<const std::int64_t> ids,
                      AudioLevel level = AudioLevel::Standard,
-                     std::string_view encode_type = "mp3");
+                     std::string_view encode_type = "flac");
   Result<PlayUrlInfo> get_song_play_url_by_br(std::int64_t id,
                                               std::int64_t bit_rate = 320000);
   Result<PlayUrlInfo>
@@ -177,8 +178,10 @@ public:
   get_similar_playlists(std::int64_t song_id, int limit = 50, int offset = 0);
   Result<std::vector<ArtistBrief>> get_similar_artists(std::int64_t artist_id);
 
-  Result<bool> like_song(std::int64_t id, bool like = true);
-  Result<std::vector<std::int64_t>> get_like_list(std::int64_t uid);
+  Result<bool> like_song(std::int64_t id, bool like = true,
+                         std::int64_t user_id = 0);
+  Result<std::vector<std::int64_t>>
+  get_like_list(std::int64_t uid, std::int64_t liked_playlist_id = 0);
 
   Result<LyricResult> get_lyric(std::int64_t id);
   Result<std::vector<LyricLine>> get_parsed_lyric(std::int64_t id);
@@ -194,8 +197,7 @@ public:
                                          int limit = 30, int offset = 0);
 
   Result<std::vector<std::string>>
-  get_search_suggest(std::string_view keywords,
-                     std::string_view type = "mobile");
+  get_search_suggest(std::string_view keywords, std::string_view type = "pc");
   Result<std::vector<HotSearchItem>> get_hot_search_list();
   Result<DefaultSearchKeyword> get_default_search_keyword();
   Result<SearchMultimatchResult>
@@ -385,6 +387,7 @@ public:
 
   Result<std::string> homepage(bool refresh = false);
   Result<HomePageResult> get_homepage_blocks(bool refresh = false);
+  Result<PlaylistDetail> get_private_radar_playlist();
   Result<EventListResult> get_events(int limit = 20,
                                      std::int64_t last_time = -1);
   Result<bool> like_resource(std::string_view thread_id, bool like = true);
@@ -397,7 +400,8 @@ public:
   Result<bool> notify_music_play_done(std::int64_t id, int played_sec,
                                       std::string_view end = "playend",
                                       bool local = false,
-                                      std::int64_t source_id = 0);
+                                      std::int64_t source_id = 0,
+                                      std::string_view source_type = "list");
 
   Result<crypto::XeapiPublicKey>
   refresh_xeapi_public_key(std::string_view online_api_path = {});
@@ -412,8 +416,9 @@ private:
   std::shared_ptr<CookieJar> cookie_jar_;
   HttpClient http_;
   FavoriteSongsManager favorites_;
-  EncryptionMode default_crypto_ = EncryptionMode::Eapi;
-  bool encrypted_response_ = false;
+  std::atomic<EncryptionMode> default_crypto_{EncryptionMode::Xeapi};
+  std::atomic<bool> encrypted_response_{true};
+  std::atomic<std::int64_t> cached_user_id_{0};
 };
 
 }

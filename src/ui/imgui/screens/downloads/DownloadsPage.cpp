@@ -448,6 +448,8 @@ namespace DownloadsPage {
             if (task->state == State::Done) {
                 finished.push_back(task->song);
                 finished.back().file = task->path;
+                finished.back().sourceId = 0;
+                finished.back().sourceType = "download";
             }
         }
         if (items.empty()) {

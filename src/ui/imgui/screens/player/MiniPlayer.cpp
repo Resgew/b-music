@@ -678,6 +678,7 @@ namespace MiniPlayer {
 
             bool playLocked = Player::toggleLocked() || idle;
             if (Player::waiting()) {
+                UiState::keepLive();
                 Page::spinner(playCx, btnCy, 7.5f, white(0.95f));
             } else {
                 bool playing = Player::state() == Player::State::Playing;
@@ -765,6 +766,7 @@ namespace MiniPlayer {
             Lyrics::State state = Lyrics::state();
             if (state == Lyrics::State::Loading || (Lyrics::song() != song->id && state != Lyrics::State::Failed)) {
                 lyricsView.release();
+                UiState::keepLive();
                 Page::spinner(w * 0.5f, midY, 10.0f, white(0.75f));
                 return;
             }

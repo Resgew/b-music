@@ -5,8 +5,16 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <mutex>
+
+#if defined(_WIN32)
+#include <windows.h>
+#endif
 
 namespace b_music_base_ncm {
 
@@ -28,6 +36,8 @@ std::string_view audio_level_to_string(AudioLevel level) noexcept {
     return "sky";
   case AudioLevel::Jymaster:
     return "jymaster";
+  case AudioLevel::Vivid:
+    return "vivid";
   }
   return "standard";
 }
@@ -70,6 +80,9 @@ AudioLevel audio_level_from_string(std::string_view level) noexcept {
   if (level == "jymaster") {
     return AudioLevel::Jymaster;
   }
+  if (level == "vivid") {
+    return AudioLevel::Vivid;
+  }
   return AudioLevel::Standard;
 }
 
@@ -109,8 +122,155 @@ constexpr std::string_view kBase64Alphabet =
 constexpr std::array<int, 6> kWatchmanKey = {31, 125, -12, 60, 32, 48};
 constexpr std::string_view kWatchmanSalt1 = "dAWsBhCqtOaNLLJ25hBzWbqWXwiK99Wd";
 constexpr std::string_view kWatchmanSalt2 = "WoeTpXnDDPhiAvsJUUIY3RdAo2PKaVwi";
-constexpr std::string_view kWatchmanDeviceId =
-    "Eyj1ZVEWep5ERQEFFVMuN0xNxLvKykXT";
+
+bool is_watchman_b64_char(unsigned char ch) noexcept {
+  return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+         (ch >= '0' && ch <= '9') || ch == '+' || ch == '/' || ch == '=';
+}
+
+#if defined(_WIN32)
+std::vector<std::uint8_t>
+read_leveldb_file_shared(const std::filesystem::path &path) {
+  HANDLE h =
+      CreateFileW(path.wstring().c_str(), GENERIC_READ,
+                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                  nullptr, OPEN_EXISTING,
+                  FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+  if (h == INVALID_HANDLE_VALUE) {
+    return {};
+  }
+  LARGE_INTEGER sz{};
+  if (!GetFileSizeEx(h, &sz) || sz.QuadPart <= 0 ||
+      sz.QuadPart > 16LL * 1024LL * 1024LL) {
+    CloseHandle(h);
+    return {};
+  }
+  std::vector<std::uint8_t> buf(static_cast<std::size_t>(sz.QuadPart));
+  DWORD got = 0;
+  const BOOL ok =
+      ReadFile(h, buf.data(), static_cast<DWORD>(buf.size()), &got, nullptr);
+  CloseHandle(h);
+  if (!ok || got == 0) {
+    return {};
+  }
+  buf.resize(got);
+  return buf;
+}
+
+void scan_watchman_did_buffer(std::span<const std::uint8_t> buf,
+                              std::int64_t now_ms, std::string &best_did,
+                              std::int64_t &best_create,
+                              std::int64_t &best_expire) {
+  constexpr std::string_view kTag = "WM_DID";
+  if (buf.size() < kTag.size() + 38) {
+    return;
+  }
+  const std::string_view view(reinterpret_cast<const char *>(buf.data()),
+                              buf.size());
+  std::size_t pos = 0;
+  while ((pos = view.find(kTag, pos)) != std::string_view::npos) {
+    pos += kTag.size();
+    const std::size_t limit = std::min(view.size(), pos + 24);
+    for (std::size_t cur = pos; cur + 36 < limit + 36 && cur + 36 < view.size();
+         ++cur) {
+      if (!is_watchman_b64_char(static_cast<unsigned char>(view[cur]))) {
+        continue;
+      }
+      std::size_t k = 0;
+      while (k < 32 && cur + k < view.size() &&
+             is_watchman_b64_char(static_cast<unsigned char>(view[cur + k]))) {
+        ++k;
+      }
+      if (k != 32 || cur + 34 >= view.size() || view[cur + 32] != '_' ||
+          view[cur + 33] != '_') {
+        continue;
+      }
+      std::size_t p1 = cur + 34;
+      std::int64_t expire_ms = 0;
+      std::size_t d1 = 0;
+      while (p1 < view.size() &&
+             std::isdigit(static_cast<unsigned char>(view[p1])) != 0 &&
+             d1 < 16) {
+        expire_ms = expire_ms * 10 + (view[p1] - '0');
+        ++p1;
+        ++d1;
+      }
+      if (d1 < 10 || p1 + 2 >= view.size() || view[p1] != '_' ||
+          view[p1 + 1] != '_') {
+        continue;
+      }
+      std::size_t p2 = p1 + 2;
+      std::int64_t create_ms = 0;
+      std::size_t d2 = 0;
+      while (p2 < view.size() &&
+             std::isdigit(static_cast<unsigned char>(view[p2])) != 0 &&
+             d2 < 16) {
+        create_ms = create_ms * 10 + (view[p2] - '0');
+        ++p2;
+        ++d2;
+      }
+      if (d2 >= 10 && create_ms > 0 && create_ms <= now_ms &&
+          now_ms <= expire_ms && create_ms >= best_create) {
+        best_did.assign(view.substr(cur, 32));
+        best_create = create_ms;
+        best_expire = expire_ms;
+      }
+      break;
+    }
+  }
+}
+#endif
+
+std::string resolve_watchman_did() {
+  static std::mutex mutex;
+  static std::string cached_did;
+  static std::int64_t valid_until_ms = 0;
+
+  const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::system_clock::now().time_since_epoch())
+                          .count();
+  std::lock_guard<std::mutex> lock(mutex);
+  if (now_ms < valid_until_ms) {
+    return cached_did;
+  }
+
+  cached_did.clear();
+  valid_until_ms = now_ms + 60000LL;
+
+#if defined(_WIN32)
+  const char *local_app = std::getenv("LOCALAPPDATA");
+  if (local_app != nullptr && *local_app != '\0') {
+    const auto dir = std::filesystem::path(local_app) / "NetEase" /
+                     "CloudMusic" / "webapp91x64" / "Local Storage" / "leveldb";
+    std::error_code ec;
+    if (std::filesystem::is_directory(dir, ec)) {
+      std::string best_did;
+      std::int64_t best_create = 0;
+      std::int64_t best_expire = 0;
+      for (const auto &entry : std::filesystem::directory_iterator(dir, ec)) {
+        if (!entry.is_regular_file(ec)) {
+          continue;
+        }
+        const auto ext = entry.path().extension().string();
+        if (ext != ".log" && ext != ".ldb") {
+          continue;
+        }
+        const auto bytes = read_leveldb_file_shared(entry.path());
+        if (!bytes.empty()) {
+          scan_watchman_did_buffer(bytes, now_ms, best_did, best_create,
+                                   best_expire);
+        }
+      }
+      if (!best_did.empty() && best_expire > now_ms) {
+        cached_did = std::move(best_did);
+        valid_until_ms = best_expire;
+      }
+    }
+  }
+#endif
+
+  return cached_did;
+}
 
 std::span<const std::uint8_t> as_bytes(std::string_view s) noexcept {
   return {reinterpret_cast<const std::uint8_t *>(s.data()), s.size()};
@@ -284,10 +444,15 @@ eapi_encrypt_response(std::span<const std::uint8_t> plain_bytes,
 }
 
 XeapiPublicKey xeapi_default_public_key() {
+  constexpr std::string_view kSkAlphabet =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+  const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::system_clock::now().time_since_epoch())
+                          .count();
   XeapiPublicKey pk{};
   pk.public_key = "g6b/SolRphcwBfaG6H1mkNT9ON7eOcuzr5zCVy+j9kM=";
   pk.version = "3000000010000";
-  pk.sk = "l00KBVdU1792239417486";
+  pk.sk = random_string(8, kSkAlphabet) + std::to_string(now_ms);
   pk.next_update_time = 1819684155000LL;
   return pk;
 }
@@ -391,13 +556,18 @@ Result<std::string> xeapi_encrypt_request(std::string_view form_body,
                                           const XeapiSession &session,
                                           std::string_view os_name) {
   nlohmann::json inner;
+  inner["method"] = "POST";
   inner["body"] = base64_encode(form_body);
-  inner["queryString"] = std::string(query_string);
+  if (!query_string.empty()) {
+    inner["queryString"] = std::string(query_string);
+  }
   const std::string inner_str = inner.dump();
 
   std::vector<std::uint8_t> dyn_key;
   std::string sid;
-  if (!session.session_id.empty() && session.session_key.size() == 16) {
+  const std::size_t key_len = session.session_key.size();
+  if (!session.session_id.empty() &&
+      (key_len == 16 || key_len == 24 || key_len == 32)) {
     dyn_key.assign(session.session_key.begin(), session.session_key.end());
     sid = session.session_id;
   } else {
@@ -631,16 +801,18 @@ std::string watchman_generate_otp() {
   return wm_map_hex_string(combined_hex, kBase64Alphabet, '=');
 }
 
-std::string watchman_generate_token(std::string_view otp) {
+std::string watchman_generate_token(std::string_view otp,
+                                    std::string_view did) {
   const std::string c =
       otp.empty() ? watchman_generate_otp() : std::string(otp);
-  const std::string t =
-      "1" + std::string(kWatchmanDeviceId) + c + std::string(kWatchmanSalt2);
+  const std::string resolved_did =
+      did.empty() ? resolve_watchman_did() : std::string(did);
+  const std::string t = "1" + resolved_did + c + std::string(kWatchmanSalt2);
   const std::string t_hex = md5_hex(t, false);
   const std::string mapped_t = wm_map_hex_string(t_hex, kBase64Alphabet, '=');
-  const std::string json_str = "{\"r\":1,\"d\":\"" +
-                               std::string(kWatchmanDeviceId) + "\",\"b\":\"" +
-                               c + "\",\"t\":\"" + mapped_t + "\"}";
+  const std::string json_str = "{\"r\":1,\"d\":\"" + resolved_did +
+                               "\",\"b\":\"" + c + "\",\"t\":\"" + mapped_t +
+                               "\"}";
   return wm_xor_cipher_la(json_str);
 }
 

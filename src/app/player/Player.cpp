@@ -25,11 +25,13 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <filesystem>
 #include <iterator>
-#include <optional>
 #include <memory>
+#include <mutex>
 #include <numeric>
+#include <optional>
 #include <random>
 #include <span>
 #include <string_view>
@@ -44,10 +46,10 @@ namespace Player {
         using b_music_base_ncm::PlayUrlInfo;
         using b_music_base_ncm::SongRedCount;
 
-        const char* const QUALITY_NAMES[QUALITY_COUNT] = {"标准",   "较高",     "极高",       "无损",
-                                                          "Hi-Res", "高清臻音", "沉浸环绕声", "超清母带"};
-        const char* const LEVEL_KEYS[QUALITY_COUNT] = {"standard", "higher",   "exhigh", "lossless",
-                                                       "hires",    "jyeffect", "sky",    "jymaster"};
+        const char* const QUALITY_NAMES[QUALITY_COUNT] = {"标准",   "较高",     "极高",       "无损",     "Hi-Res",
+                                                          "高清臻音", "沉浸环绕声", "超清母带", "臻音全景声"};
+        const char* const LEVEL_KEYS[QUALITY_COUNT] = {"standard", "higher",   "exhigh", "lossless", "hires",
+                                                       "jyeffect", "sky",      "jymaster", "vivid"};
         const char* const MODE_NAMES[MODE_COUNT] = {"顺序播放", "列表循环", "单曲循环",
                                                     "随机播放", "心动模式", "漫游模式"};
         const char* const TASTE_KEYS[TASTE_COUNT] = {"DEFAULT", "FAMILIAR", "EXPLORE"};
@@ -87,6 +89,8 @@ namespace Player {
         double seekValue = 0.0;
         double resumeAt = 0.0;
         std::int64_t heardId = 0;
+        std::int64_t heardSourceId = 0;
+        std::string heardSourceType;
         bool heardLocal = false;
         bool hijackedNow = false;
         std::string hijackedPath;
@@ -112,9 +116,37 @@ namespace Player {
         std::unordered_set<std::int64_t> dlDoneSongs;
         std::unordered_set<std::int64_t> dlUsableSongs;
         std::unordered_map<std::int64_t, std::vector<CachedDownloadItem>> dlUnindexedBySong;
-        double heard = 0.0;
-        double heardAt = 0.0;
-        bool announced = false;
+        struct ActiveReport {
+            std::int64_t songId = 0;
+            std::int64_t sourceId = 0;
+            std::string sourceType;
+            std::int64_t userId = 0;
+            std::uint64_t apiSession = 0;
+            std::mutex lock;
+            std::condition_variable ready;
+            bool startDone = false;
+        };
+
+        struct ReportStartGuard {
+            std::shared_ptr<ActiveReport> state;
+            bool done = false;
+
+            ~ReportStartGuard() {
+                if (state && !done) {
+                    {
+                        std::lock_guard<std::mutex> guard(state->lock);
+                        state->startDone = true;
+                    }
+                    state->ready.notify_all();
+                }
+            }
+        };
+
+        double heardAudio = 0.0;
+        double heardElapsed = 0.0;
+        std::optional<std::chrono::steady_clock::time_point> playingSince;
+        bool heardReportableLocal = false;
+        std::shared_ptr<ActiveReport> activeReport;
         constexpr double REPORT_SECONDS = 30.0;
         constexpr double FINISH_SECONDS = 10.0;
         std::chrono::steady_clock::time_point lastSaved = std::chrono::steady_clock::now();
@@ -528,7 +560,13 @@ namespace Player {
             }
         }
 
+        void harvestHeard(bool stopClock = false);
+
         void release() {
+            if (session) {
+                AudioOutput::detach(session.get());
+            }
+            harvestHeard(true);
             checkingCopyright = false;
             hijackedNow = false;
             hijackedPath.clear();
@@ -541,9 +579,6 @@ namespace Player {
             pendingSource.clear();
             trialClip = false;
             official = false;
-            if (session) {
-                AudioOutput::detach(session.get());
-            }
             dropBlend(!session);
             if (!session) {
                 return;
@@ -647,56 +682,134 @@ namespace Player {
         }
 
         bool reportingActive() {
-            return playReportEnabled && (!hijackedNow || hijackReportEnabled);
+            return playReportEnabled && !trialClip && (!hijackedNow || hijackReportEnabled);
+        }
+
+        void resetHeardState() {
+            heardAudio = 0.0;
+            heardElapsed = 0.0;
+            playingSince.reset();
+            heardReportableLocal = false;
+            activeReport.reset();
+        }
+
+        void harvestHeard(bool stopClock) {
+            const auto now = std::chrono::steady_clock::now();
+            const bool allowed = reportingActive();
+            double audioSec = session ? session->takePlayedAudio() : 0.0;
+            double elapsedSec = 0.0;
+            if (playingSince) {
+                elapsedSec = std::max(0.0, std::chrono::duration<double>(now - *playingSince).count());
+            }
+            const bool running = !stopClock && allowed && status == State::Playing && session && !session->paused() &&
+                                 !session->buffering() && !session->ended() && !session->failed();
+            if (running) {
+                playingSince = now;
+            } else {
+                playingSince.reset();
+            }
+            if (!allowed) {
+                return;
+            }
+            if (audioSec > 0.0 || elapsedSec > 0.0) {
+                heardAudio += audioSec;
+                heardElapsed += elapsedSec;
+                heardReportableLocal = heardLocal;
+            }
+        }
+
+        std::shared_ptr<ActiveReport> startReportSession() {
+            if (activeReport) {
+                return activeReport;
+            }
+            if (!playReportEnabled || heardId <= 0 || (heardAudio <= 0.0 && heardElapsed <= 0.0) || !Account::signedIn() ||
+                !MusicApi::ready()) {
+                return nullptr;
+            }
+            auto state = std::make_shared<ActiveReport>();
+            state->songId = heardId;
+            state->sourceId = heardSourceId;
+            state->sourceType = heardSourceType;
+            state->userId = Account::profile().userId;
+            state->apiSession = MusicApi::sessionId();
+            activeReport = state;
+            auto guard = std::make_shared<ReportStartGuard>();
+            guard->state = state;
+            MusicApi::post(
+                    [state, guard](MusicApi::Client& client, std::stop_token) -> AsyncTasks::Continuation {
+                        if (MusicApi::sessionId() == state->apiSession) {
+                            (void) client.notify_music_play_start(state->songId, state->sourceId);
+                        }
+                        {
+                            std::lock_guard<std::mutex> lock(state->lock);
+                            state->startDone = true;
+                        }
+                        guard->done = true;
+                        state->ready.notify_all();
+                        return nullptr;
+                    },
+                    nullptr);
+            return state;
         }
 
         void report(const char* end) {
-            std::int64_t id = heardId;
-            int seconds = (int) std::lround(heard);
-            bool local = heardLocal;
-            heard = 0.0;
-            if (!reportingActive()) {
+            harvestHeard(true);
+            double audioSec = heardAudio;
+            double elapsedSec = heardElapsed;
+            bool local = heardReportableLocal;
+            std::string_view reasonView(end ? end : "");
+            bool validReason = reasonView == "playend" || reasonView == "ui";
+            bool isEnd = reasonView == "playend";
+            int audioSeconds = (int) std::lround(audioSec);
+            int elapsedSeconds = (int) std::lround(elapsedSec);
+            int least = isEnd ? (int) FINISH_SECONDS : (int) REPORT_SECONDS;
+            int seconds = audioSeconds > 0 ? audioSeconds : elapsedSeconds;
+            if (validReason && seconds >= least && !activeReport) {
+                (void) startReportSession();
+            }
+            auto state = std::move(activeReport);
+            resetHeardState();
+            if (!playReportEnabled || !state || !validReason || seconds < least) {
                 return;
             }
-            double least = std::string_view(end) == "playend" ? FINISH_SECONDS : REPORT_SECONDS;
-            if (id <= 0 || seconds < (int) least || !Account::signedIn()) {
+            if (!Account::signedIn() || Account::profile().userId != state->userId ||
+                MusicApi::sessionId() != state->apiSession) {
                 return;
             }
-            std::string reason = end;
-            MusicApi::request<bool>(
-                    [id, seconds, reason, local](MusicApi::Client& client) {
-                        return client.notify_music_play_done(id, seconds, reason, local, 0);
+            std::string reason(reasonView);
+            MusicApi::post(
+                    [state, seconds, reason = std::move(reason), local](MusicApi::Client& client,
+                                                                        std::stop_token) -> AsyncTasks::Continuation {
+                        {
+                            std::unique_lock<std::mutex> lock(state->lock);
+                            state->ready.wait(lock, [&] { return state->startDone; });
+                        }
+                        if (MusicApi::sessionId() != state->apiSession) {
+                            return nullptr;
+                        }
+                        (void) client.notify_music_play_done(state->songId, seconds, reason, local, state->sourceId,
+                                                             state->sourceType);
+                        return nullptr;
                     },
-                    [](MusicApi::Result<bool>) {});
+                    nullptr);
         }
 
         void announce() {
-            if (announced || heardId <= 0 || status != State::Playing || !Account::signedIn()) {
+            if (!reportingActive() || activeReport || status != State::Playing) {
                 return;
             }
-            announced = true;
-            if (!reportingActive()) {
-                return;
-            }
-            std::int64_t id = heardId;
-            MusicApi::request<bool>([id](MusicApi::Client& client) { return client.notify_music_play_start(id, 0); },
-                                    [](MusicApi::Result<bool>) {});
+            (void) startReportSession();
         }
 
         void listen() {
             if (!session) {
                 return;
             }
+            harvestHeard();
             announce();
-            double now = session->position();
-            double step = now - heardAt;
-            if (reportingActive() && status == State::Playing && step > 0.0 && step < 5.0) {
-                heard += step;
-            }
-            heardAt = now;
         }
 
-        void load(size_t index, double startAt, bool play);
+        void load(size_t index, double startAt, bool play, bool samePlay = false);
         void endTemporary(bool resume);
         bool returnToParked();
 
@@ -729,8 +842,13 @@ namespace Player {
         }
 
         void stopSkipping() {
+            report("ui");
             ++ticket;
             release();
+            resetHeardState();
+            heardId = 0;
+            heardSourceId = 0;
+            heardSourceType.clear();
             status = State::Paused;
             resumeAt = 0.0;
             failures = 0;
@@ -842,7 +960,9 @@ namespace Player {
             if (failures == 0) {
                 Notices::add(Notices::Kind::Failed, message, 3000);
             }
+            report("exception");
             release();
+            resetHeardState();
             failures++;
             if (original) {
                 advancePending = true;
@@ -1118,19 +1238,27 @@ namespace Player {
             resolveCloudAndPlay(serial, begin, true);
         }
 
-        void load(size_t index, double startAt, bool play) {
+        void load(size_t index, double startAt, bool play, bool samePlay) {
             advancePending = false;
             chasing = false;
-            listen();
-            report("ui");
+            bool keepReport = samePlay && index < list.size() && list[index].id > 0 && list[index].id == heardId;
+            if (!keepReport) {
+                report("ui");
+            }
             release();
             if (index >= list.size()) {
+                resetHeardState();
+                heardId = 0;
+                heardSourceId = 0;
+                heardSourceType.clear();
                 status = State::Idle;
                 return;
             }
             at = index;
             resumeAt = startAt;
             heardId = list[at].id;
+            heardSourceId = list[at].sourceId;
+            heardSourceType = list[at].sourceType;
             heardLocal = !list[at].file.empty();
             hijackedNow = false;
             hijackedPath.clear();
@@ -1139,9 +1267,9 @@ namespace Player {
             hijackTargetQuality = preferred;
             hijackCloudUnavailable = false;
             cloudFallbackTried = false;
-            heard = 0.0;
-            heardAt = startAt;
-            announced = false;
+            if (!keepReport) {
+                resetHeardState();
+            }
             int serial = ++ticket;
             status = State::Loading;
             delivered.clear();
@@ -1301,7 +1429,8 @@ namespace Player {
             return false;
         }
 
-        void adopt(MusicApi::Result<std::vector<b_music_base_ncm::MusicDetail>> result) {
+        void adopt(MusicApi::Result<std::vector<b_music_base_ncm::MusicDetail>> result, std::int64_t reportSourceId,
+                   std::string_view reportSourceType) {
             std::vector<MusicSearch::Song> songs;
             bool first = !engaged;
             bool keep = first && !fresh && at < list.size();
@@ -1312,6 +1441,8 @@ namespace Player {
                     if (song.id <= 0 || (first ? song.id == playing : queued(song.id))) {
                         continue;
                     }
+                    song.sourceId = reportSourceId;
+                    song.sourceType = std::string(reportSourceType);
                     songs.push_back(std::move(song));
                 }
             }
@@ -1368,13 +1499,6 @@ namespace Player {
                 return;
             }
             int serial = ++sourceTicket;
-            auto done = [serial](MusicApi::Result<std::vector<b_music_base_ncm::MusicDetail>> result) {
-                if (serial != sourceTicket) {
-                    return;
-                }
-                fetching = false;
-                adopt(std::move(result));
-            };
             if (playMode == Mode::Heart) {
                 std::int64_t liked = Library::liked();
                 std::int64_t seed = at < list.size() && list[at].id > 0 ? list[at].id : Library::sample();
@@ -1385,13 +1509,26 @@ namespace Player {
                 fetching = true;
                 MusicApi::request<std::vector<b_music_base_ncm::MusicDetail>>(
                         [liked, seed](MusicApi::Client& client) { return client.get_intelligence_songs(liked, seed); },
-                        done);
+                        [serial, liked](MusicApi::Result<std::vector<b_music_base_ncm::MusicDetail>> result) {
+                            if (serial != sourceTicket) {
+                                return;
+                            }
+                            fetching = false;
+                            adopt(std::move(result), liked, "list");
+                        });
                 return;
             }
             fetching = true;
             std::string key = TASTE_KEYS[(int) roamTaste];
             MusicApi::request<std::vector<b_music_base_ncm::MusicDetail>>(
-                    [key](MusicApi::Client& client) { return client.get_personal_fm(key); }, done);
+                    [key](MusicApi::Client& client) { return client.get_personal_fm(key); },
+                    [serial](MusicApi::Result<std::vector<b_music_base_ncm::MusicDetail>> result) {
+                        if (serial != sourceTicket) {
+                            return;
+                        }
+                        fetching = false;
+                        adopt(std::move(result), 0, "userfm");
+                    });
         }
 
         void tend() {
@@ -1437,9 +1574,7 @@ namespace Player {
         }
 
         void finished() {
-            listen();
             report("playend");
-            heardAt = 0.0;
             if (original) {
                 advance(1, true);
             } else if (playMode == Mode::Single || (playMode == Mode::Order && at + 1 >= list.size())) {
@@ -1526,8 +1661,7 @@ namespace Player {
                             return BlendMaterial{std::move(*features), {}};
                         }
                         std::int64_t ids[] = {toId};
-                        auto urls = client.get_songs_play_url(ids, (AudioLevel) quality,
-                                                              quality <= Quality::Exhigh ? "mp3" : "flac");
+                        auto urls = client.get_songs_play_url(ids, (AudioLevel) quality, "flac");
                         if (!urls) {
                             return BlendMaterial{std::move(*features), {}};
                         }
@@ -1657,7 +1791,6 @@ namespace Player {
         }
 
         void handoverBlend(size_t target) {
-            listen();
             report("playend");
             AudioOutput::handover();
             if (fading) {
@@ -1669,6 +1802,8 @@ namespace Player {
             at = target;
             resumeAt = 0.0;
             heardId = list[at].id;
+            heardSourceId = list[at].sourceId;
+            heardSourceType = list[at].sourceType;
             bool toLocal = blend.localHijack || blend.localDirect;
             heardLocal = toLocal;
             hijackedNow = blend.localHijack;
@@ -1678,10 +1813,8 @@ namespace Player {
             hijackTargetQuality = preferred;
             hijackCloudUnavailable = SongRights::blocked(list[at]);
             cloudFallbackTried = false;
-            heard = 0.0;
-            heardAt = session->position();
+            resetHeardState();
             session->setPaused(fading->paused());
-            announced = false;
             int serial = ++ticket;
             delivered = toLocal ? (blend.localLabel.empty() ? std::string("本地文件") : blend.localLabel)
                                 : levelName(blend.info.level);
@@ -1696,6 +1829,7 @@ namespace Player {
             blend.toId = 0;
             resetBlendLocal();
             ++blend.serial;
+            listen();
             countLikes(serial, heardId);
             saveQueue();
         }
@@ -1811,7 +1945,6 @@ namespace Player {
             }
             ++selection;
             ++ticket;
-            listen();
             report("ui");
             release();
             auto saved = std::move(*original);
@@ -1833,6 +1966,8 @@ namespace Player {
             official = saved.official;
             heardLocal = saved.local;
             heardId = 0;
+            heardSourceId = 0;
+            heardSourceType.clear();
             status = list.empty() ? State::Idle : State::Paused;
             if (resume && saved.playing && !list.empty()) {
                 load(at, saved.position, true);
@@ -1938,7 +2073,7 @@ namespace Player {
     void poll() {
         SongRights::poll();
         if (checkingCopyright && at < list.size() && !SongRights::pending(list[at])) {
-            load(at, pendingSeek >= 0.0 ? pendingSeek : resumeAt, autoplay);
+            load(at, pendingSeek >= 0.0 ? pendingSeek : resumeAt, autoplay, true);
         }
         MediaControls::poll();
         MediaSession::reap(false);
@@ -2013,7 +2148,6 @@ namespace Player {
 
     void stop() {
         endTemporary(false);
-        listen();
         report("ui");
         saveQueue();
         ++ticket;
@@ -2267,6 +2401,10 @@ namespace Player {
             bool same = song.id > 0 ? list[i].id == song.id && list[i].file == song.file
                                     : !song.file.empty() && list[i].file == song.file;
             if (same) {
+                if (song.sourceId > 0 || !song.sourceType.empty()) {
+                    list[i].sourceId = song.sourceId;
+                    list[i].sourceType = song.sourceType;
+                }
                 jump(i);
                 return;
             }
@@ -2406,7 +2544,6 @@ namespace Player {
         }
         LocalMusic::cancelDrops();
         ++selection;
-        listen();
         report("ui");
         if (special(playMode)) {
             Mode back = baseMode;
@@ -2424,6 +2561,9 @@ namespace Player {
         ++revision;
         at = 0;
         resumeAt = 0.0;
+        heardId = 0;
+        heardSourceId = 0;
+        heardSourceType.clear();
         status = State::Idle;
         saveQueue();
     }
@@ -2456,6 +2596,7 @@ namespace Player {
         if (status == State::Playing) {
             status = State::Paused;
         }
+        harvestHeard(true);
         saveQueue();
     }
 
@@ -2486,6 +2627,7 @@ namespace Player {
             return;
         }
         if (session->ended()) {
+            report("playend");
             session->seek(0.0);
         }
         AudioOutput::attach(session);
@@ -2545,6 +2687,7 @@ namespace Player {
         if (status == State::Playing) {
             status = State::Paused;
         }
+        harvestHeard(true);
     }
 
     void reclaim() {
@@ -2871,7 +3014,7 @@ namespace Player {
         preferred = value;
         persist();
         if (!original && current() != nullptr && status != State::Idle) {
-            load(at, position(), status == State::Playing || (status == State::Loading && autoplay));
+            load(at, position(), status == State::Playing || (status == State::Loading && autoplay), true);
         }
     }
 
@@ -2929,8 +3072,10 @@ namespace Player {
             return;
         }
         playReportEnabled = value;
-        heard = 0.0;
-        heardAt = session ? session->position() : 0.0;
+        if (session) {
+            (void) session->takePlayedAudio();
+        }
+        resetHeardState();
         persist();
     }
 
@@ -2943,8 +3088,10 @@ namespace Player {
             return;
         }
         hijackReportEnabled = value;
-        heard = 0.0;
-        heardAt = session ? session->position() : 0.0;
+        if (session) {
+            (void) session->takePlayedAudio();
+        }
+        resetHeardState();
         persist();
     }
 

@@ -193,7 +193,10 @@ namespace Artists {
                     size_t before = list.items.size();
                     for (const b_music_base_ncm::MusicDetail& song : result->songs) {
                         if (song.song_id > 0 && cache.ids.insert(song.song_id).second) {
-                            list.items.push_back(MusicSearch::songFrom(song));
+                            MusicSearch::Song track = MusicSearch::songFrom(song);
+                            track.sourceId = id;
+                            track.sourceType = "artist";
+                            list.items.push_back(std::move(track));
                         }
                     }
                     if (result->more && list.items.size() == before) {

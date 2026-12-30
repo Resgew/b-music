@@ -527,6 +527,9 @@ int MediaSession::pull(float* output, int frameCount) {
     head = (head + take) % capacity;
     count -= take;
     played += (std::int64_t) take;
+    if (take > 0) {
+        consumed.fetch_add((std::int64_t) take, std::memory_order_relaxed);
+    }
     bool empty = count == 0;
     guard.unlock();
     if (take > 0) {
@@ -536,6 +539,11 @@ int MediaSession::pull(float* output, int frameCount) {
         endedFlag = true;
     }
     return (int) take;
+}
+
+double MediaSession::takePlayedAudio() {
+    std::int64_t frames = consumed.exchange(0, std::memory_order_relaxed);
+    return (frames > 0 && rate > 0) ? (double) frames / (double) rate : 0.0;
 }
 
 void MediaSession::setPaused(bool value) {

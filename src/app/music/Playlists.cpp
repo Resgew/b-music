@@ -48,7 +48,10 @@ namespace Playlists {
             entry.resolved = 0;
             if (entry.trackIds.empty()) {
                 for (const b_music_base_ncm::MusicDetail& track : detail.tracks) {
-                    entry.tracks.push_back(MusicSearch::songFrom(track));
+                    MusicSearch::Song song = MusicSearch::songFrom(track);
+                    song.sourceId = entry.id;
+                    song.sourceType = "list";
+                    entry.tracks.push_back(std::move(song));
                 }
                 return;
             }
@@ -61,7 +64,10 @@ namespace Playlists {
                 if (found == byId.end()) {
                     break;
                 }
-                entry.tracks.push_back(MusicSearch::songFrom(*found->second));
+                MusicSearch::Song song = MusicSearch::songFrom(*found->second);
+                song.sourceId = entry.id;
+                song.sourceType = "list";
+                entry.tracks.push_back(std::move(song));
                 entry.resolved++;
             }
         }
@@ -161,7 +167,10 @@ namespace Playlists {
                     for (std::int64_t track : ids) {
                         auto found = byId.find(track);
                         if (found != byId.end()) {
-                            entry->tracks.push_back(MusicSearch::songFrom(*found->second));
+                            MusicSearch::Song song = MusicSearch::songFrom(*found->second);
+                            song.sourceId = id;
+                            song.sourceType = "list";
+                            entry->tracks.push_back(std::move(song));
                         }
                     }
                     entry->resolved = from + ids.size();
@@ -350,7 +359,10 @@ namespace Playlists {
                     std::vector<MusicSearch::Song> out;
                     if (detail->track_ids.empty()) {
                         for (const b_music_base_ncm::MusicDetail& track : detail->tracks) {
-                            out.push_back(MusicSearch::songFrom(track));
+                            MusicSearch::Song song = MusicSearch::songFrom(track);
+                            song.sourceId = id;
+                            song.sourceType = "list";
+                            out.push_back(std::move(song));
                         }
                         return out;
                     }
@@ -369,7 +381,10 @@ namespace Playlists {
                         for (std::int64_t track : ids) {
                             auto found = byId.find(track);
                             if (found != byId.end()) {
-                                out.push_back(MusicSearch::songFrom(*found->second));
+                                MusicSearch::Song song = MusicSearch::songFrom(*found->second);
+                                song.sourceId = id;
+                                song.sourceType = "list";
+                                out.push_back(std::move(song));
                             }
                         }
                     }

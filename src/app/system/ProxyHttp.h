@@ -23,7 +23,7 @@ namespace ProxyHttp {
     void start();
     bool enabled();
     void setEnabled(bool on);
-    Response get(const std::string& url);
+    Response get(const std::string& url, long connectSeconds = 10, long totalSeconds = 30);
     Response download(const std::string& url, const std::function<bool(std::uint64_t, std::uint64_t)>& progress);
     std::string describe(const Response& response);
 }

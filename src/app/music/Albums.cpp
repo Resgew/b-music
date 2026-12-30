@@ -84,6 +84,8 @@ namespace Albums {
                             if (track.cover.empty()) {
                                 track.cover = entry->cover;
                             }
+                            track.sourceId = id;
+                            track.sourceType = "album";
                             entry->tracks.push_back(std::move(track));
                         }
                         entry->loaded = true;

@@ -19,7 +19,9 @@ namespace SongJson {
                 {"durationMs", song.durationMs},
                 {"vip", song.vip},
                 {"copyrightExempt", song.copyright == MusicSearch::Copyright::Exempt && !song.copyrightSession},
-                {"file", song.file}};
+                {"file", song.file},
+                {"sourceId", song.sourceId},
+                {"sourceType", song.sourceType}};
     }
 
     MusicSearch::Song read(const nlohmann::json& data) {
@@ -49,6 +51,8 @@ namespace SongJson {
         song.durationMs = data.value("durationMs", (std::int64_t) 0);
         song.vip = data.value("vip", false);
         song.file = data.value("file", std::string());
+        song.sourceId = data.value("sourceId", (std::int64_t) 0);
+        song.sourceType = data.value("sourceType", std::string());
         if (data.value("copyrightExempt", false)) {
             song.copyright = MusicSearch::Copyright::Exempt;
         }

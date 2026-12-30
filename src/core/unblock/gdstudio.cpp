@@ -21,13 +21,11 @@ using detail::j_str;
 constexpr std::array<std::string_view, 3> kSites = {
     "https://music.gdstudio.org", "https://music.gdstudio.xyz",
     "https://music-api.gdstudio.xyz"};
-constexpr auto kUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                            "AppleWebKit/605.1.15 (KHTML, like Gecko) "
-                            "Version/17.0 Safari/605.1.15";
 
 std::vector<std::pair<std::string, std::string>>
 headers(std::string_view site) {
-  return {{"User-Agent", kUserAgent}, {"Referer", std::string(site) + "/"}};
+  return {{"User-Agent", HttpClient::choose_user_agent(UserAgentType::Pc)},
+          {"Referer", std::string(site) + "/"}};
 }
 
 struct TimeOffset {

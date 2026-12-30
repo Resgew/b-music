@@ -44,7 +44,9 @@ std::uint8_t byte_at(const std::string &data, std::size_t index) {
 WebSocket::~WebSocket() { release(); }
 
 Result<void> WebSocket::connect(std::string_view host, int port,
-                                std::string_view path, long timeout_ms) {
+                                std::string_view path, long timeout_ms,
+                                std::string_view user_agent,
+                                const HttpConfig *http_config) {
   release();
   CURL *curl = curl_easy_init();
   if (curl == nullptr) {
@@ -52,19 +54,36 @@ Result<void> WebSocket::connect(std::string_view host, int port,
   }
   handle_ = curl;
   apply_system_ca(curl);
-  apply_global_proxy_to_curl(curl);
   const std::string authority = std::string(host) + ":" + std::to_string(port);
   const std::string url = "https://" + authority + "/";
+  if (http_config != nullptr) {
+    apply_http_config_to_curl(curl, *http_config, url);
+  } else {
+    apply_global_proxy_to_curl(curl);
+  }
+  const long effective_timeout =
+      timeout_ms > 0
+          ? timeout_ms
+          : (http_config != nullptr && http_config->connect_timeout_ms > 0
+                 ? http_config->connect_timeout_ms
+                 : 10000L);
   curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
   curl_easy_setopt(curl, CURLOPT_CONNECT_ONLY, 1L);
   curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, timeout_ms);
+  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, effective_timeout);
   const CURLcode performed = curl_easy_perform(curl);
   if (performed != CURLE_OK) {
     release();
     return failure(curl_easy_strerror(performed));
   }
 
+  const std::string resolved_ua =
+      user_agent.empty() ? HttpClient::choose_user_agent(
+                               UserAgentType::Pc,
+                               http_config != nullptr
+                                   ? std::string_view(http_config->app_ver_full)
+                                   : kDefaultAppVerFull)
+                         : std::string(user_agent);
   const auto key = crypto::base64_encode(crypto::random_bytes(16));
   std::string request = "GET " + std::string(path) + " HTTP/1.1\r\n";
   request += "Host: " + authority + "\r\n";
@@ -73,16 +92,15 @@ Result<void> WebSocket::connect(std::string_view host, int port,
   request += "Sec-WebSocket-Key: " + key + "\r\n";
   request += "Sec-WebSocket-Version: 13\r\n";
   request += "Origin: https://music.163.com\r\n";
-  request += "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-             "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 "
-             "Safari/537.36\r\n\r\n";
+  request += "User-Agent: " + resolved_ua + "\r\n\r\n";
   auto sent = send_raw(request);
   if (!sent) {
     release();
     return sent.error();
   }
 
-  const auto deadline = Clock::now() + std::chrono::milliseconds(timeout_ms);
+  const auto deadline =
+      Clock::now() + std::chrono::milliseconds(effective_timeout);
   std::string head;
   for (;;) {
     const auto end = head.find("\r\n\r\n");

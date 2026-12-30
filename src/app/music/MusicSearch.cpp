@@ -110,7 +110,9 @@ namespace MusicSearch {
                 case SearchType::Song:
                     shown.songs.clear();
                     for (const b_music_base_ncm::MusicDetail& song : found.songs) {
-                        shown.songs.push_back(songOf(song, session));
+                        Song track = songOf(song, session);
+                        track.sourceType = "search";
+                        shown.songs.push_back(std::move(track));
                     }
                     break;
                 case SearchType::Artist:
@@ -163,7 +165,7 @@ namespace MusicSearch {
             fetch(text, SearchType::Album, OTHER_LIMIT, ticket);
             fetch(text, SearchType::Playlist, OTHER_LIMIT, ticket);
             MusicApi::request<std::vector<std::string>>(
-                    [text](MusicApi::Client& client) { return client.get_search_suggest(text, "mobile"); },
+                    [text](MusicApi::Client& client) { return client.get_search_suggest(text); },
                     [ticket, text](MusicApi::Result<std::vector<std::string>> result) {
                         if (ticket != serial || !result) {
                             return;
@@ -411,6 +413,7 @@ namespace MusicSearch {
             }
             for (size_t i = 0; i < found.songs.size(); i++) {
                 Song song = songOf(found.songs[i], session);
+                song.sourceType = "search";
                 if (songs != nullptr && i < songs->size() && (*songs)[i].is_object()) {
                     song.lyric = lyricLines((*songs)[i]);
                 }
@@ -504,7 +507,9 @@ namespace MusicSearch {
                         switch (kind) {
                             case Kind::Songs:
                                 for (const auto& song : found->songs) {
-                                    page.songs.push_back(songOf(song, session));
+                                    Song track = songOf(song, session);
+                                    track.sourceType = "search";
+                                    page.songs.push_back(std::move(track));
                                 }
                                 received = found->songs.size();
                                 break;

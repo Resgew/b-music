@@ -142,7 +142,9 @@ namespace Recognizer {
                 bool seen = std::any_of(found.begin(), found.end(),
                                         [&](const Match& match) { return match.song.id == item.song.song_id; });
                 if (!seen && item.song.song_id > 0) {
-                    found.push_back({MusicSearch::songFrom(item.song), item.start_time_ms});
+                    MusicSearch::Song track = MusicSearch::songFrom(item.song);
+                    track.sourceType = "search";
+                    found.push_back({std::move(track), item.start_time_ms});
                 }
             }
             closeCapture();

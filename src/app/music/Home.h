@@ -18,6 +18,7 @@ namespace Home {
     };
 
     struct Radar {
+        std::int64_t id = RADAR;
         std::string name;
         std::string cover;
         std::string hint;

@@ -19,7 +19,7 @@ namespace LaunchActions {
         void playAlbum(std::int64_t id) {
             MusicApi::request<b_music_base_ncm::AlbumDetailResult>(
                     [id](MusicApi::Client& client) { return client.get_album_detail(id); },
-                    [](MusicApi::Result<b_music_base_ncm::AlbumDetailResult> result) {
+                    [id](MusicApi::Result<b_music_base_ncm::AlbumDetailResult> result) {
                         if (!result || !result->is_success) {
                             return;
                         }
@@ -29,6 +29,8 @@ namespace LaunchActions {
                             if (song.cover.empty()) {
                                 song.cover = result->pic_url;
                             }
+                            song.sourceId = id;
+                            song.sourceType = "album";
                             songs.push_back(std::move(song));
                         }
                         if (!songs.empty()) {
