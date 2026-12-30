@@ -860,36 +860,60 @@ Result<CommentListResult> CloudMusicClient::get_comments(
     std::string_view thread_id) {
   const int safe_page = std::max(1, page_no);
   const int safe_size = std::max(1, page_size);
-  std::string resolved_cursor(cursor);
-  if (safe_page <= 1) {
-    if (resolved_cursor.empty()) {
-      resolved_cursor = "0";
-    }
-  } else if (resolved_cursor.empty() || resolved_cursor == "0") {
-    const int offset = (safe_page - 1) * safe_size;
-    if (sort_type == CommentSortType::Popular) {
-      resolved_cursor = "normalHot#" + std::to_string(offset);
-    } else if (sort_type == CommentSortType::Recommended) {
-      resolved_cursor = std::to_string(offset);
-    } else {
-      resolved_cursor = "0";
-    }
+  const std::string resolved_thread =
+      thread_id.empty() ? make_comment_thread_id(type, resource_id)
+                        : std::string(thread_id);
+
+  CommentSortType effective_sort = sort_type;
+  if (effective_sort == CommentSortType::Recommended &&
+      !resolved_thread.starts_with("R_SO_4_")) {
+    effective_sort = CommentSortType::Default;
   }
 
-  nlohmann::json data;
-  data["threadId"] = thread_id.empty()
-                         ? make_comment_thread_id(type, resource_id)
-                         : std::string(thread_id);
-  data["pageNo"] = safe_page;
-  data["pageSize"] = safe_size;
-  data["showInner"] = true;
-  data["sortType"] = static_cast<int>(sort_type);
-  data["cursor"] = resolved_cursor;
+  auto build_cursor = [&](CommentSortType st) {
+    std::string out_cursor(cursor);
+    if (safe_page <= 1) {
+      if (out_cursor.empty()) {
+        out_cursor = "0";
+      }
+    } else if (out_cursor.empty() || out_cursor == "0") {
+      const int offset = (safe_page - 1) * safe_size;
+      if (st == CommentSortType::Popular) {
+        out_cursor = "normalHot#" + std::to_string(offset);
+      } else if (st == CommentSortType::Recommended) {
+        out_cursor = std::to_string(offset);
+      } else {
+        out_cursor = "0";
+      }
+    }
+    return out_cursor;
+  };
 
-  const auto opts = make_endpoint_options("/api/v2/resource/comments",
-                                          data.dump(), default_crypto_, false);
-  BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
-  BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "get_comments"));
+  auto request_once =
+      [&](CommentSortType st,
+          const std::string &req_cursor) -> Result<nlohmann::json> {
+    nlohmann::json data;
+    data["threadId"] = resolved_thread;
+    data["pageNo"] = safe_page;
+    data["pageSize"] = safe_size;
+    data["showInner"] = true;
+    data["sortType"] = static_cast<int>(st);
+    data["cursor"] = req_cursor;
+
+    const auto opts = make_endpoint_options(
+        "/api/v2/resource/comments", data.dump(), default_crypto_, false);
+    BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
+    return parse_response_json(resp, "get_comments");
+  };
+
+  BMN_TRY_ASSIGN(auto doc,
+                 request_once(effective_sort, build_cursor(effective_sort)));
+  if (j_int(doc, "code", -1) == 400 &&
+      effective_sort == CommentSortType::Recommended && safe_page <= 1) {
+    effective_sort = CommentSortType::Default;
+    BMN_TRY_ASSIGN(doc,
+                   request_once(effective_sort, build_cursor(effective_sort)));
+  }
 
   CommentListResult out{};
   out.code = j_int(doc, "code", -1);
@@ -905,12 +929,12 @@ Result<CommentListResult> CloudMusicClient::get_comments(
     }
     if ((out.cursor.empty() || out.cursor == "0") && out.has_more &&
         !out.comments.empty()) {
-      if (sort_type == CommentSortType::Latest ||
-          sort_type == CommentSortType::Default) {
+      if (effective_sort == CommentSortType::Latest ||
+          effective_sort == CommentSortType::Default) {
         if (out.comments.back().time > 0) {
           out.cursor = std::to_string(out.comments.back().time);
         }
-      } else if (sort_type == CommentSortType::Popular) {
+      } else if (effective_sort == CommentSortType::Popular) {
         out.cursor = "normalHot#" + std::to_string(safe_page * safe_size);
       } else {
         out.cursor = std::to_string(safe_page * safe_size);

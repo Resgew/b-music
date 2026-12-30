@@ -104,12 +104,14 @@ namespace Comments {
             }
         }
 
-        b_music_base_ncm::CommentSortType sortTypeOf(Sort sort) {
+        b_music_base_ncm::CommentSortType sortTypeOf(Kind kind, Sort sort) {
             switch (sort) {
                 case Sort::Hot: return b_music_base_ncm::CommentSortType::Popular;
                 case Sort::Latest: return b_music_base_ncm::CommentSortType::Latest;
                 case Sort::Recommended:
-                default: return b_music_base_ncm::CommentSortType::Recommended;
+                default:
+                    return kind == Kind::Song ? b_music_base_ncm::CommentSortType::Recommended
+                                              : b_music_base_ncm::CommentSortType::Default;
             }
         }
 
@@ -232,11 +234,13 @@ namespace Comments {
             return;
         }
         std::string cursor;
+        const bool timeCursor =
+                thread->sort == Sort::Latest || (thread->sort == Sort::Recommended && kind != Kind::Song);
         if (thread->page == 0) {
             cursor = "0";
         } else if (!thread->cursor.empty() && thread->cursor != "0") {
             cursor = thread->cursor;
-        } else if (thread->sort == Sort::Latest) {
+        } else if (timeCursor) {
             if (!thread->items.empty() && thread->items.back().time > 0) {
                 cursor = std::to_string(thread->items.back().time);
             } else {
@@ -257,7 +261,7 @@ namespace Comments {
         std::string bind = threadOf(kind, id);
         MusicApi::request<b_music_base_ncm::CommentListResult>(
                 [kind, id, page, sort, cursor, bind](MusicApi::Client& client) {
-                    return client.get_comments(resource(kind), id, page, PAGE, sortTypeOf(sort), cursor, bind);
+                    return client.get_comments(resource(kind), id, page, PAGE, sortTypeOf(kind, sort), cursor, bind);
                 },
                 [kind, id, serial, revision, page, sort](MusicApi::Result<b_music_base_ncm::CommentListResult> result) {
                     Thread* thread = serial == generation ? find(kind, id) : nullptr;
@@ -277,9 +281,11 @@ namespace Comments {
                     }
                     thread->total = std::max({thread->total, result->total_count, (int) thread->items.size()});
                     thread->page = page;
+                    const bool useTime =
+                            sort == Sort::Latest || (sort == Sort::Recommended && kind != Kind::Song);
                     if (!result->cursor.empty() && result->cursor != "0") {
                         thread->cursor = result->cursor;
-                    } else if (sort == Sort::Latest && !result->comments.empty() && result->comments.back().time > 0) {
+                    } else if (useTime && !result->comments.empty() && result->comments.back().time > 0) {
                         thread->cursor = std::to_string(result->comments.back().time);
                     } else {
                         thread->cursor = result->cursor;
@@ -521,8 +527,8 @@ namespace Comments {
             std::string bind = threadOf(kind, id);
             MusicApi::request<b_music_base_ncm::CommentListResult>(
                     [kind, id, bind](MusicApi::Client& client) {
-                        return client.get_comments(resource(kind), id, 1, 1,
-                                                   b_music_base_ncm::CommentSortType::Recommended, "0", bind);
+                        return client.get_comments(resource(kind), id, 1, 1, sortTypeOf(kind, Sort::Recommended), "0",
+                                                   bind);
                     },
                     [kind, id, serial](MusicApi::Result<b_music_base_ncm::CommentListResult> result) {
                         if (serial != generation) {
