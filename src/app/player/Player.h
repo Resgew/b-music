@@ -13,13 +13,13 @@ namespace Player {
     enum class State { Idle, Loading, Playing, Paused };
     enum class Mode { Order, Loop, Single, Shuffle, Heart, Roam };
     enum class Taste { Default, Familiar, Explore };
-    enum class Quality { Standard, Higher, Exhigh, Lossless, Hires, Jyeffect, Sky, Jymaster };
+    enum class Quality { Standard, Higher, Exhigh, Lossless, Hires, Jyeffect, Sky, Jymaster, Vivid };
     enum class PreviousAction { Restart, Previous };
     enum class LocalHijackMode { Always, QualityMatch, FallbackOnly, Off };
 
     constexpr int MODE_COUNT = 6;
     constexpr int TASTE_COUNT = 3;
-    constexpr int QUALITY_COUNT = 8;
+    constexpr int QUALITY_COUNT = 9;
     constexpr int PREVIOUS_ACTION_COUNT = 2;
     constexpr int LOCAL_HIJACK_MODE_COUNT = 4;
 

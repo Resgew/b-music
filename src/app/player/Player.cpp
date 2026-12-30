@@ -46,10 +46,10 @@ namespace Player {
         using b_music_base_ncm::PlayUrlInfo;
         using b_music_base_ncm::SongRedCount;
 
-        const char* const QUALITY_NAMES[QUALITY_COUNT] = {"标准",   "较高",     "极高",       "无损",
-                                                          "Hi-Res", "高清臻音", "沉浸环绕声", "超清母带"};
-        const char* const LEVEL_KEYS[QUALITY_COUNT] = {"standard", "higher",   "exhigh", "lossless",
-                                                       "hires",    "jyeffect", "sky",    "jymaster"};
+        const char* const QUALITY_NAMES[QUALITY_COUNT] = {"标准",   "较高",     "极高",       "无损",     "Hi-Res",
+                                                          "高清臻音", "沉浸环绕声", "超清母带", "臻音全景声"};
+        const char* const LEVEL_KEYS[QUALITY_COUNT] = {"standard", "higher",   "exhigh", "lossless", "hires",
+                                                       "jyeffect", "sky",      "jymaster", "vivid"};
         const char* const MODE_NAMES[MODE_COUNT] = {"顺序播放", "列表循环", "单曲循环",
                                                     "随机播放", "心动模式", "漫游模式"};
         const char* const TASTE_KEYS[TASTE_COUNT] = {"DEFAULT", "FAMILIAR", "EXPLORE"};

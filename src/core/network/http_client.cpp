@@ -320,18 +320,32 @@ Result<crypto::XeapiPublicKey> HttpClient::load_local_xeapi_public_key(
 
 crypto::XeapiSession HttpClient::xeapi_session() const {
   std::lock_guard<std::mutex> lock(mutex_);
+  if (xeapi_session_.session_id.empty() || xeapi_session_.session_key.empty()) {
+    return {};
+  }
+  if (xeapi_session_updated_at_ == std::chrono::steady_clock::time_point{} ||
+      std::chrono::steady_clock::now() - xeapi_session_updated_at_ >=
+          std::chrono::minutes(1)) {
+    return {};
+  }
   return xeapi_session_;
 }
 
 void HttpClient::set_xeapi_session(crypto::XeapiSession session) {
   std::lock_guard<std::mutex> lock(mutex_);
-  xeapi_session_ = std::move(session);
+  const std::size_t klen = session.session_key.size();
+  const bool valid =
+      !session.session_id.empty() && (klen == 16 || klen == 24 || klen == 32);
+  xeapi_session_ = valid ? std::move(session) : crypto::XeapiSession{};
+  xeapi_session_updated_at_ = valid ? std::chrono::steady_clock::now()
+                                    : std::chrono::steady_clock::time_point{};
 }
 
 void HttpClient::clear_xeapi_session() {
   {
     std::lock_guard<std::mutex> lock(mutex_);
     xeapi_session_ = {};
+    xeapi_session_updated_at_ = {};
   }
   std::lock_guard<std::mutex> dlock(degrade_mutex_);
   xeapi_failures_ = 0;
@@ -751,6 +765,8 @@ HttpClient::execute_api_request(const ApiRequestOptions &options,
         "MConfig-Info",
         "{\"IuRPVVmc3WWul9fT\":{\"version\":7340032,\"appver\":\"" + app_ver +
             "\"}}");
+    headers.emplace_back("MG-Product-Name", "music");
+    headers.emplace_back("Nm-GCore-Status", "1");
   } else {
     body_data = options.json_data;
   }

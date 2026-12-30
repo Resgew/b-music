@@ -39,10 +39,19 @@ VipPackageInfo parse_vip_package(const nlohmann::json &parent,
   return pkg;
 }
 
+#if defined(__APPLE__)
+constexpr std::pair<int, AudioLevel> quality_resources[] = {
+    {44, AudioLevel::Jyeffect},
+    {43, AudioLevel::Sky},
+    {42, AudioLevel::Jymaster},
+    {45, AudioLevel::Vivid}};
+#else
 constexpr std::pair<int, AudioLevel> quality_resources[] = {
     {33, AudioLevel::Jyeffect},
     {32, AudioLevel::Sky},
-    {31, AudioLevel::Jymaster}};
+    {31, AudioLevel::Jymaster},
+    {41, AudioLevel::Vivid}};
+#endif
 
 Result<AccountQualityRights> parse_quality_rights(const nlohmann::json &doc) {
   const auto data = doc.find("data");
@@ -720,6 +729,7 @@ Result<SongQualityDetail>
 CloudMusicClient::get_song_quality_detail(std::int64_t song_id) {
   nlohmann::json data;
   data["songId"] = song_id;
+  data["immerseType"] = "c51";
 
   const auto opts = make_endpoint_options("/api/song/music/detail/get",
                                           data.dump(), default_crypto_, false);
@@ -741,6 +751,7 @@ CloudMusicClient::get_song_quality_detail(std::int64_t song_id) {
     out.jyeffect = parse_quality_spec(d, "je");
     out.sky = parse_quality_spec(d, "sk");
     out.jymaster = parse_quality_spec(d, "jm");
+    out.vivid = parse_quality_spec(d, "vi");
   }
   return out;
 }
@@ -969,9 +980,8 @@ CloudMusicClient::get_songs_play_url(std::span<const std::int64_t> ids,
   data["ids"] = id_arr.dump();
   data["level"] = std::string(audio_level_to_string(level));
   data["encodeType"] = std::string(encode_type);
-  if (level == AudioLevel::Sky) {
-    data["immerseType"] = "c51";
-  }
+  data["immerseType"] = level == AudioLevel::Sky ? "ste" : "c51";
+  data["trialMode"] = -1;
 
   const auto opts = make_endpoint_options("/api/song/enhance/player/url/v1",
                                           data.dump(), default_crypto_, false);
@@ -1035,6 +1045,7 @@ CloudMusicClient::get_song_download_url(std::int64_t id, AudioLevel level,
   data["id"] = id;
   data["level"] = std::string(audio_level_to_string(level));
   data["encodeType"] = std::string(encode_type);
+  data["immerseType"] = level == AudioLevel::Sky ? "ste" : "c51";
 
   const auto opts = make_endpoint_options("/api/song/enhance/download/url/v1",
                                           data.dump(), default_crypto_, false);
@@ -1282,7 +1293,6 @@ CloudMusicClient::get_like_list(std::int64_t uid) {
 }
 
 Result<LyricResult> CloudMusicClient::get_lyric(std::int64_t id) {
-  cookie_jar_->set_cookie("os", "pc", "/");
   nlohmann::json data;
   data["os"] = "pc";
   data["id"] = id;
@@ -1307,12 +1317,10 @@ Result<LyricResult> CloudMusicClient::get_lyric(std::int64_t id) {
 
   LyricResult out{};
   out.code = j_int(doc, "code", -1);
-  if (!doc.contains("lrc") || !doc["lrc"].is_object()) {
-    return out;
+  if (doc.contains("lrc") && doc["lrc"].is_object()) {
+    out.original =
+        replace_all_str(j_str(doc["lrc"], "lyric"), "\xE3\x80\x80", " ");
   }
-
-  out.original =
-      replace_all_str(j_str(doc["lrc"], "lyric"), "\xE3\x80\x80", " ");
 
   if (doc.contains("lyricUser") && doc["lyricUser"].is_object()) {
     out.lyric_user = j_str(doc["lyricUser"], "nickname");
@@ -1340,6 +1348,11 @@ Result<LyricResult> CloudMusicClient::get_lyric(std::int64_t id) {
 
   if (doc.contains("yrc") && doc["yrc"].is_object()) {
     out.dynamic = j_str(doc["yrc"], "lyric");
+  }
+
+  if (j_bool(doc, "nolyric", false) && out.original.empty() &&
+      out.dynamic.empty()) {
+    return LyricResult{out.code};
   }
 
   int count_brackets = 0;

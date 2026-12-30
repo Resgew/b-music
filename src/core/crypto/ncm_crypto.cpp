@@ -36,6 +36,8 @@ std::string_view audio_level_to_string(AudioLevel level) noexcept {
     return "sky";
   case AudioLevel::Jymaster:
     return "jymaster";
+  case AudioLevel::Vivid:
+    return "vivid";
   }
   return "standard";
 }
@@ -77,6 +79,9 @@ AudioLevel audio_level_from_string(std::string_view level) noexcept {
   }
   if (level == "jymaster") {
     return AudioLevel::Jymaster;
+  }
+  if (level == "vivid") {
+    return AudioLevel::Vivid;
   }
   return AudioLevel::Standard;
 }

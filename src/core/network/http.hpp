@@ -128,6 +128,7 @@ private:
   std::shared_ptr<CookieJar> cookie_jar_;
   crypto::XeapiPublicKey xeapi_pubkey_;
   crypto::XeapiSession xeapi_session_;
+  std::chrono::steady_clock::time_point xeapi_session_updated_at_{};
   std::mutex anon_mutex_;
   std::chrono::steady_clock::time_point anon_retry_after_{};
   std::mutex degrade_mutex_;
