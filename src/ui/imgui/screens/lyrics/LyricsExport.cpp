@@ -477,7 +477,7 @@ namespace LyricsExport {
             MusicApi::request<std::vector<PlayUrlInfo>>(
                     [id](MusicApi::Client& client) {
                         std::int64_t ids[] = {id};
-                        return client.get_songs_play_url(ids, (AudioLevel) Player::Quality::Exhigh, "mp3");
+                        return client.get_songs_play_url(ids, (AudioLevel) Player::Quality::Exhigh, "flac");
                     },
                     [ticket](MusicApi::Result<std::vector<PlayUrlInfo>> result) {
                         if (!job || ticket != serial) {

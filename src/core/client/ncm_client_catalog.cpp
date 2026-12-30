@@ -149,7 +149,7 @@ Result<bool> CloudMusicClient::update_playlist_track_order(
   data["trackIds"] = arr.dump();
   data["op"] = "update";
 
-  const auto opts = make_endpoint_options("/api/playlist/manipulate/tracks",
+  const auto opts = make_endpoint_options("/api/v1/playlist/manipulate/tracks",
                                           data.dump(), default_crypto_, false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,

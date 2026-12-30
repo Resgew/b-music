@@ -1637,8 +1637,7 @@ namespace Player {
                             return BlendMaterial{std::move(*features), {}};
                         }
                         std::int64_t ids[] = {toId};
-                        auto urls = client.get_songs_play_url(ids, (AudioLevel) quality,
-                                                              quality <= Quality::Exhigh ? "mp3" : "flac");
+                        auto urls = client.get_songs_play_url(ids, (AudioLevel) quality, "flac");
                         if (!urls) {
                             return BlendMaterial{std::move(*features), {}};
                         }

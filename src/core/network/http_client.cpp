@@ -81,12 +81,50 @@ std::size_t curl_header_cb(char *buffer, std::size_t size, std::size_t nitems,
 }
 
 std::string generate_request_id() {
-  const auto rnd = crypto::random_bytes(4);
-  const std::uint32_t v = (static_cast<std::uint32_t>(rnd[0]) << 24U) |
-                          (static_cast<std::uint32_t>(rnd[1]) << 16U) |
-                          (static_cast<std::uint32_t>(rnd[2]) << 8U) |
-                          static_cast<std::uint32_t>(rnd[3]);
-  return std::to_string(10000000U + (v % 90000000U));
+  const auto now_sec = std::chrono::duration_cast<std::chrono::seconds>(
+                           std::chrono::system_clock::now().time_since_epoch())
+                           .count();
+  return std::to_string(now_sec);
+}
+
+bool response_looks_like_json(const HttpResponse &resp) noexcept {
+  std::size_t idx = 0;
+  while (idx < resp.raw_bytes.size() &&
+         std::isspace(resp.raw_bytes[idx]) != 0) {
+    ++idx;
+  }
+  return idx < resp.raw_bytes.size() &&
+         (resp.raw_bytes[idx] == '{' || resp.raw_bytes[idx] == '[');
+}
+
+ApiRequestOptions build_degraded_eapi_options(const ApiRequestOptions &orig,
+                                              std::string_view reason) {
+  ApiRequestOptions out = orig;
+  out.crypto = EncryptionMode::Eapi;
+
+  std::string_view subpath = orig.api_path;
+  if (subpath.starts_with("/api/")) {
+    subpath.remove_prefix(5);
+  } else if (subpath.starts_with("/")) {
+    subpath.remove_prefix(1);
+  }
+
+  std::string query_suffix;
+  if (const auto qpos = orig.url.find('?'); qpos != std::string::npos) {
+    query_suffix = orig.url.substr(qpos);
+  }
+
+  if (orig.api_path == "/api/song/like/get" ||
+      orig.api_path == "/api/register/anonimous") {
+    out.url =
+        "https://music.163.com/eapi/" + std::string(subpath) + query_suffix;
+  } else {
+    out.url = "https://interface.music.163.com/eapi/" + std::string(subpath) +
+              query_suffix;
+  }
+  out.extra_headers.emplace_back("X-Client-Enc-State", "DEGRADE");
+  out.extra_headers.emplace_back("X-Degrade-Reason", std::string(reason));
+  return out;
 }
 
 std::string resolve_header_field(std::string_view cfg_override,
@@ -291,8 +329,45 @@ void HttpClient::set_xeapi_session(crypto::XeapiSession session) {
 }
 
 void HttpClient::clear_xeapi_session() {
-  std::lock_guard<std::mutex> lock(mutex_);
-  xeapi_session_ = {};
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    xeapi_session_ = {};
+  }
+  std::lock_guard<std::mutex> dlock(degrade_mutex_);
+  xeapi_failures_ = 0;
+  xeapi_window_start_ = {};
+  xeapi_degrade_until_ = {};
+}
+
+bool HttpClient::is_xeapi_globally_degraded() {
+  std::lock_guard<std::mutex> lock(degrade_mutex_);
+  const auto now = std::chrono::steady_clock::now();
+  if (xeapi_degrade_until_ != std::chrono::steady_clock::time_point{} &&
+      now < xeapi_degrade_until_) {
+    return true;
+  }
+  return false;
+}
+
+void HttpClient::record_xeapi_outcome(bool success) {
+  std::lock_guard<std::mutex> lock(degrade_mutex_);
+  const auto now = std::chrono::steady_clock::now();
+  if (success) {
+    xeapi_failures_ = 0;
+    xeapi_degrade_until_ = {};
+    return;
+  }
+  if (xeapi_failures_ == 0 ||
+      now - xeapi_window_start_ > std::chrono::seconds(60)) {
+    xeapi_window_start_ = now;
+    xeapi_failures_ = 1;
+  } else {
+    ++xeapi_failures_;
+  }
+  if (xeapi_failures_ >= 3) {
+    xeapi_degrade_until_ = now + std::chrono::seconds(300);
+    xeapi_failures_ = 0;
+  }
 }
 
 std::string HttpClient::choose_user_agent(UserAgentType ua,
@@ -556,6 +631,31 @@ Result<HttpResponse> HttpClient::api_request(const ApiRequestOptions &options) {
   if (options.api_path != "/api/register/anonimous") {
     ensure_anonymous_session(cfg, app_ver);
   }
+  if (options.crypto != EncryptionMode::Xeapi) {
+    return execute_api_request(options, cfg, app_ver);
+  }
+  if (is_xeapi_globally_degraded()) {
+    const auto degraded = build_degraded_eapi_options(options, "GlobalDegrade");
+    return execute_api_request(degraded, cfg, app_ver);
+  }
+  auto resp = execute_api_request(options, cfg, app_ver);
+  if (resp && resp->status_code == 200 && response_looks_like_json(*resp)) {
+    record_xeapi_outcome(true);
+    return resp;
+  }
+  record_xeapi_outcome(false);
+  const auto degraded = build_degraded_eapi_options(options, "SingleDegrade");
+  auto fallback = execute_api_request(degraded, cfg, app_ver);
+  if (fallback) {
+    return fallback;
+  }
+  return resp;
+}
+
+Result<HttpResponse>
+HttpClient::execute_api_request(const ApiRequestOptions &options,
+                                const HttpConfig &cfg,
+                                const std::string &app_ver) {
   std::string body_data;
   std::vector<std::pair<std::string, std::string>> headers;
 
@@ -706,16 +806,20 @@ Result<HttpResponse> HttpClient::api_request(const ApiRequestOptions &options) {
       crypto::XeapiSession next_sess{};
       next_sess.session_id = ssid_it->second.back();
       const std::string &raw_key = sskey_it->second.back();
-      if (raw_key.size() == 16) {
+      if (raw_key.size() == 16 || raw_key.size() == 24 ||
+          raw_key.size() == 32) {
         next_sess.session_key = raw_key;
       } else {
         auto decoded = crypto::base64_decode(raw_key);
-        if (decoded && decoded->size() == 16) {
+        if (decoded && (decoded->size() == 16 || decoded->size() == 24 ||
+                        decoded->size() == 32)) {
           next_sess.session_key.assign(
               reinterpret_cast<const char *>(decoded->data()), decoded->size());
         }
       }
-      if (!next_sess.session_id.empty() && next_sess.session_key.size() == 16) {
+      const std::size_t klen = next_sess.session_key.size();
+      if (!next_sess.session_id.empty() &&
+          (klen == 16 || klen == 24 || klen == 32)) {
         set_xeapi_session(std::move(next_sess));
       }
     }

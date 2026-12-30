@@ -191,6 +191,119 @@ bool is_cookie_attribute(std::string_view key) noexcept {
          iequals(key, "priority") || iequals(key, "partitioned");
 }
 
+std::int64_t now_epoch_ms() noexcept {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::system_clock::now().time_since_epoch())
+      .count();
+}
+
+std::string lower_ascii_str(std::string_view sv) {
+  std::string out;
+  out.reserve(sv.size());
+  for (unsigned char ch : sv) {
+    out.push_back(static_cast<char>(std::tolower(ch)));
+  }
+  return out;
+}
+
+std::string bare_domain(std::string_view dom) {
+  std::string s = lower_ascii_str(trim_copy(dom));
+  while (!s.empty() && s.front() == '.') {
+    s.erase(s.begin());
+  }
+  return s;
+}
+
+struct ParsedUrlTarget {
+  std::string host;
+  std::string path;
+};
+
+ParsedUrlTarget parse_url_target(std::string_view url) {
+  ParsedUrlTarget out{};
+  if (url.empty()) {
+    return out;
+  }
+  if (url.front() == '/') {
+    const auto q = url.find_first_of("?#");
+    out.path =
+        std::string(q == std::string_view::npos ? url : url.substr(0, q));
+    return out;
+  }
+  std::string_view rest = url;
+  if (const auto scheme = rest.find("://"); scheme != std::string_view::npos) {
+    rest.remove_prefix(scheme + 3);
+  }
+  const auto slash = rest.find('/');
+  const auto qmark = rest.find_first_of("?#");
+  std::string_view authority;
+  if (slash != std::string_view::npos &&
+      (qmark == std::string_view::npos || slash < qmark)) {
+    authority = rest.substr(0, slash);
+    const auto path_rest = rest.substr(slash);
+    const auto pq = path_rest.find_first_of("?#");
+    out.path = std::string(
+        pq == std::string_view::npos ? path_rest : path_rest.substr(0, pq));
+  } else {
+    authority =
+        (qmark == std::string_view::npos) ? rest : rest.substr(0, qmark);
+    out.path = "/";
+  }
+  if (const auto at = authority.rfind('@'); at != std::string_view::npos) {
+    authority.remove_prefix(at + 1);
+  }
+  if (!authority.empty() && authority.front() == '[') {
+    const auto rb = authority.find(']');
+    if (rb != std::string_view::npos) {
+      authority = authority.substr(0, rb + 1);
+    }
+  } else if (const auto colon = authority.find(':');
+             colon != std::string_view::npos) {
+    authority = authority.substr(0, colon);
+  }
+  out.host = lower_ascii_str(authority);
+  if (out.path.empty()) {
+    out.path = "/";
+  }
+  return out;
+}
+
+bool cookie_domain_matches(std::string_view cookie_domain,
+                           std::string_view url_host) {
+  if (url_host.empty() || cookie_domain.empty()) {
+    return true;
+  }
+  const std::string dom = bare_domain(cookie_domain);
+  if (dom.empty()) {
+    return true;
+  }
+  if (url_host == dom) {
+    return true;
+  }
+  return url_host.size() > dom.size() && url_host.ends_with(dom) &&
+         url_host[url_host.size() - dom.size() - 1] == '.';
+}
+
+bool cookie_path_matches(std::string_view cookie_path,
+                         std::string_view url_path) noexcept {
+  const std::string_view cp =
+      cookie_path.empty() ? std::string_view("/") : cookie_path;
+  if (cp == "/" || url_path.empty()) {
+    return true;
+  }
+  if (url_path == cp) {
+    return true;
+  }
+  if (!url_path.starts_with(cp)) {
+    return false;
+  }
+  return cp.back() == '/' || url_path[cp.size()] == '/';
+}
+
+bool is_cookie_expired(const Cookie &c, std::int64_t now_ms) noexcept {
+  return c.expiry_epoch_ms.has_value() && *c.expiry_epoch_ms <= now_ms;
+}
+
 }
 
 CookieJar::CookieJar() { init_defaults(); }
@@ -246,10 +359,33 @@ void CookieJar::upsert_unlocked(Cookie cookie) {
   if (cookie.path.empty()) {
     cookie.path = "/";
   }
+  const std::string new_dom = bare_domain(cookie.domain);
+  if (is_cookie_expired(cookie, now_epoch_ms())) {
+    cookies_.erase(std::remove_if(cookies_.begin(), cookies_.end(),
+                                  [&](const Cookie &existing) {
+                                    const std::string existing_path =
+                                        existing.path.empty() ? std::string("/")
+                                                              : existing.path;
+                                    if (existing.name != cookie.name ||
+                                        existing_path != cookie.path) {
+                                      return false;
+                                    }
+                                    const std::string ex_dom =
+                                        bare_domain(existing.domain);
+                                    return new_dom.empty() || ex_dom.empty() ||
+                                           ex_dom == new_dom;
+                                  }),
+                   cookies_.end());
+    return;
+  }
   for (auto &existing : cookies_) {
     const std::string existing_path =
         existing.path.empty() ? std::string("/") : existing.path;
-    if (existing.name == cookie.name && existing_path == cookie.path) {
+    if (existing.name != cookie.name || existing_path != cookie.path) {
+      continue;
+    }
+    const std::string ex_dom = bare_domain(existing.domain);
+    if (new_dom.empty() || ex_dom.empty() || ex_dom == new_dom) {
       existing = std::move(cookie);
       return;
     }
@@ -386,22 +522,30 @@ void CookieJar::remove_cookie(std::string_view name) {
 std::optional<std::string> CookieJar::cookie_value(std::string_view name,
                                                    std::string_view url) const {
   std::lock_guard<std::mutex> lock(mutex_);
-  if (!url.empty()) {
-    for (const auto &c : cookies_) {
-      if (c.name == name && !c.path.empty() && c.path != "/" &&
-          url.find(c.path) != std::string_view::npos) {
-        return c.value;
-      }
-    }
-  }
+  const std::int64_t now_ms = now_epoch_ms();
+  const ParsedUrlTarget target = parse_url_target(url);
+
+  const Cookie *best = nullptr;
+  std::size_t best_path_len = 0;
   for (const auto &c : cookies_) {
-    if (c.name != name) {
+    if (c.name != name || is_cookie_expired(c, now_ms)) {
       continue;
     }
-    if (url.empty() || c.path.empty() || c.path == "/" ||
-        url.find(c.path) != std::string_view::npos) {
-      return c.value;
+    if (!cookie_domain_matches(c.domain, target.host)) {
+      continue;
     }
+    const std::string_view cp =
+        c.path.empty() ? std::string_view("/") : std::string_view(c.path);
+    if (!url.empty() && !cookie_path_matches(cp, target.path)) {
+      continue;
+    }
+    if (best == nullptr || cp.size() >= best_path_len) {
+      best = &c;
+      best_path_len = cp.size();
+    }
+  }
+  if (best != nullptr) {
+    return best->value;
   }
   return std::nullopt;
 }
@@ -411,42 +555,58 @@ std::string CookieJar::request_cookie_header(std::string_view url) {
   if (cookies_.empty()) {
     init_defaults_unlocked();
   }
+  const std::int64_t now_ms = now_epoch_ms();
+  const ParsedUrlTarget target = parse_url_target(url);
   const bool has_music_u =
-      std::any_of(cookies_.begin(), cookies_.end(), [](const Cookie &c) {
-        return c.name == "MUSIC_U" && !c.value.empty();
+      std::any_of(cookies_.begin(), cookies_.end(), [&](const Cookie &c) {
+        return c.name == "MUSIC_U" && !c.value.empty() &&
+               !is_cookie_expired(c, now_ms) &&
+               cookie_domain_matches(c.domain, target.host);
       });
 
-  std::vector<std::pair<std::string, std::string>> selected;
+  struct SelectedCookie {
+    std::string name;
+    std::string value;
+    std::size_t path_len = 0;
+  };
+  std::vector<SelectedCookie> selected;
   auto upsert_selected = [&](const std::string &k, const std::string &v,
-                             bool specific_path) {
-    for (auto &kv : selected) {
-      if (kv.first == k) {
-        if (specific_path) {
-          kv.second = v;
+                             std::size_t path_len) {
+    for (auto &item : selected) {
+      if (item.name == k) {
+        if (path_len >= item.path_len) {
+          item.value = v;
+          item.path_len = path_len;
         }
         return;
       }
     }
-    selected.emplace_back(k, v);
+    selected.push_back({k, v, path_len});
   };
 
   for (const auto &c : cookies_) {
+    if (is_cookie_expired(c, now_ms)) {
+      continue;
+    }
     if (has_music_u && c.name == "MUSIC_A") {
       continue;
     }
-    const bool root_path = c.path.empty() || c.path == "/";
-    if (root_path || url.empty() ||
-        url.find(c.path) != std::string_view::npos) {
-      upsert_selected(c.name, c.value, !root_path);
+    if (!cookie_domain_matches(c.domain, target.host)) {
+      continue;
+    }
+    const std::string_view cp =
+        c.path.empty() ? std::string_view("/") : std::string_view(c.path);
+    if (url.empty() || cookie_path_matches(cp, target.path)) {
+      upsert_selected(c.name, c.value, cp.size());
     }
   }
 
   std::string out;
-  for (const auto &[k, v] : selected) {
+  for (const auto &item : selected) {
     if (!out.empty()) {
       out += "; ";
     }
-    out += k + "=" + v;
+    out += item.name + "=" + item.value;
   }
   return out;
 }

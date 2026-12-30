@@ -117,6 +117,11 @@ public:
 private:
   void ensure_anonymous_session(const HttpConfig &cfg,
                                 std::string_view app_ver);
+  Result<HttpResponse> execute_api_request(const ApiRequestOptions &options,
+                                           const HttpConfig &cfg,
+                                           const std::string &app_ver);
+  bool is_xeapi_globally_degraded();
+  void record_xeapi_outcome(bool success);
 
   mutable std::mutex mutex_;
   HttpConfig config_;
@@ -125,6 +130,10 @@ private:
   crypto::XeapiSession xeapi_session_;
   std::mutex anon_mutex_;
   std::chrono::steady_clock::time_point anon_retry_after_{};
+  std::mutex degrade_mutex_;
+  int xeapi_failures_ = 0;
+  std::chrono::steady_clock::time_point xeapi_window_start_{};
+  std::chrono::steady_clock::time_point xeapi_degrade_until_{};
 };
 
 }

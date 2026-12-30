@@ -6,6 +6,7 @@
 #include <core/favorite/favorite.hpp>
 #include <core/network/http.hpp>
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -18,8 +19,8 @@ namespace b_music_base_ncm {
 
 struct ClientConfig {
   HttpConfig http{};
-  EncryptionMode default_crypto = EncryptionMode::Eapi;
-  bool encrypted_response = false;
+  EncryptionMode default_crypto = EncryptionMode::Xeapi;
+  bool encrypted_response = true;
 };
 
 class CloudMusicClient {
@@ -148,11 +149,11 @@ public:
 
   Result<PlayUrlInfo> get_song_play_url(std::int64_t id,
                                         AudioLevel level = AudioLevel::Standard,
-                                        std::string_view encode_type = "mp3");
+                                        std::string_view encode_type = "flac");
   Result<std::vector<PlayUrlInfo>>
   get_songs_play_url(std::span<const std::int64_t> ids,
                      AudioLevel level = AudioLevel::Standard,
-                     std::string_view encode_type = "mp3");
+                     std::string_view encode_type = "flac");
   Result<PlayUrlInfo> get_song_play_url_by_br(std::int64_t id,
                                               std::int64_t bit_rate = 320000);
   Result<PlayUrlInfo>
@@ -177,7 +178,8 @@ public:
   get_similar_playlists(std::int64_t song_id, int limit = 50, int offset = 0);
   Result<std::vector<ArtistBrief>> get_similar_artists(std::int64_t artist_id);
 
-  Result<bool> like_song(std::int64_t id, bool like = true);
+  Result<bool> like_song(std::int64_t id, bool like = true,
+                         std::int64_t user_id = 0);
   Result<std::vector<std::int64_t>> get_like_list(std::int64_t uid);
 
   Result<LyricResult> get_lyric(std::int64_t id);
@@ -412,8 +414,9 @@ private:
   std::shared_ptr<CookieJar> cookie_jar_;
   HttpClient http_;
   FavoriteSongsManager favorites_;
-  EncryptionMode default_crypto_ = EncryptionMode::Eapi;
-  bool encrypted_response_ = false;
+  EncryptionMode default_crypto_ = EncryptionMode::Xeapi;
+  bool encrypted_response_ = true;
+  std::atomic<std::int64_t> cached_user_id_{0};
 };
 
 }

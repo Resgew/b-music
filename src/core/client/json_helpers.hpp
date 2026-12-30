@@ -512,8 +512,16 @@ inline PlayUrlInfo parse_play_url_item(const nlohmann::json &item) {
   info.type = j_str(item, "type");
   info.encode_type = j_str(item, "encodeType");
   info.level = j_str(item, "level");
+  bool trial_by_priv = false;
+  if (item.contains("freeTrialPrivilege") &&
+      item["freeTrialPrivilege"].is_object()) {
+    const auto &ftp = item["freeTrialPrivilege"];
+    trial_by_priv = j_bool(ftp, "resConsumable", false) &&
+                    j_bool(ftp, "userConsumable", false);
+  }
   info.free_trial =
-      item.contains("freeTrialInfo") && !item["freeTrialInfo"].is_null();
+      (item.contains("freeTrialInfo") && !item["freeTrialInfo"].is_null()) ||
+      trial_by_priv;
   info.source = "ncm";
   return info;
 }

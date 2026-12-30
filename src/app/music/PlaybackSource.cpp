@@ -19,7 +19,7 @@ namespace PlaybackSource {
                                                           const b_music_base_ncm::MusicDetail& song, AudioLevel level,
                                                           const Options& options) {
             std::int64_t ids[] = {song.song_id};
-            auto songs = client.get_songs_play_url(ids, level, level < AudioLevel::Lossless ? "mp3" : "flac");
+            auto songs = client.get_songs_play_url(ids, level, "flac");
             const PlayUrlInfo* official = songs && !songs->empty() ? &songs->front() : nullptr;
             if (official && !official->url.empty() && !official->free_trial) {
                 return *official;
@@ -119,7 +119,7 @@ namespace PlaybackSource {
 
     MusicApi::Result<PlayUrlInfo> resolveDownload(MusicApi::Client& client, const b_music_base_ncm::MusicDetail& song,
                                                   AudioLevel level, const Options& options) {
-        auto direct = client.get_song_download_url(song.song_id, level, level < AudioLevel::Lossless ? "mp3" : "flac");
+        auto direct = client.get_song_download_url(song.song_id, level, "flac");
         if (usable(direct, false)) {
             return direct;
         }

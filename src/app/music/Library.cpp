@@ -257,7 +257,8 @@ namespace Library {
                     "已恢复喜欢", [song] { like(song, true); }, UNDO_MS);
         }
         int serial = generation;
-        MusicApi::request<bool>([song, on](MusicApi::Client& client) { return client.like_song(song, on); },
+        std::int64_t uid = Account::profile().userId;
+        MusicApi::request<bool>([song, on, uid](MusicApi::Client& client) { return client.like_song(song, on, uid); },
                                 [song, on, serial](MusicApi::Result<bool> result) {
                                     if (result && *result) {
                                         return;

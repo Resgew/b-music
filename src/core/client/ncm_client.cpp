@@ -9,6 +9,7 @@
 #include <charconv>
 #include <chrono>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace b_music_base_ncm {
@@ -128,12 +129,13 @@ ApiRequestOptions CloudMusicClient::make_endpoint_options(
   }
 
   EncryptionMode mode = preferred_mode;
-  if (default_crypto_ == EncryptionMode::Xeapi) {
-    mode = EncryptionMode::Xeapi;
-  } else if (default_crypto_ == EncryptionMode::Weapi) {
+  if (default_crypto_ == EncryptionMode::Weapi) {
     mode = EncryptionMode::Weapi;
   } else if (default_crypto_ == EncryptionMode::Plain) {
     mode = EncryptionMode::Plain;
+  } else if (default_crypto_ == EncryptionMode::Eapi &&
+             mode == EncryptionMode::Xeapi) {
+    mode = EncryptionMode::Eapi;
   }
 
   opts.crypto = mode;
@@ -141,7 +143,8 @@ ApiRequestOptions CloudMusicClient::make_endpoint_options(
     opts.url = "https://music.163.com/weapi/" + std::string(subpath);
     opts.ua = UserAgentType::Pc;
   } else if (mode == EncryptionMode::Xeapi) {
-    opts.url = "https://interface.music.163.com/xeapi/" + std::string(subpath);
+    opts.url =
+        "https://interfacepc.music.163.com/xeapi/" + std::string(subpath);
     opts.ua = UserAgentType::Client;
   } else if (mode == EncryptionMode::Eapi) {
     opts.url = "https://interface.music.163.com/eapi/" + std::string(subpath);
@@ -175,9 +178,10 @@ CloudMusicClient::login_anonymous(std::string_view device_id) {
   data["username"] = crypto::anonymous_username(resolved_dev);
 
   ApiRequestOptions opts = make_endpoint_options(
-      "/api/register/anonimous", data.dump(), default_crypto_, false);
+      "/api/register/anonimous", data.dump(), EncryptionMode::Eapi, false);
   if (opts.crypto == EncryptionMode::Eapi) {
     opts.url = "https://music.163.com/eapi/register/anonimous";
+    opts.encrypted_response = false;
   }
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "login_anonymous"));
@@ -211,6 +215,8 @@ Result<ImportedSessionInfo> CloudMusicClient::import_local_client_session(
   if (!base_dir.empty()) {
     (void)http_.load_local_xeapi_public_key(base_dir / "Aegis" / "pubkey");
   }
+  cached_user_id_.store(info.user_id > 0 ? info.user_id : 0,
+                        std::memory_order_relaxed);
   http_.clear_xeapi_session();
   return info;
 }
@@ -218,6 +224,7 @@ Result<ImportedSessionInfo> CloudMusicClient::import_local_client_session(
 void CloudMusicClient::set_session_token(std::string_view music_u,
                                          std::string_view csrf) {
   cookie_jar_->set_login_session(music_u, csrf);
+  cached_user_id_.store(0, std::memory_order_relaxed);
   http_.clear_xeapi_session();
 }
 
@@ -242,6 +249,7 @@ Result<void> CloudMusicClient::import_session_string(
 
   if (trimmed.front() == '{' || trimmed.front() == '[') {
     BMN_TRY(cookie_jar_->import_session_json(trimmed));
+    cached_user_id_.store(0, std::memory_order_relaxed);
     http_.clear_xeapi_session();
     return Result<void>::ok();
   }
@@ -257,11 +265,13 @@ Result<void> CloudMusicClient::import_session_string(
         mu.has_value() && !mu->empty()) {
       cookie_jar_->remove_cookie("MUSIC_A");
     }
+    cached_user_id_.store(0, std::memory_order_relaxed);
     http_.clear_xeapi_session();
     return Result<void>::ok();
   }
 
   cookie_jar_->set_login_session(trimmed);
+  cached_user_id_.store(0, std::memory_order_relaxed);
   http_.clear_xeapi_session();
   return Result<void>::ok();
 }
@@ -299,6 +309,9 @@ CloudMusicClient::login_with_phone(PhoneLoginType type, std::string_view phone,
     out.profile.is_login = true;
     out.profile.user_info = parse_user_info(doc["profile"]);
     out.profile.user_info.is_self = true;
+    if (out.profile.user_id() > 0) {
+      cached_user_id_.store(out.profile.user_id(), std::memory_order_relaxed);
+    }
   }
   return out;
 }
@@ -326,6 +339,9 @@ CloudMusicClient::login_with_email(std::string_view email,
     out.profile.is_login = true;
     out.profile.user_info = parse_user_info(doc["profile"]);
     out.profile.user_info.is_self = true;
+    if (out.profile.user_id() > 0) {
+      cached_user_id_.store(out.profile.user_id(), std::memory_order_relaxed);
+    }
   }
   return out;
 }
@@ -379,6 +395,11 @@ Result<LoginProfile> CloudMusicClient::get_login_status() {
     profile.is_login = true;
     profile.user_info = parse_user_info(doc["profile"]);
     profile.user_info.is_self = true;
+    if (profile.user_id() > 0) {
+      cached_user_id_.store(profile.user_id(), std::memory_order_relaxed);
+    }
+  } else {
+    cached_user_id_.store(0, std::memory_order_relaxed);
   }
   return profile;
 }
@@ -399,6 +420,7 @@ Result<bool> CloudMusicClient::logout() {
   cookie_jar_->remove_cookie("MUSIC_U");
   cookie_jar_->remove_cookie("__csrf");
   cookie_jar_->remove_cookie("MUSIC_A");
+  cached_user_id_.store(0, std::memory_order_relaxed);
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "logout"));
   return j_int(doc, "code", -1) == 200;
 }
@@ -416,6 +438,9 @@ Result<VipInfoResult> CloudMusicClient::get_vip_info() {
   if (doc.contains("data") && doc["data"].is_object()) {
     const auto &d = doc["data"];
     out.user_id = j_i64(d, "userId", 0);
+    if (out.user_id > 0) {
+      cached_user_id_.store(out.user_id, std::memory_order_relaxed);
+    }
     out.red_vip_level = j_int(d, "redVipLevel", 0);
     out.red_vip_annual_count = j_int(d, "redVipAnnualCount", 0);
     out.now = j_i64(d, "now", 0);
@@ -519,7 +544,7 @@ CloudMusicClient::get_user_playlists(std::int64_t uid, int limit, int offset) {
   data["includeVideo"] = true;
 
   const auto opts = make_endpoint_options("/api/user/playlist", data.dump(),
-                                          EncryptionMode::Weapi, false);
+                                          default_crypto_, false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
                  parse_response_json(resp, "get_user_playlists"));
@@ -644,9 +669,8 @@ Result<bool> CloudMusicClient::manipulate_playlist_tracks(
   data["op"] = add ? "add" : "del";
   data["pid"] = playlist_id;
   data["trackIds"] = tracks_arr.dump();
-  data["imme"] = "true";
 
-  const auto opts = make_endpoint_options("/api/playlist/manipulate/tracks",
+  const auto opts = make_endpoint_options("/api/v1/playlist/manipulate/tracks",
                                           data.dump(), default_crypto_, false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc,
@@ -1061,7 +1085,7 @@ CloudMusicClient::get_personal_fm(const std::string &mode,
     }
   }
   const auto opts = make_endpoint_options("/api/v1/radio/get", data.dump(),
-                                          EncryptionMode::Weapi, false);
+                                          default_crypto_, false);
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "get_personal_fm"));
 
@@ -1194,11 +1218,26 @@ CloudMusicClient::get_similar_artists(std::int64_t artist_id) {
   return artists;
 }
 
-Result<bool> CloudMusicClient::like_song(std::int64_t id, bool like) {
+Result<bool> CloudMusicClient::like_song(std::int64_t id, bool like,
+                                         std::int64_t user_id) {
+  std::int64_t resolved_uid =
+      user_id > 0 ? user_id : cached_user_id_.load(std::memory_order_relaxed);
+  if (resolved_uid <= 0 && cookie_jar_) {
+    if (const auto mu = cookie_jar_->cookie_value("MUSIC_U");
+        mu.has_value() && !mu->empty()) {
+      auto status = get_login_status();
+      if (status && status->is_login && status->user_id() > 0) {
+        resolved_uid = status->user_id();
+      }
+    }
+  }
+
   nlohmann::json data;
   data["trackId"] = std::to_string(id);
-  data["like"] = like ? "true" : "false";
-  data["hotKey"] = "undefined";
+  if (resolved_uid > 0) {
+    data["userid"] = std::to_string(resolved_uid);
+  }
+  data["like"] = like;
 
   const auto opts = make_endpoint_options("/api/song/like", data.dump(),
                                           default_crypto_, true);
@@ -1758,6 +1797,15 @@ CloudMusicClient::get_doki_playlist(const PlaylistDetail &playlist,
   }
 
   out.is_success = true;
+  struct PendingTrackSlot {
+    std::int64_t id = 0;
+    std::optional<MusicDetail> detail;
+  };
+  std::vector<PendingTrackSlot> slots;
+  slots.reserve(doc["data"].size());
+  std::vector<std::int64_t> missing_ids;
+  std::unordered_set<std::int64_t> missing_seen;
+
   for (const auto &el : doc["data"]) {
     if (!el.is_object()) {
       continue;
@@ -1766,12 +1814,47 @@ CloudMusicClient::get_doki_playlist(const PlaylistDetail &playlist,
     const std::int64_t sid = j_i64(el, "id", 0);
     if (!recommended) {
       if (const auto it = map_by_id.find(sid); it != map_by_id.end()) {
-        out.musics.push_back(it->second);
+        slots.push_back({sid, it->second});
         continue;
       }
     }
     if (el.contains("songInfo") && el["songInfo"].is_object()) {
-      out.musics.push_back(parse_music_detail(el["songInfo"]));
+      auto parsed = parse_music_detail(el["songInfo"]);
+      if (parsed.song_id > 0) {
+        slots.push_back({parsed.song_id, std::move(parsed)});
+        continue;
+      }
+    }
+    if (sid > 0) {
+      slots.push_back({sid, std::nullopt});
+      if (missing_seen.insert(sid).second) {
+        missing_ids.push_back(sid);
+      }
+    }
+  }
+
+  std::unordered_map<std::int64_t, MusicDetail> fetched_by_id;
+  for (std::size_t offset = 0; offset < missing_ids.size(); offset += 1000) {
+    const std::size_t count =
+        std::min<std::size_t>(1000, missing_ids.size() - offset);
+    auto batch_res = get_songs_detail(
+        std::span<const std::int64_t>(missing_ids.data() + offset, count));
+    if (batch_res) {
+      for (auto &song : *batch_res) {
+        if (song.song_id > 0) {
+          fetched_by_id.emplace(song.song_id, std::move(song));
+        }
+      }
+    }
+  }
+
+  out.musics.reserve(slots.size());
+  for (auto &slot : slots) {
+    if (slot.detail.has_value()) {
+      out.musics.push_back(std::move(*slot.detail));
+    } else if (const auto it = fetched_by_id.find(slot.id);
+               it != fetched_by_id.end()) {
+      out.musics.push_back(it->second);
     }
   }
   return out;
@@ -1799,11 +1882,59 @@ CloudMusicClient::get_intelligence_songs(std::int64_t playlist_id,
                       j_str(doc, "message", "Intelligence list error"),
                       resp.body, code);
   }
-  std::vector<MusicDetail> songs;
+
+  struct PendingTrackSlot {
+    std::int64_t id = 0;
+    std::optional<MusicDetail> detail;
+  };
+  std::vector<PendingTrackSlot> slots;
+  slots.reserve(doc["data"].size());
+  std::vector<std::int64_t> missing_ids;
+  std::unordered_set<std::int64_t> missing_seen;
+
   for (const auto &item : doc["data"]) {
-    if (item.is_object() && item.contains("songInfo") &&
-        item["songInfo"].is_object()) {
-      songs.push_back(parse_music_detail(item["songInfo"]));
+    if (!item.is_object()) {
+      continue;
+    }
+    if (item.contains("songInfo") && item["songInfo"].is_object()) {
+      auto parsed = parse_music_detail(item["songInfo"]);
+      if (parsed.song_id > 0) {
+        slots.push_back({parsed.song_id, std::move(parsed)});
+        continue;
+      }
+    }
+    const std::int64_t sid = j_i64(item, "id", 0);
+    if (sid > 0) {
+      slots.push_back({sid, std::nullopt});
+      if (missing_seen.insert(sid).second) {
+        missing_ids.push_back(sid);
+      }
+    }
+  }
+
+  std::unordered_map<std::int64_t, MusicDetail> fetched_by_id;
+  for (std::size_t offset = 0; offset < missing_ids.size(); offset += 1000) {
+    const std::size_t count =
+        std::min<std::size_t>(1000, missing_ids.size() - offset);
+    auto batch_res = get_songs_detail(
+        std::span<const std::int64_t>(missing_ids.data() + offset, count));
+    if (batch_res) {
+      for (auto &song : *batch_res) {
+        if (song.song_id > 0) {
+          fetched_by_id.emplace(song.song_id, std::move(song));
+        }
+      }
+    }
+  }
+
+  std::vector<MusicDetail> songs;
+  songs.reserve(slots.size());
+  for (auto &slot : slots) {
+    if (slot.detail.has_value()) {
+      songs.push_back(std::move(*slot.detail));
+    } else if (const auto it = fetched_by_id.find(slot.id);
+               it != fetched_by_id.end()) {
+      songs.push_back(it->second);
     }
   }
   return songs;

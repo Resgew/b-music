@@ -551,13 +551,18 @@ Result<std::string> xeapi_encrypt_request(std::string_view form_body,
                                           const XeapiSession &session,
                                           std::string_view os_name) {
   nlohmann::json inner;
+  inner["method"] = "POST";
   inner["body"] = base64_encode(form_body);
-  inner["queryString"] = std::string(query_string);
+  if (!query_string.empty()) {
+    inner["queryString"] = std::string(query_string);
+  }
   const std::string inner_str = inner.dump();
 
   std::vector<std::uint8_t> dyn_key;
   std::string sid;
-  if (!session.session_id.empty() && session.session_key.size() == 16) {
+  const std::size_t key_len = session.session_key.size();
+  if (!session.session_id.empty() &&
+      (key_len == 16 || key_len == 24 || key_len == 32)) {
     dyn_key.assign(session.session_key.begin(), session.session_key.end());
     sid = session.session_id;
   } else {
