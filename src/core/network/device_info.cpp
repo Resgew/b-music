@@ -25,6 +25,7 @@
 #include <winioctl.h>
 #else
 #include <ifaddrs.h>
+#include <sys/socket.h>
 #include <sys/utsname.h>
 #include <unistd.h>
 #if defined(__APPLE__)
