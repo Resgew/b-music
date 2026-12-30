@@ -10,6 +10,7 @@
 namespace Comments {
 
     enum class Kind { Song, Playlist, Album, Event, Mv };
+    enum class Sort { Recommended, Hot, Latest };
 
     constexpr int MAX_LENGTH = 140;
 
@@ -44,6 +45,8 @@ namespace Comments {
         std::vector<Comment> items;
         int total = 0;
         int page = 0;
+        int revision = 0;
+        Sort sort = Sort::Recommended;
         std::string cursor;
         bool more = true;
         bool loading = false;
@@ -54,6 +57,7 @@ namespace Comments {
 
     const Thread& thread(Kind kind, std::int64_t id);
     void more(Kind kind, std::int64_t id);
+    void setSort(Kind kind, std::int64_t id, Sort sort);
     void toggleFloor(Kind kind, std::int64_t id, std::int64_t parent);
     void moreFloor(Kind kind, std::int64_t id, std::int64_t parent);
     void like(Kind kind, std::int64_t id, std::int64_t comment, bool on);

@@ -52,6 +52,9 @@ struct HttpConfig {
   std::filesystem::path cookie_file_path;
 };
 
+void apply_http_config_to_curl(void *curl, const HttpConfig &cfg,
+                               std::string_view url = {});
+
 struct HttpResponse {
   int status_code = 0;
   std::string body;

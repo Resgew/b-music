@@ -180,7 +180,8 @@ public:
 
   Result<bool> like_song(std::int64_t id, bool like = true,
                          std::int64_t user_id = 0);
-  Result<std::vector<std::int64_t>> get_like_list(std::int64_t uid);
+  Result<std::vector<std::int64_t>>
+  get_like_list(std::int64_t uid, std::int64_t liked_playlist_id = 0);
 
   Result<LyricResult> get_lyric(std::int64_t id);
   Result<std::vector<LyricLine>> get_parsed_lyric(std::int64_t id);

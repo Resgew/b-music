@@ -270,30 +270,41 @@ namespace Together {
             chatStarting = true;
             int serial = generation;
             std::string nickname = Account::profile().nickname;
-            MusicApi::request<ncm::ImCredentials>(
-                    [](MusicApi::Client& client) { return client.get_im_credentials(); },
-                    [serial, nickname](MusicApi::Result<ncm::ImCredentials> result) {
+            using ChatStartInfo = std::pair<ncm::ImCredentials, ncm::HttpConfig>;
+            MusicApi::request<ChatStartInfo>(
+                    [](MusicApi::Client& client) -> MusicApi::Result<ChatStartInfo> {
+                        auto creds = client.get_im_credentials();
+                        if (!creds) {
+                            return creds.error();
+                        }
+                        return ChatStartInfo{std::move(*creds), client.http().config()};
+                    },
+                    [serial, nickname](MusicApi::Result<ChatStartInfo> result) {
                         if (serial != generation) {
                             return;
                         }
                         chatStarting = false;
                         chatRetryAt = now() + CHAT_RETRY_MS;
-                        if (!result || result->code != 200 || result->account.empty() || result->token.empty()) {
+                        if (!result || result->first.code != 200 || result->first.account.empty() ||
+                            result->first.token.empty()) {
                             return;
                         }
                         auto box = std::make_shared<Mailbox>();
                         mailbox = box;
                         chatroom = std::make_unique<ncm::NimChatroom>();
-                        ncm::NimCredentials credentials{result->app_key, result->account, result->token};
+                        ncm::NimCredentials credentials{result->first.app_key, result->first.account,
+                                                        result->first.token};
                         chatroom->start(
-                                std::move(credentials), chatroomId, nickname, [box](ncm::NimChatroomMessage message) {
+                                std::move(credentials), chatroomId, nickname,
+                                [box](ncm::NimChatroomMessage message) {
                                     ncm::ListenTogetherMessage parsed;
                                     if (!ncm::CloudMusicClient::parse_listen_together_message(message.attach, parsed)) {
                                         return;
                                     }
                                     std::lock_guard lock(box->mutex);
                                     box->items.push_back(std::move(parsed));
-                                });
+                                },
+                                std::move(result->second));
                     });
         }
 

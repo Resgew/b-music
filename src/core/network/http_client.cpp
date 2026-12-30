@@ -565,12 +565,15 @@ void HttpClient::ensure_anonymous_session(const HttpConfig &cfg,
   }
 }
 
-Result<HttpResponse> HttpClient::raw_request(
-    HttpMethod method, std::string_view url, std::string_view body,
-    const std::vector<std::pair<std::string, std::string>> &headers,
-    bool include_cookies) {
-  ensure_curl_global();
-  const HttpConfig cfg = config();
+void apply_http_config_to_curl(void *curl, const HttpConfig &cfg,
+                               std::string_view url) {
+  if (curl == nullptr) {
+    return;
+  }
+  CURL *easy = static_cast<CURL *>(curl);
+  curl_easy_setopt(easy, CURLOPT_SSL_VERIFYPEER, cfg.verify_tls ? 1L : 0L);
+  curl_easy_setopt(easy, CURLOPT_SSL_VERIFYHOST, cfg.verify_tls ? 2L : 0L);
+
   GlobalProxyMode global_mode = GlobalProxyMode::None;
   std::string global_proxy;
   {
@@ -578,6 +581,35 @@ Result<HttpResponse> HttpClient::raw_request(
     global_mode = g_proxy_mode;
     global_proxy = g_proxy_url;
   }
+
+  if (cfg.disable_proxy || global_mode == GlobalProxyMode::Direct) {
+    curl_easy_setopt(easy, CURLOPT_PROXY, "");
+    curl_easy_setopt(easy, CURLOPT_NOPROXY, "*");
+  } else if (!cfg.proxy_url.empty()) {
+    const std::string clean_proxy = trim_ascii(cfg.proxy_url);
+    curl_easy_setopt(easy, CURLOPT_PROXY, clean_proxy.c_str());
+  } else if (global_mode == GlobalProxyMode::Custom && !global_proxy.empty()) {
+    curl_easy_setopt(easy, CURLOPT_PROXY, global_proxy.c_str());
+  } else {
+    const bool is_https = url.empty() || url.starts_with("https://");
+    const char *env_p =
+        is_https ? std::getenv("https_proxy") : std::getenv("http_proxy");
+    if (env_p == nullptr || *env_p == '\0') {
+      env_p = is_https ? std::getenv("HTTPS_PROXY") : std::getenv("HTTP_PROXY");
+    }
+    if (env_p != nullptr && *env_p != '\0') {
+      const std::string clean_proxy = trim_ascii(env_p);
+      curl_easy_setopt(easy, CURLOPT_PROXY, clean_proxy.c_str());
+    }
+  }
+}
+
+Result<HttpResponse> HttpClient::raw_request(
+    HttpMethod method, std::string_view url, std::string_view body,
+    const std::vector<std::pair<std::string, std::string>> &headers,
+    bool include_cookies) {
+  ensure_curl_global();
+  const HttpConfig cfg = config();
 
   CURL *easy = curl_easy_init();
   if (easy == nullptr) {
@@ -595,31 +627,9 @@ Result<HttpResponse> HttpClient::raw_request(
                    cfg.connect_timeout_ms + cfg.read_timeout_ms);
   curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION,
                    cfg.follow_redirects ? 1L : 0L);
-  curl_easy_setopt(easy, CURLOPT_SSL_VERIFYPEER, cfg.verify_tls ? 1L : 0L);
-  curl_easy_setopt(easy, CURLOPT_SSL_VERIFYHOST, cfg.verify_tls ? 2L : 0L);
   apply_system_ca(easy);
   curl_easy_setopt(easy, CURLOPT_ACCEPT_ENCODING, "gzip, deflate");
-
-  if (cfg.disable_proxy || global_mode == GlobalProxyMode::Direct) {
-    curl_easy_setopt(easy, CURLOPT_PROXY, "");
-    curl_easy_setopt(easy, CURLOPT_NOPROXY, "*");
-  } else if (!cfg.proxy_url.empty()) {
-    const std::string clean_proxy = trim_ascii(cfg.proxy_url);
-    curl_easy_setopt(easy, CURLOPT_PROXY, clean_proxy.c_str());
-  } else if (global_mode == GlobalProxyMode::Custom && !global_proxy.empty()) {
-    curl_easy_setopt(easy, CURLOPT_PROXY, global_proxy.c_str());
-  } else {
-    const bool is_https = url_str.starts_with("https://");
-    const char *env_p =
-        is_https ? std::getenv("https_proxy") : std::getenv("http_proxy");
-    if (env_p == nullptr || *env_p == '\0') {
-      env_p = is_https ? std::getenv("HTTPS_PROXY") : std::getenv("HTTP_PROXY");
-    }
-    if (env_p != nullptr && *env_p != '\0') {
-      const std::string clean_proxy = trim_ascii(env_p);
-      curl_easy_setopt(easy, CURLOPT_PROXY, clean_proxy.c_str());
-    }
-  }
+  apply_http_config_to_curl(easy, cfg, url_str);
 
   if (method == HttpMethod::Post) {
     curl_easy_setopt(easy, CURLOPT_POST, 1L);

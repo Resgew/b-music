@@ -1,6 +1,7 @@
 #pragma once
 
 #include <core/base/error.hpp>
+#include <core/network/http.hpp>
 
 #include <atomic>
 #include <cstdint>
@@ -44,7 +45,8 @@ public:
   NimChatroom &operator=(const NimChatroom &) = delete;
 
   void start(NimCredentials credentials, std::string chatroom_id,
-             std::string nickname, MessageHandler handler);
+             std::string nickname, MessageHandler handler,
+             HttpConfig http_config = {});
   void stop();
   [[nodiscard]] NimChatroomState state() const noexcept;
   [[nodiscard]] std::string last_error() const;
@@ -54,6 +56,9 @@ public:
     std::string chatroom_id;
     std::string nickname;
     std::string device_id;
+    std::string os_ver;
+    std::string user_agent;
+    HttpConfig http_config;
     MessageHandler handler;
     std::atomic<NimChatroomState> state{NimChatroomState::Idle};
     mutable std::mutex mutex;

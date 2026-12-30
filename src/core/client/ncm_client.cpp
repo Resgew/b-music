@@ -1303,12 +1303,70 @@ Result<bool> CloudMusicClient::like_song(std::int64_t id, bool like,
 }
 
 Result<std::vector<std::int64_t>>
-CloudMusicClient::get_like_list(std::int64_t uid) {
+CloudMusicClient::get_like_list(std::int64_t uid,
+                                std::int64_t liked_playlist_id) {
+  std::int64_t liked_pid = liked_playlist_id;
+  if (liked_pid <= 0 && uid > 0) {
+    for (int offset = 0; offset < 1000;) {
+      auto page = get_user_playlists(uid, 100, offset);
+      if (!page || !page->is_success || page->playlists.empty()) {
+        break;
+      }
+      for (const auto &pl : page->playlists) {
+        if (pl.creator.user_id == uid && pl.special_type == 5 && pl.id > 0) {
+          liked_pid = pl.id;
+          break;
+        }
+      }
+      if (liked_pid > 0 || !page->more) {
+        break;
+      }
+      offset += static_cast<int>(page->playlists.size());
+    }
+  }
+
+  if (liked_pid > 0) {
+    nlohmann::json req;
+    req["id"] = liked_pid;
+    req["n"] = 0;
+    req["s"] = 0;
+    req["newStyle"] = true;
+    const auto opts = make_endpoint_options(
+        "/api/v6/playlist/detail", req.dump(), default_crypto(), false);
+    if (auto resp = http_.api_request(opts)) {
+      if (auto doc = parse_response_json(*resp, "get_like_list")) {
+        if (j_int(*doc, "code", -1) == 200 && doc->contains("playlist") &&
+            (*doc)["playlist"].is_object()) {
+          const auto &pl = (*doc)["playlist"];
+          std::vector<std::int64_t> ids;
+          if (pl.contains("trackIds") && pl["trackIds"].is_array()) {
+            ids.reserve(pl["trackIds"].size());
+            for (const auto &el : pl["trackIds"]) {
+              const std::int64_t tid =
+                  el.is_object()
+                      ? j_i64(el, "id", 0)
+                      : (el.is_number_integer() ? el.get<std::int64_t>() : 0);
+              if (tid > 0) {
+                ids.push_back(tid);
+              }
+            }
+          }
+          favorites_.update(ids);
+          return ids;
+        }
+      }
+    }
+  }
+
   nlohmann::json data;
   data["uid"] = uid;
 
+  const EncryptionMode fallback_mode = default_crypto() == EncryptionMode::Weapi
+                                           ? EncryptionMode::Weapi
+                                           : EncryptionMode::Eapi;
   ApiRequestOptions opts = make_endpoint_options(
-      "/api/song/like/get", data.dump(), default_crypto_, false);
+      "/api/song/like/get", data.dump(), fallback_mode, false);
+  opts.crypto = fallback_mode;
   if (opts.crypto == EncryptionMode::Eapi) {
     opts.url = "https://music.163.com/eapi/song/like/get";
   }

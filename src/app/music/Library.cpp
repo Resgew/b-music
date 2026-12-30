@@ -101,27 +101,34 @@ namespace Library {
                         }
                         offset += (int) page->playlists.size();
                     }
-                    if (!loaded) {
+                    if (stop.stop_requested()) {
                         return nullptr;
                     }
-                    return [serial, mine = std::move(mine), others = std::move(others), likedPlaylist]() mutable {
+                    auto likedResult = client.get_like_list(uid, likedPlaylist);
+                    bool likedLoaded = likedResult.has_value();
+                    std::unordered_set<std::int64_t> likedSet;
+                    if (likedLoaded) {
+                        likedSet.insert(likedResult->begin(), likedResult->end());
+                    }
+                    if (!loaded && !likedLoaded) {
+                        return nullptr;
+                    }
+                    return [serial, loaded, mine = std::move(mine), others = std::move(others), likedPlaylist,
+                            likedLoaded, likedSet = std::move(likedSet)]() mutable {
                         if (serial != generation) {
                             return;
                         }
-                        createdList = std::move(mine);
-                        subscribedList = std::move(others);
-                        likedId = likedPlaylist;
+                        if (loaded) {
+                            createdList = std::move(mine);
+                            subscribedList = std::move(others);
+                            likedId = likedPlaylist;
+                        }
+                        if (likedLoaded) {
+                            likedSongs = std::move(likedSet);
+                        }
                     };
                 },
                 nullptr);
-        MusicApi::request<std::vector<std::int64_t>>(
-                [uid](MusicApi::Client& client) { return client.get_like_list(uid); },
-                [serial](MusicApi::Result<std::vector<std::int64_t>> result) {
-                    if (serial != generation || !result) {
-                        return;
-                    }
-                    likedSongs = std::unordered_set<std::int64_t>(result->begin(), result->end());
-                });
     }
 
     void clear() {

@@ -65,9 +65,10 @@ enum class CommentResourceType : std::uint8_t {
 };
 
 enum class CommentSortType : int {
-  Recommended = 99,
+  Recommended = 1,
   Popular = 2,
   Latest = 3,
+  Default = 99,
 };
 
 std::string_view audio_level_to_string(AudioLevel level) noexcept;
