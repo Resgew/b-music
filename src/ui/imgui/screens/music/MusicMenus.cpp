@@ -456,16 +456,14 @@ namespace MusicMenus {
                                         Playlists::tracks(id, Player::playNext);
                                     })->enabledIf([] { return !Player::temporary(); }));
                     items.push_back(separator());
-                    if (Account::signedIn() && !Appearance::hideCommunity()) {
-                        items.push_back(ActionMenuItem::make("分享", Icon::SHARE)
-                                                ->nest(shareItems(Share::Kind::Playlist, id, name, creator,
-                                                                  std::string(), [id, name, creator] {
-                                                                      FollowPage::sharePlaylist(id, name, creator);
-                                                                  })));
+                    MenuItems sharing;
+                    if (Account::signedIn()) {
+                        sharing = shareItems(Share::Kind::Playlist, id, name, creator, {},
+                                             [id, name, creator] { FollowPage::sharePlaylist(id, name, creator); });
                     }
-                    items.push_back(ActionMenuItem::make("复制链接", Icon::COPY, [id] {
-                        copyLink("https://music.163.com/playlist?id=" + std::to_string(id));
-                    }));
+                    sharing.push_back(ActionMenuItem::make("复制链接", Icon::COPY,
+                                                           [id] { copyLink(shareLink(Share::Kind::Playlist, id)); }));
+                    items.push_back(ActionMenuItem::make("分享", Icon::SHARE)->nest(sharing));
                     items.push_back(ActionMenuItem::make("下载全部", Icon::DOWNLOAD, [id] {
                         Playlists::tracks(id,
                                           [](const std::vector<MusicSearch::Song>& songs) { Downloads::add(songs); });
