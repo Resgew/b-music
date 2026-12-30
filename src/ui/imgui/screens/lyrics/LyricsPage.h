@@ -11,5 +11,7 @@ namespace LyricsPage {
     void update();
     float progress();
     bool covering();
+    bool remainingTime();
+    void setRemainingTime(bool on);
     void draw();
 }

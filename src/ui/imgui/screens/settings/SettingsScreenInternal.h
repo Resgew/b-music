@@ -49,12 +49,16 @@ namespace SettingsScreen::detail {
     void note(const std::string& label, const std::string& text, float rowY, uint32_t color);
     void emptyState(const std::string& text, float top, float bottom);
     void requestRevealTools();
+    void openPrivacy(const std::string& revealLabel);
 
     std::vector<spec::Group> playbackGroups();
     std::vector<spec::Group> lyricsGroups();
     std::vector<spec::Group> downloadsGroups();
-    std::vector<spec::Group> lookGroups();
-    void lookBeforeRender(const std::vector<std::pair<std::string, float>>& offsets);
+    std::vector<spec::Group> appearanceGroups();
+    std::vector<spec::Group> layoutGroups();
+    void layoutBeforeRender(const std::vector<std::pair<std::string, float>>& offsets);
+    std::vector<spec::Group> overlayGroups();
     std::vector<spec::Group> hotkeysGroups();
+    std::vector<spec::Group> privacyGroups();
     std::vector<spec::Group> generalGroups();
 }

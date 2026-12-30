@@ -209,58 +209,33 @@ namespace SettingsScreen::spec {
         return out;
     }
 
-    void renderPage(const Page& page, bool covered) {
-        if (page.custom) {
-            page.custom(covered);
-            return;
-        }
-        if (!page.groups) {
-            return;
-        }
-
-        struct PreparedGroup {
-            Group group;
-            std::vector<Row> rows;
-            int count = 0;
-        };
-
-        std::vector<PreparedGroup> active;
-        std::vector<std::pair<std::string, float>> offsets;
-        float height = 0.0f;
-        for (Group& group : page.groups()) {
-            PreparedGroup prepared;
-            prepared.group = std::move(group);
-            if (prepared.group.custom) {
-                prepared.count = prepared.group.customCount ? prepared.group.customCount() : 0;
+    PreparedGroups prepareGroups(std::vector<Group> groups) {
+        PreparedGroups prepared;
+        for (Group& group : groups) {
+            PreparedGroup item;
+            item.group = std::move(group);
+            if (item.group.custom) {
+                item.count = item.group.customCount ? item.group.customCount() : 0;
             } else {
-                prepared.rows = visibleRows(prepared.group);
-                prepared.count = (int) prepared.rows.size();
+                item.rows = visibleRows(item.group);
+                item.count = (int) item.rows.size();
             }
-            if (prepared.count <= 0) {
+            if (item.count <= 0) {
                 continue;
             }
-            if (!active.empty()) {
-                height += ::Page::GAP;
+            if (!prepared.items.empty()) {
+                prepared.height += ::Page::GAP;
             }
-            offsets.emplace_back(prepared.group.id, height);
-            height += (!prepared.group.caption.empty() ? ::Page::CAPTION_H : 0.0f) +
-                    (float) prepared.count * ::Page::ROW_H;
-            active.push_back(std::move(prepared));
+            prepared.offsets.emplace_back(item.group.id, prepared.height);
+            prepared.height += (!item.group.caption.empty() ? ::Page::CAPTION_H : 0.0f) +
+                    (float) item.count * ::Page::ROW_H;
+            prepared.items.push_back(std::move(item));
         }
+        return prepared;
+    }
 
-        if (page.beforeRender) {
-            page.beforeRender(offsets);
-        }
-        if (active.empty()) {
-            return;
-        }
-
-        ::Page::Scroll body(page.pageId, ::Page::top(),
-                            MainWindow::contentBottom() - MainWindow::contentInset() - 14.0f, height);
-        bool outside = body.begin();
-        bool blocked = outside || covered;
-        float y = body.top - body.offset;
-        for (const PreparedGroup& item : active) {
+    void renderGroups(const PreparedGroups& prepared, float y, bool blocked) {
+        for (const PreparedGroup& item : prepared.items) {
             if (!item.group.caption.empty()) {
                 ::Page::caption(item.group.caption, y);
                 y += ::Page::CAPTION_H;
@@ -273,6 +248,30 @@ namespace SettingsScreen::spec {
             }
             y += (float) item.count * ::Page::ROW_H + ::Page::GAP;
         }
+    }
+
+    void renderPage(const Page& page, bool covered) {
+        if (page.custom) {
+            page.custom(covered);
+            return;
+        }
+        if (!page.groups) {
+            return;
+        }
+
+        PreparedGroups prepared = prepareGroups(page.groups());
+        if (page.beforeRender) {
+            page.beforeRender(prepared.offsets);
+        }
+        if (prepared.items.empty()) {
+            return;
+        }
+
+        ::Page::Scroll body(page.pageId, ::Page::top(),
+                            MainWindow::contentBottom() - MainWindow::contentInset() - 14.0f, prepared.height);
+        bool outside = body.begin();
+        bool blocked = outside || covered;
+        renderGroups(prepared, body.top - body.offset, blocked);
         body.end();
     }
 }

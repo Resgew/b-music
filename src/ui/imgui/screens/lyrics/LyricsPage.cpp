@@ -624,7 +624,7 @@ namespace LyricsPage {
             }
             float previewLit = UiState::motion("lyrics#seekPreview", previewing ? 1.0f : 0.0f, 16.0f);
             std::string elapsed = PlayerBar::clock(shownTime);
-            bool remaining = showRemainingTime();
+            bool remaining = LyricsPage::remainingTime();
             std::string rightText = rightClock(shownTime, duration, remaining);
             float timeY = y + TRACK + 6.0f;
             float elapsedW = UiFont::width(elapsed, UiFont::MEDIUM, TIME_SIZE);
@@ -639,7 +639,7 @@ namespace LyricsPage {
             bool timeHovered = timeUsable && NewUi::hit(timeHitX, timeHitY, timeHitW, timeHitH);
             if (timeUsable && NewUi::click(timeHitX, timeHitY, timeHitW, timeHitH)) {
                 remaining = !remaining;
-                setShowRemainingTime(remaining);
+                LyricsPage::setRemainingTime(remaining);
                 UiSound::request(UiSound::TICK);
                 rightText = rightClock(shownTime, duration, remaining);
                 rightW = UiFont::width(rightText, UiFont::MEDIUM, TIME_SIZE);
@@ -1150,5 +1150,13 @@ namespace LyricsPage {
         }
         UiRender::offsetY = savedOffset;
         UiRender::alphaMul = savedAlpha;
+    }
+
+    bool remainingTime() {
+        return showRemainingTime();
+    }
+
+    void setRemainingTime(bool on) {
+        setShowRemainingTime(on);
     }
 }

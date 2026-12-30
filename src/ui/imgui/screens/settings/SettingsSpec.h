@@ -69,9 +69,23 @@ namespace SettingsScreen::spec {
         bool row = true;
     };
 
+    struct PreparedGroup {
+        Group group;
+        std::vector<Row> rows;
+        int count = 0;
+    };
+
+    struct PreparedGroups {
+        std::vector<PreparedGroup> items;
+        std::vector<std::pair<std::string, float>> offsets;
+        float height = 0.0f;
+    };
+
     bool pageVisible(const Page& page);
     std::vector<Row> visibleRows(const Group& group);
+    PreparedGroups prepareGroups(std::vector<Group> groups);
     void renderRows(const std::vector<Row>& rows, float y, bool blocked);
+    void renderGroups(const PreparedGroups& prepared, float y, bool blocked);
     std::vector<SearchRow> searchRows(const std::vector<Page>& pages);
     void renderPage(const Page& page, bool covered);
 }

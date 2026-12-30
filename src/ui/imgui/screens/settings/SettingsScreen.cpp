@@ -216,15 +216,19 @@ namespace SettingsScreen {
             SECTION_PLAYBACK,
             SECTION_LYRICS,
             SECTION_DOWNLOADS,
-            SECTION_LOOK,
             SECTION_THEMES,
-            SECTION_HOTKEYS,
+            SECTION_APPEARANCE,
+            SECTION_LAYOUT,
+            SECTION_OVERLAY,
             SECTION_GENERAL,
+            SECTION_PRIVACY,
+            SECTION_HOTKEYS,
             SECTION_ABOUT
         };
 
         const char* const GROUP_MUSIC = "音乐";
-        const char* const GROUP_APP = "应用";
+        const char* const GROUP_INTERFACE = "界面";
+        const char* const GROUP_SYSTEM = "系统";
         const char* const SEARCH_OWNER = "settings#search";
 
         const std::vector<spec::Page>& pages() {
@@ -233,24 +237,30 @@ namespace SettingsScreen {
                      detail::playbackGroups, {}, {}},
                     {SECTION_LYRICS, "settings#lyrics", "歌词", Icon::LYRICS, GROUP_MUSIC, {}, {}, detail::lyricsGroups,
                      {}, {}},
-                    {SECTION_DOWNLOADS, "settings#downloads", "下载", Icon::DOWNLOAD, GROUP_MUSIC, {}, {},
+                    {SECTION_DOWNLOADS, "settings#downloads", "下载与本地", Icon::DOWNLOAD, GROUP_MUSIC, {}, {},
                      detail::downloadsGroups, {}, {}},
-                    {SECTION_LOOK, "settings#look", "外观", Icon::PALETTE, GROUP_APP, {}, {}, detail::lookGroups, {},
-                     detail::lookBeforeRender},
                     {SECTION_THEMES,
                      "settings#themes",
                      "主题",
                      Icon::PAINTBRUSH,
-                     GROUP_APP,
+                     GROUP_INTERFACE,
                      {},
-                     "主题库 已安装 在线主题 导入主题 theme",
+                     "主题 主题库 已安装 在线主题 导入主题 theme",
                      {},
                      [](bool covered) { ThemeManager::draw(detail::mainX(), detail::mainW(), covered); },
                      {}},
-                    {SECTION_HOTKEYS, "settings#hotkeys", "快捷键", Icon::KEYBOARD, GROUP_APP, {}, {},
+                    {SECTION_APPEARANCE, "settings#appearance", "外观", Icon::PALETTE, GROUP_INTERFACE, {}, {},
+                     detail::appearanceGroups, {}, {}},
+                    {SECTION_LAYOUT, "settings#layout", "布局", Icon::LAYERS, GROUP_INTERFACE, {}, {},
+                     detail::layoutGroups, {}, detail::layoutBeforeRender},
+                    {SECTION_OVERLAY, "settings#overlay", "应用模式", Icon::MONITOR, GROUP_INTERFACE, {},
+                     "桌面歌词 迷你模式 浮窗 模式 desktop mini overlay", detail::overlayGroups, {}, {}},
+                    {SECTION_GENERAL, "settings#general", "常规", Icon::SLIDERS, GROUP_SYSTEM, {},
+                     "通用 常规 系统集成 网络 代理 线路 general network", detail::generalGroups, {}, {}},
+                    {SECTION_PRIVACY, "settings#privacy", "账号", Icon::USER, GROUP_SYSTEM, {},
+                     "隐私 账号 在线服务 听歌记录 签到 社区 privacy account", detail::privacyGroups, {}, {}},
+                    {SECTION_HOTKEYS, "settings#hotkeys", "快捷键", Icon::KEYBOARD, GROUP_SYSTEM, {}, {},
                      detail::hotkeysGroups, {}, {}},
-                    {SECTION_GENERAL, "settings#general", "通用", Icon::SETTINGS, GROUP_APP, {}, {},
-                     detail::generalGroups, {}, {}},
                     {SECTION_ABOUT,
                      "settings#about",
                      "关于",
@@ -288,7 +298,13 @@ namespace SettingsScreen {
         }
 
         int groupGlyph(const std::string& group) {
-            return group == GROUP_MUSIC ? Icon::MUSIC : Icon::SETTINGS;
+            if (group == GROUP_MUSIC) {
+                return Icon::MUSIC;
+            }
+            if (group == GROUP_INTERFACE) {
+                return Icon::PALETTE;
+            }
+            return Icon::SETTINGS;
         }
 
         std::string typedSearch() {
@@ -616,6 +632,14 @@ namespace SettingsScreen {
     }
 
     namespace detail {
+        void openPrivacy(const std::string& revealLabel) {
+            clearSearch();
+            sections.go(SECTION_PRIVACY);
+            if (!revealLabel.empty()) {
+                Page::reveal(revealLabel);
+            }
+        }
+
         float sideWidth() {
             static long long measuredAt = -1;
             static float measured = SIDE_W_MIN;
@@ -624,7 +648,8 @@ namespace SettingsScreen {
             }
             float width = UiFont::width("搜索设置", UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) + 44.0f;
             width = std::max(width, UiFont::width(GROUP_MUSIC, UiFont::MEDIUM, UiWidgets::TEXT_BODY) + 43.0f);
-            width = std::max(width, UiFont::width(GROUP_APP, UiFont::MEDIUM, UiWidgets::TEXT_BODY) + 43.0f);
+            width = std::max(width, UiFont::width(GROUP_INTERFACE, UiFont::MEDIUM, UiWidgets::TEXT_BODY) + 43.0f);
+            width = std::max(width, UiFont::width(GROUP_SYSTEM, UiFont::MEDIUM, UiWidgets::TEXT_BODY) + 43.0f);
             for (const spec::Page& page : pages()) {
                 if (spec::pageVisible(page)) {
                     width = std::max(width, UiFont::width(page.title, UiFont::MEDIUM, UiWidgets::TEXT_BODY) +
@@ -681,7 +706,7 @@ namespace SettingsScreen {
     void showPlayerTools() {
         reset();
         MainWindow::showSettings();
-        sections.go(SECTION_LOOK);
+        sections.go(SECTION_LAYOUT);
         detail::requestRevealTools();
     }
 }
