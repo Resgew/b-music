@@ -46,6 +46,7 @@ namespace UiTheme {
         auto black = [](uint32_t alpha) { return alpha << 24; };
         Palette out = base;
         out.light = false;
+        out.outlines = false;
         out.tokens[SURFACE] = black(77);
         out.tokens[SURFACE_RAISED] = black(77);
         out.tokens[SURFACE_SUNKEN] = black(40);
@@ -154,7 +155,7 @@ namespace UiTheme {
     }
 
     uint32_t border(uint32_t color) {
-        return ThemeStyle::outlines() ? color : color & 0x00FFFFFFu;
+        return current.outlines && ThemeStyle::outlines() ? color : color & 0x00FFFFFFu;
     }
 
     uint32_t rowDivider(uint32_t color) {

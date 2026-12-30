@@ -82,6 +82,7 @@ namespace UiTheme {
         uint32_t tokens[TOKEN_COUNT] = {};
         float scalars[SCALAR_COUNT] = {};
         bool light = false;
+        bool outlines = true;
     };
 
     void apply(const Palette& palette);

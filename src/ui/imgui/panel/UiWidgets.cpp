@@ -220,7 +220,9 @@ namespace UiWidgets {
     void glassPanel(float x, float y, float w, float h, float radius) {
         UiRender::blur(x, y, w, h, radius, 8.0f, true);
         UiRender::roundRect(x, y, w, h, radius, UiRender::color(0, 0, 0, 77));
-        UiRender::outline(x, y, w, h, radius, UiRender::color(255, 255, 255, 20), 0xF, 0.5f);
+        if (!NewUi::overlayGlass) {
+            UiRender::outline(x, y, w, h, radius, UiRender::color(255, 255, 255, 20), 0xF, 0.5f);
+        }
     }
 
     namespace {
