@@ -642,6 +642,9 @@ namespace SettingsScreen::detail {
                                      "settings#hideCommunityEntry", "隐藏社区功能", "前往", Icon::CHEVRON_RIGHT,
                                      [] { openPrivacy("隐藏社区功能"); },
                                      "社区 隐藏 动态 私信 社交 community hide"),
+                             Row::action(
+                                     "settings#systemFrameEntry", "使用系统窗口边框", "前往", Icon::CHEVRON_RIGHT,
+                                     [] { openGeneral("使用系统窗口边框"); }, "窗口 边框 标题栏 frame border"),
                      };
                  }},
                 {"appearance.effects", "性能",

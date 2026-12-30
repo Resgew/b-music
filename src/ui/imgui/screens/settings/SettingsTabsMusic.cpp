@@ -325,6 +325,10 @@ namespace SettingsScreen::detail {
                                                   {Player::Taste::Explore, "没听过的歌"}});
                                      },
                                      "漫游 推荐 口味 熟悉 探索 roam taste", DEVICE_W),
+                             Row::action(
+                                     "settings#playReportEntry", "上报听歌记录", "前往", Icon::CHEVRON_RIGHT,
+                                     [] { openPrivacy("上报听歌记录"); },
+                                     "上报 听歌 记录 打卡 排行 网易云 scrobble report"),
                      };
                  }},
                 {"playback.source", "音源",
@@ -456,7 +460,7 @@ namespace SettingsScreen::detail {
 
     std::vector<Group> playerGroups() {
         return {
-                {"lyrics.view", "显示与字体",
+                {"lyrics.view", "显示效果",
                  [] {
                      return std::vector<Row>{
                              Row::select(
@@ -572,6 +576,10 @@ namespace SettingsScreen::detail {
                                      [] { return LocalMusic::scanOnStart(); },
                                      [](bool on) { LocalMusic::setScanOnStart(on); },
                                      "本地 启动 扫描 文件夹 全量 local scan startup"),
+                             Row::action(
+                                     "settings#localHijackReportEntry", "播放本地文件时上报听歌记录", "前往",
+                                     Icon::CHEVRON_RIGHT, [] { openPrivacy("播放本地文件时上报听歌记录"); },
+                                     "本地 文件 听歌 记录 上报 打卡 排行 report"),
                      };
                  }},
         };

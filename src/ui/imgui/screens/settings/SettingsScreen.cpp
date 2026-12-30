@@ -643,6 +643,14 @@ namespace SettingsScreen {
             }
         }
 
+        void openGeneral(const std::string& revealLabel) {
+            clearSearch();
+            sections.go(SECTION_GENERAL);
+            if (!revealLabel.empty()) {
+                Page::reveal(revealLabel);
+            }
+        }
+
         float sideWidth() {
             static long long measuredAt = -1;
             static float measured = SIDE_W_MIN;

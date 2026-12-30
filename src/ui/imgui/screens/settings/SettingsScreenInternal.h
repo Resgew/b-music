@@ -50,6 +50,7 @@ namespace SettingsScreen::detail {
     void emptyState(const std::string& text, float top, float bottom);
     void requestRevealTools();
     void openPrivacy(const std::string& revealLabel);
+    void openGeneral(const std::string& revealLabel);
 
     std::vector<spec::Group> playbackGroups();
     std::vector<spec::Group> lyricsGroups();
