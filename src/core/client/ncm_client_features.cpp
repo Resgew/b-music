@@ -2512,4 +2512,172 @@ CloudMusicClient::get_notifications(int limit, std::int64_t last_time) {
   return resp.body;
 }
 
+namespace {
+
+constexpr std::string_view kSmartEffectLink =
+    "https://d2.music.126.net/dmusic/obj/w5zCg8OAw6HDjzjDgMK_/62216307145/3eff/"
+    "0421/151f/54952e98082a1f745f7771414e98cb95.ncae";
+constexpr std::string_view kSmartEffectMd5 = "54952e98082a1f745f7771414e98cb95";
+
+int sound_effect_interests_type(std::int64_t effect_id) {
+  return effect_id >= 200 && effect_id <= 202 ? 116 : 127;
+}
+
+SoundEffectPermit parse_sound_effect_permit(const nlohmann::json &auth) {
+  SoundEffectPermit out{};
+  out.vip_type = j_int(auth, "interestsVipType", 0);
+  if (auth.is_object() && auth.contains("authResult")) {
+    const auto &result = auth["authResult"];
+    out.can_use = j_bool(result, "canUse", false);
+    out.use_type = j_int(result, "canUseType", 0);
+  }
+  return out;
+}
+
+}
+
+Result<std::vector<SoundEffectInfo>> CloudMusicClient::get_sound_effects() {
+  std::vector<SoundEffectInfo> out;
+  for (const int expose_type : {5, 6, 7}) {
+    nlohmann::json data;
+    data["exposeType"] = expose_type;
+    const auto opts = make_endpoint_options("/api/usertool/sound/queryAllSound",
+                                            data.dump(), default_crypto_);
+    BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
+    BMN_TRY_ASSIGN(const auto doc,
+                   parse_response_json(resp, "get_sound_effects"));
+    const int code = j_int(doc, "code", -1);
+    if (code != 200 || !doc.contains("data") || !doc["data"].is_array()) {
+      return make_error(Errc::ApiError,
+                        j_str(doc, "msg", "Failed to fetch sound effects"),
+                        resp.body, code);
+    }
+    for (const auto &item : doc["data"]) {
+      SoundEffectInfo effect{};
+      effect.id = j_i64(item, "id");
+      effect.name = j_str(item, "name");
+      effect.description = j_str(item, "subTitle");
+      effect.brief = j_str(item, "exposeDescText", effect.description);
+      effect.dark_image = j_str(item, "darkImg");
+      effect.light_image = j_str(item, "lightImg");
+      effect.featured = expose_type != 7;
+      if (item.is_object() && item.contains("soundMaterialList") &&
+          item["soundMaterialList"].is_array() &&
+          !item["soundMaterialList"].empty()) {
+        const auto &material = item["soundMaterialList"][0];
+        effect.link = j_str(material, "link");
+        effect.md5 = j_str(material, "md5");
+      }
+      if (item.is_object() && item.contains("vipAuthRespItem")) {
+        const auto permit = parse_sound_effect_permit(item["vipAuthRespItem"]);
+        effect.vip_type = permit.vip_type;
+        effect.can_use = permit.can_use;
+      }
+      if (effect.id == 200 && effect.link.empty()) {
+        effect.link = kSmartEffectLink;
+        effect.md5 = kSmartEffectMd5;
+      }
+      const bool known =
+          std::any_of(out.begin(), out.end(),
+                      [&](const auto &other) { return other.id == effect.id; });
+      if (effect.id > 0 && !effect.name.empty() && !known) {
+        out.push_back(std::move(effect));
+      }
+    }
+  }
+  return out;
+}
+
+Result<SoundEffectPermit>
+CloudMusicClient::check_sound_effect(std::int64_t effect_id) {
+  const int type = sound_effect_interests_type(effect_id);
+  nlohmann::json query;
+  query["interestsMap"][std::to_string(type)] =
+      nlohmann::json::array({effect_id});
+  nlohmann::json data;
+  data["queryInfo"] = query.dump();
+  const auto opts = make_endpoint_options(
+      "/api/vipauth/app/interests/auth/query", data.dump(), default_crypto_);
+  BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
+  BMN_TRY_ASSIGN(const auto doc,
+                 parse_response_json(resp, "check_sound_effect"));
+  const int code = j_int(doc, "code", -1);
+  if (code == 200 && doc.contains("data") && doc["data"].is_array()) {
+    for (const auto &item : doc["data"]) {
+      if (j_i64(item, "interestsId") == effect_id &&
+          item.contains("authResp")) {
+        return parse_sound_effect_permit(item["authResp"]);
+      }
+    }
+  }
+  return make_error(Errc::ApiError,
+                    j_str(doc, "message", "Sound effect check failed"),
+                    resp.body, code);
+}
+
+Result<bool>
+CloudMusicClient::register_sound_effect_use(std::int64_t effect_id) {
+  nlohmann::json data;
+  data["interestsType"] = sound_effect_interests_type(effect_id);
+  data["interestsId"] = effect_id;
+  data["type"] = 0;
+  const auto opts = make_endpoint_options("/api/vipauth/app/interests/auth/set",
+                                          data.dump(), default_crypto_);
+  BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
+  BMN_TRY_ASSIGN(const auto doc,
+                 parse_response_json(resp, "register_sound_effect_use"));
+  const int code = j_int(doc, "code", -1);
+  if (code != 200) {
+    return make_error(Errc::ApiError,
+                      j_str(doc, "message", "Sound effect register failed"),
+                      resp.body, code);
+  }
+  return true;
+}
+
+Result<std::vector<std::uint8_t>>
+CloudMusicClient::download_sound_effect(const SoundEffectInfo &effect) {
+  if (effect.link.empty()) {
+    return make_error(Errc::NotFound, "Sound effect has no file");
+  }
+  BMN_TRY_ASSIGN(auto resp, http_.raw_request(
+                                HttpMethod::Get, effect.link, {},
+                                {{"User-Agent", HttpClient::choose_user_agent(
+                                                    UserAgentType::Client)}}));
+  if (resp.status_code != 200 || resp.raw_bytes.empty()) {
+    return make_error(Errc::HttpStatusError, "Sound effect download failed", {},
+                      resp.status_code);
+  }
+  std::string expected = effect.md5;
+  std::transform(expected.begin(), expected.end(), expected.begin(),
+                 [](unsigned char c) {
+                   return static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
+                 });
+  if (!expected.empty() && crypto::md5_hex(resp.raw_bytes) != expected) {
+    return make_error(Errc::EncodingFailure, "Sound effect file is damaged");
+  }
+  return std::move(resp.raw_bytes);
+}
+
+Result<std::string>
+CloudMusicClient::get_smart_sound_key(std::int64_t song_id) {
+  nlohmann::json data;
+  data["songId"] = song_id;
+  const auto opts = make_endpoint_options("/api/usertool/smart/sound/get",
+                                          data.dump(), default_crypto_);
+  BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
+  BMN_TRY_ASSIGN(const auto doc,
+                 parse_response_json(resp, "get_smart_sound_key"));
+  const int code = j_int(doc, "code", -1);
+  if (code != 200) {
+    return make_error(Errc::ApiError,
+                      j_str(doc, "msg", "Smart sound request failed"),
+                      resp.body, code);
+  }
+  if (doc.contains("data") && doc["data"].is_object()) {
+    return j_str(doc["data"], "soundKey");
+  }
+  return std::string{};
+}
+
 }

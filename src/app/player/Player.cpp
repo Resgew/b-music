@@ -5,6 +5,7 @@
 #include "app/player/HttpStream.h"
 #include "app/player/MediaControls.h"
 #include "app/player/MediaSession.h"
+#include "app/player/SoundEffects.h"
 #include "app/music/Account.h"
 #include "app/music/AudioProbe.h"
 #include "app/music/Downloads.h"
@@ -2026,6 +2027,7 @@ namespace Player {
 
     void start() {
         EqPresets::restore();
+        SoundEffects::restore();
         const nlohmann::json& data = Config::data();
         volumeLevel = std::clamp(data.value("volume", 0.8f), 0.0f, 1.0f);
         mute = data.value("muted", false);
@@ -2072,6 +2074,7 @@ namespace Player {
 
     void poll() {
         SongRights::poll();
+        SoundEffects::poll();
         if (checkingCopyright && at < list.size() && !SongRights::pending(list[at])) {
             load(at, pendingSeek >= 0.0 ? pendingSeek : resumeAt, autoplay, true);
         }

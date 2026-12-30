@@ -607,6 +607,26 @@ struct FeatureBeat {
   std::optional<std::string> downbeats;
 };
 
+struct SoundEffectInfo {
+  std::int64_t id = 0;
+  std::string name;
+  std::string brief;
+  std::string description;
+  std::string dark_image;
+  std::string light_image;
+  std::string link;
+  std::string md5;
+  bool featured = false;
+  int vip_type = 0;
+  bool can_use = false;
+};
+
+struct SoundEffectPermit {
+  int vip_type = 0;
+  int use_type = 0;
+  bool can_use = false;
+};
+
 struct SongFeature {
   std::int64_t song_id = 0;
   double length_ms = std::numeric_limits<double>::quiet_NaN();

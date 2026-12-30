@@ -145,7 +145,7 @@ namespace PlayerTools {
             case Tool::Together: return "一起听";
             case Tool::Speed: return "倍速播放";
             case Tool::Quality: return "音质";
-            case Tool::Equalizer: return "均衡器 (EQ)";
+            case Tool::Equalizer: return "音效和均衡器";
             case Tool::Volume: return "音量";
         }
         return "";

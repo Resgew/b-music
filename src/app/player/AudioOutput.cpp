@@ -1,5 +1,6 @@
 #include "app/player/AudioOutput.h"
 #include "app/player/AudioPulse.h"
+#include "app/player/EffectRack.h"
 #include "app/player/Equalizer.h"
 #include "app/player/MediaSession.h"
 
@@ -338,6 +339,9 @@ namespace AudioOutput {
         std::atomic<float> volume{1.0f};
         Equalizer::Processor equalizer;
         Equalizer::Settings eqSettings;
+        EffectRack effects;
+        std::shared_ptr<const b_music_base_ncm::audio::EffectPreset> effectPreset;
+        std::atomic<double> effectLag{0.0};
         std::atomic<bool> fade{false};
         std::atomic<bool> balance{false};
         std::atomic<double> speed{1.0};
@@ -583,6 +587,25 @@ namespace AudioOutput {
             return true;
         }
 
+        std::unique_ptr<EffectRack::Chain> buildEffect() {
+            if (!effectPreset || pinnedRate <= 0) {
+                return nullptr;
+            }
+            auto chain = std::make_unique<EffectRack::Chain>();
+            chain->configure(*effectPreset, pinnedRate);
+            return chain->active() ? std::move(chain) : nullptr;
+        }
+
+        void rebuildEffect() {
+            std::unique_ptr<EffectRack::Chain> chain = buildEffect();
+            std::vector<std::unique_ptr<EffectRack::Chain>> retired;
+            std::lock_guard<std::mutex> guard(sourceLock);
+            effects.reset(retired);
+            if (chain) {
+                effects.queue(std::move(chain), pinnedRate, retired);
+            }
+        }
+
         void resetLevels() {
             gain = 0.0f;
             balanceGain = 1.0f;
@@ -605,7 +628,9 @@ namespace AudioOutput {
             }
             deviceCacheValid = false;
             revivedAt = std::chrono::steady_clock::now();
-            startDevice();
+            if (startDevice()) {
+                rebuildEffect();
+            }
         }
 
         void keepTail(MediaSession* session) {
@@ -714,6 +739,8 @@ namespace AudioOutput {
             float fadeSeconds = fade.load() ? MUSIC_FADE_SECONDS : FADE_SECONDS;
             float fadeStep = 1.0f / (fadeSeconds * rate);
             float level = volume.load();
+            bool useEffects = effects.active();
+            float applied = useEffects ? 1.0f : level;
             bool useBalance = balance.load();
             if (useBalance != balanceWasOn) {
                 balanceWasOn = useBalance;
@@ -737,7 +764,7 @@ namespace AudioOutput {
             float balanceStep = (balanceTo - balanceFrom) / (float) std::max<ma_uint32>(frameCount, 1);
             for (ma_uint32 i = 0; i < frameCount; i++) {
                 gain += std::clamp(wanted - gain, -fadeStep, fadeStep);
-                float scale = gain * level;
+                float scale = gain * applied;
                 scale *= balanceFrom + balanceStep * (float) (i + 1);
                 samples[i * 2] *= scale;
                 samples[i * 2 + 1] *= scale;
@@ -745,11 +772,21 @@ namespace AudioOutput {
             balanceGain = balanceTo;
             size_t rest = std::min<size_t>(tailFrames - tailAt, frameCount);
             for (size_t i = 0; i < rest; i++) {
-                samples[i * 2] += tail[(tailAt + i) * 2] * level;
-                samples[i * 2 + 1] += tail[(tailAt + i) * 2 + 1] * level;
+                samples[i * 2] += tail[(tailAt + i) * 2] * applied;
+                samples[i * 2 + 1] += tail[(tailAt + i) * 2 + 1] * applied;
             }
             tailAt += rest;
+            if (useEffects) {
+                effects.process(samples, (int) frameCount, (int) rate);
+                for (ma_uint32 i = 0; i < frameCount * 2; i++) {
+                    samples[i] *= level;
+                }
+            }
+            effectLag = (double) effects.latency() / rate;
             equalizer.process(samples, (int) frameCount, (int) rate, eqSettings);
+            if (useEffects) {
+                effects.guard(samples, (int) frameCount, (int) rate);
+            }
         }
     }
 
@@ -761,6 +798,7 @@ namespace AudioOutput {
             return false;
         }
         opened = true;
+        rebuildEffect();
         return true;
     }
 
@@ -809,7 +847,7 @@ namespace AudioOutput {
     }
 
     double lag() {
-        return mainLag.load();
+        return mainLag.load() + effectLag.load();
     }
 
     void attach(std::shared_ptr<MediaSession> session) {
@@ -903,6 +941,20 @@ namespace AudioOutput {
             outgoingLane.reset();
         }
         return !outgoing;
+    }
+
+    void setEffect(std::shared_ptr<const b_music_base_ncm::audio::EffectPreset> preset) {
+        if (preset == effectPreset) {
+            return;
+        }
+        effectPreset = std::move(preset);
+        if (!ready) {
+            return;
+        }
+        std::unique_ptr<EffectRack::Chain> chain = buildEffect();
+        std::vector<std::unique_ptr<EffectRack::Chain>> retired;
+        std::lock_guard<std::mutex> guard(sourceLock);
+        effects.queue(std::move(chain), pinnedRate, retired);
     }
 
     void setEqualizer(const Equalizer::Settings& settings) {

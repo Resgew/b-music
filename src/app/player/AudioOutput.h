@@ -6,6 +6,7 @@
 
 class MediaSession;
 namespace Equalizer { struct Settings; }
+namespace b_music_base_ncm::audio { struct EffectPreset; }
 
 namespace AudioOutput {
 
@@ -32,6 +33,7 @@ namespace AudioOutput {
     void setVolume(float volume);
     void setFade(bool enabled);
     void setBalance(bool enabled);
+    void setEffect(std::shared_ptr<const b_music_base_ncm::audio::EffectPreset> preset);
     void setEqualizer(const Equalizer::Settings& settings);
     void setSpeed(double speed);
     double lag();

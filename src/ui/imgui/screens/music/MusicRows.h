@@ -124,6 +124,7 @@ namespace MusicRows {
 
     CoverBox cover(const std::string& url, float x, float y, float size, float radius, int glyph);
     void prefetch(const std::string& url);
+    void vipMark(float x, float centerY, bool light);
     uint32_t coverTint(const std::string& url, float size);
     float marked(const std::string& text, const std::string& highlight, float x, float y, float h, float room,
                  float size, uint32_t ink, int family, bool selectable = false, bool* truncated = nullptr);

@@ -77,6 +77,7 @@ namespace Icon {
     constexpr int SHARE = 0xe155;
     constexpr int SHUFFLE = 0xe15e;
     constexpr int SINGER = 0xe349;
+    constexpr int SLIDERS = 0xe162;
     constexpr int SMILE = 0xe164;
     constexpr int STAR = 0xe176;
     constexpr int THUMBS_UP = 0xe18a;

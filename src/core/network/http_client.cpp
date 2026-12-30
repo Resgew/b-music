@@ -174,6 +174,7 @@ bool is_write_api(std::string_view path) {
       "/api/resource/unlike",
       "/api/share/friends/resource",
       "/api/sms/captcha/sent",
+      "/api/vipauth/app/interests/auth/set",
       "/api/sms/captcha/verify",
       "/api/song/like",
       "/api/upload/cloud/info/v2",

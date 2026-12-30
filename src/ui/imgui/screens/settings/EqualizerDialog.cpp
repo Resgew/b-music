@@ -1,6 +1,7 @@
 #include "ui/imgui/screens/settings/EqualizerDialog.h"
 #include "app/player/AudioOutput.h"
 #include "app/player/EqPresets.h"
+#include "app/player/SoundEffects.h"
 #include "app/system/Notices.h"
 #include "ui/imgui/overlay/UiOverlays.h"
 #include "ui/imgui/panel/Icon.h"
@@ -12,6 +13,8 @@
 #include "ui/imgui/panel/UiState.h"
 #include "ui/imgui/panel/UiTheme.h"
 #include "ui/imgui/panel/UiWidgets.h"
+#include "ui/imgui/screens/music/MusicRows.h"
+#include "ui/imgui/screens/shell/Covers.h"
 #include "ui/imgui/screens/shell/Dialog.h"
 #include "ui/imgui/screens/shell/Page.h"
 #include "ui/imgui/screens/shell/Segments.h"
@@ -26,18 +29,22 @@
 #include <cmath>
 #include <format>
 #include <functional>
+#include <iterator>
+#include <memory>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace EqualizerDialog {
     namespace {
         using EqPresets::library;
         constexpr auto NAME = "eq#name";
-        constexpr float WIDTH = 460.0f;
-        constexpr float HEIGHT = 324.0f;
+        constexpr float WIDTH = 560.0f;
+        constexpr float HEIGHT = 460.0f;
         constexpr float MIN_HEIGHT = 284.0f;
-        constexpr float PLOT_H = 130.0f;
-        constexpr float PLOT_Y = 102.0f;
-        constexpr float CONTROLS_Y = 66.0f;
+        constexpr float PLOT_H = 260.0f;
+        constexpr float PLOT_Y = 108.0f;
+        constexpr float CONTROLS_Y = 74.0f;
         constexpr float CONTROLS_GAP = 12.0f;
         constexpr float SELECT_H = 23.0f;
         constexpr float ACTION_W = 84.0f;
@@ -50,6 +57,29 @@ namespace EqualizerDialog {
         constexpr float BUBBLE_H = 21.0f;
         constexpr float BUBBLE_GAP = 7.0f;
         constexpr float RANGE = 12.0f;
+        constexpr float HEADER_H = 52.0f;
+        constexpr float TOGGLE_W = 29.0f;
+        constexpr float TOGGLE_H = 18.0f;
+        constexpr float SECTION_H = 20.0f;
+        constexpr float SECTION_PAD = 14.0f;
+        constexpr float SECTION_GAP = 10.0f;
+        constexpr float CARD_GAP = 10.0f;
+        constexpr float CARD_H = 108.0f;
+        constexpr float ROW_H = 56.0f;
+        constexpr float CARD_RADIUS = 8.0f;
+        constexpr float CARD_PAD = 14.0f;
+        constexpr float MARK_W = 10.0f;
+        constexpr float MARK_GAP = 5.0f;
+        constexpr float WHEEL_STEP = 64.0f;
+        constexpr float IMAGE_TRIM = 0.02f;
+        constexpr int COLUMNS = 4;
+        constexpr float RETRY_W = 64.0f;
+        constexpr const char* BUSY = "正在加载";
+        enum Tab { Effects, Bands };
+        int tab = Effects;
+        float scrollTarget = 0.0f;
+        float scrollShown = 0.0f;
+        float scrollMax = 0.0f;
         std::string name;
         int dragging = -1;
         bool deleting = false;
@@ -166,7 +196,18 @@ namespace EqualizerDialog {
             bool opened = false;
             float right = 0, bottom = 0;
 
+            float areaX = 0, areaY = 0, areaW = 0, areaH = 0;
+
             bool isOpen() override { return opened; }
+            bool scroll(double amount) override {
+                if (!opened || !NewUi::rawHit(areaX, areaY, areaW, areaH)) {
+                    return false;
+                }
+                if (tab == Effects && UiOverlays::top() == this) {
+                    scrollTarget = std::clamp(scrollTarget - (float) amount * WHEEL_STEP, 0.0f, scrollMax);
+                }
+                return true;
+            }
             void draw() override;
             void release() override {
                 if (!opened) return;
@@ -177,18 +218,207 @@ namespace EqualizerDialog {
             }
         } layer;
 
-        void header(float x, float y) {
-            const std::string title = "均衡器";
-            float left = x + Dialog::PAD;
-            UiRender::textLine(title, left, y + 15.0f, 24.0f, UiTheme::textPrimary(), UiFont::BOLD, 15.0f);
-            auto power = std::make_shared<FlagBinding>("eq#power", [] { return library().current.enabled; },
-                    [](bool on) {
-                        library().current.enabled = on;
-                        apply();
-                    });
-            ToggleWidget toggle("eq#power", power, false);
-            toggle.bounds(left + UiFont::width(title, UiFont::BOLD, 15.0f) + 12.0f, y + 18.0f, 29.0f, 18.0f);
+        struct Tone {
+            uint32_t dark;
+            uint32_t light;
+        };
+
+        constexpr Tone TONES[] = {{0xFF302E5F, 0xFFDDDBFF}, {0xFF1E325E, 0xFFD6E1FF}, {0xFF143E5E, 0xFFCDECFF},
+                                  {0xFF0F4659, 0xFFC9F0F8}, {0xFF37342A, 0xFFEAE0C6}};
+        constexpr uint32_t WHITE = 0xFFFFFFFF;
+        constexpr uint32_t DARK_INK = 0xFF20263A;
+
+        uint32_t faded(uint32_t color, float alpha) {
+            return (color & 0x00FFFFFFu) | ((uint32_t) std::lround(alpha * 255.0f) << 24);
+        }
+
+        float tabs(float x, float y) {
+            static const std::vector<Segments::Item> items{{Effects, "音效", Icon::AUDIO_LINES},
+                                                           {Bands, "均衡器", Icon::SLIDERS}};
+            int next = Segments::draw("eq#tab", tab, items, x, y, false);
+            if (next != tab) {
+                tab = next;
+                if (NewUi::textEditing == NAME) NewUi::cancelTextEdit();
+                if (dragging >= 0) persist();
+                dragging = -1;
+                deleting = false;
+            }
+            return x + Segments::width(items);
+        }
+
+        void header(float x, float y, float w) {
+            float tabsEnd = tabs(x + Dialog::PAD, y + 27.0f - Segments::HEIGHT * 0.5f);
+            bool effects = tab == Effects;
+            if (effects && (!SoundEffects::available() || SoundEffects::selected() == 0)) return;
+            bool on = effects ? SoundEffects::enabled() || SoundEffects::busy() : library().current.enabled;
+            auto power = effects ? std::make_shared<FlagBinding>("eq#effectPower",
+                                           [] { return SoundEffects::enabled() || SoundEffects::busy(); },
+                                           [](bool value) { SoundEffects::setEnabled(value); })
+                                 : std::make_shared<FlagBinding>("eq#power", [] { return library().current.enabled; },
+                                           [](bool value) {
+                                               library().current.enabled = value;
+                                               apply();
+                                           });
+            float toggleX = x + w - 52.0f - TOGGLE_W;
+            float cy = y + 27.0f;
+            ToggleWidget toggle(effects ? "eq#effectPower" : "eq#power", power, false);
+            toggle.bounds(toggleX, cy - TOGGLE_H * 0.5f, TOGGLE_W, TOGGLE_H);
             toggle.paint();
+            if (!on) return;
+            std::string text = !effects             ? "正在使用：" +
+                            (library().selected.empty() ? std::string("手动调节") : library().selected)
+                    : SoundEffects::busy()          ? std::string(BUSY)
+                                                    : "正在使用：" + SoundEffects::selectedName();
+            float right = toggleX - 10.0f;
+            text = UiFont::fitEnd(text, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL, std::max(40.0f, right - tabsEnd - 16.0f));
+            UiRender::textY(text, right - UiFont::width(text, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL), cy - 10.0f,
+                            20.0f, UiTheme::textSecondary(), UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
+        }
+
+        void effectCard(const SoundEffects::Item& item, float x, float y, float w, float h, int tone, bool hovered) {
+            bool live = item.id == SoundEffects::selected() && (SoundEffects::enabled() || SoundEffects::busy());
+            std::string id = "eq#effect" + std::to_string(item.id);
+            float lit = UiState::motion(id, hovered ? 1.0f : 0.0f, 20.0f);
+            float pick = UiState::motion(id + "#pick", live ? 1.0f : 0.0f, 18.0f);
+            bool light = UiTheme::palette().light;
+            bool wide = item.featured && w > h * 1.5f;
+            const Tone& colors = TONES[tone % (int) std::size(TONES)];
+            bool painted = false;
+            const std::string& url = light && !item.light_image.empty() ? item.light_image : item.dark_image;
+            if (!url.empty()) {
+                float k = UiRender::uiScale * UiRender::pixelScale();
+                uint32_t texture = Covers::texture(url, std::max(1, (int) std::lround(w * k)),
+                                                   std::max(1, (int) std::lround(h * k)));
+                painted = texture != 0;
+                if (painted) {
+                    UiRender::textureRound(texture, x, y, w, h, CARD_RADIUS, IMAGE_TRIM, IMAGE_TRIM,
+                                           1.0f - IMAGE_TRIM, 1.0f - IMAGE_TRIM, WHITE, 0xF);
+                }
+            }
+            if (!painted) UiRender::roundRect(x, y, w, h, CARD_RADIUS, light ? colors.light : colors.dark);
+            if (lit > 0.01f) UiRender::roundRect(x, y, w, h, CARD_RADIUS, faded(WHITE, (light ? 0.28f : 0.08f) * lit));
+            uint32_t ink = light && !wide ? DARK_INK : WHITE;
+            uint32_t soft = faded(ink, 0.62f);
+            float room = w - (item.featured && !wide ? 12.0f : CARD_PAD * 2.0f);
+            float checkY = item.featured ? y + 16.0f : y + h * 0.5f;
+            if (!item.featured) room -= 26.0f;
+            float markW = item.vip_type > 0 ? MARK_GAP + MARK_W : 0.0f;
+            std::string name = UiFont::fitEnd(item.name, UiFont::BOLD, UiWidgets::TEXT_CONTROL, room - markW);
+            std::string brief = UiFont::fitEnd(item.brief, UiFont::MEDIUM, UiWidgets::TEXT_SMALL, room);
+            float nameW = UiFont::width(name, UiFont::BOLD, UiWidgets::TEXT_CONTROL);
+            float briefW = UiFont::width(brief, UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
+            bool centred = item.featured && !wide;
+            float nameX = centred ? x + (w - nameW - markW) * 0.5f : x + CARD_PAD;
+            float briefX = centred ? x + (w - briefW) * 0.5f : x + CARD_PAD;
+            float textY = item.featured ? y + h - 46.0f : y + 9.0f;
+            UiRender::textY(name, nameX, textY, 20.0f, ink, UiFont::BOLD, UiWidgets::TEXT_CONTROL);
+            UiRender::textY(brief, briefX, textY + 19.0f, 18.0f, soft, UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
+            if (markW > 0.0f) MusicRows::vipMark(nameX + nameW + MARK_GAP, textY + 10.0f, light && !wide);
+            if (pick > 0.01f) {
+                float saved = UiRender::alphaMul;
+                UiRender::alphaMul = saved * pick;
+                UiRender::checkMark(x + w - 17.0f, checkY, 12.0f, 2.0f, ink);
+                UiRender::alphaMul = saved;
+            }
+            if (hovered) {
+                UiCursor::hand();
+                if (!item.description.empty()) Page::tooltip(item.description, x, y, w, h);
+            }
+        }
+
+        void effectMessage(const std::string& text, float left, float right, float top, float bottom, bool retry) {
+            float cx = (left + right) * 0.5f;
+            float cy = (top + bottom) * 0.5f;
+            float y = cy - (retry ? TEXT_H + 10.0f + Dialog::BUTTON_H : TEXT_H) * 0.5f;
+            Page::centredText(text, cx, y, TEXT_H, UiTheme::textMuted(), UiWidgets::TEXT_CONTROL);
+            if (retry && Dialog::button("eq#retry", "重试", cx - RETRY_W * 0.5f, y + TEXT_H + 10.0f, RETRY_W, false,
+                                        false)) {
+                SoundEffects::load();
+            }
+        }
+
+        void effectsPage(float left, float right, float top, float bottom) {
+            scrollMax = 0.0f;
+            if (!SoundEffects::available()) {
+                effectMessage("登录后可以使用音效", left, right, top, bottom, false);
+                return;
+            }
+            const auto& list = SoundEffects::list();
+            if (list.items.empty()) {
+                if (!list.loading && list.problem.empty()) SoundEffects::load();
+                bool failed = !list.loading && !list.problem.empty();
+                effectMessage(failed ? list.problem : std::string(BUSY), left, right, top, bottom, failed);
+                return;
+            }
+            struct Place {
+                const SoundEffects::Item* item;
+                float x, y, w, h;
+            };
+            struct Title {
+                const char* text;
+                float y;
+            };
+            std::vector<Place> places;
+            std::vector<Title> titles;
+            float width = right - left;
+            float cursor = SECTION_PAD;
+            float cellW = (width - CARD_GAP * (float) (COLUMNS - 1)) / (float) COLUMNS;
+            float halfW = (width - CARD_GAP) * 0.5f;
+            for (bool featured : {true, false}) {
+                float titleY = cursor;
+                float rowY = cursor + SECTION_H + SECTION_GAP;
+                float height = featured ? CARD_H : ROW_H;
+                int columns = featured ? COLUMNS : 2;
+                float unit = featured ? cellW : halfW;
+                int column = 0;
+                bool any = false;
+                for (const auto& item : list.items) {
+                    if (item.featured != featured) continue;
+                    int span = featured && !any ? 2 : 1;
+                    if (column + span > columns) {
+                        column = 0;
+                        rowY += height + CARD_GAP;
+                    }
+                    places.push_back({&item, left + (float) column * (unit + CARD_GAP), rowY,
+                                      unit * (float) span + CARD_GAP * (float) (span - 1), height});
+                    column += span;
+                    any = true;
+                }
+                if (any) {
+                    titles.push_back({featured ? "官方精选音效" : "更多音效", titleY});
+                    cursor = rowY + height + SECTION_PAD;
+                }
+            }
+            float view = bottom - top;
+            scrollMax = std::max(0.0f, cursor - view);
+            scrollTarget = std::clamp(scrollTarget, 0.0f, scrollMax);
+            scrollShown = std::clamp(UiRender::approach(scrollShown, scrollTarget, 18.0f), 0.0f, scrollMax);
+            float shift = top - UiRender::snapLayout(scrollShown);
+            bool inside = NewUi::hit(left, top, width, view);
+            std::int64_t pressed = 0;
+            UiRender::scissor(left - 2.0f, top, width + 4.0f, view);
+            for (const auto& title : titles) {
+                UiRender::textLine(title.text, left, shift + title.y, SECTION_H, UiTheme::textMuted(), UiFont::MEDIUM,
+                                   UiWidgets::TEXT_CONTROL);
+            }
+            for (size_t i = 0; i < places.size(); ++i) {
+                const auto& place = places[i];
+                float y = shift + place.y;
+                if (y + place.h < top || y > bottom) continue;
+                bool hovered = inside && NewUi::hit(place.x, y, place.w, place.h);
+                effectCard(*place.item, place.x, y, place.w, place.h, (int) i, hovered);
+                if (hovered && NewUi::click(place.x, y, place.w, place.h)) pressed = place.item->id;
+            }
+            UiRender::unscissor();
+            if (scrollMax > 0.5f) {
+                float dragged = NewUi::listScrollbar("eq#effects", right + 8.0f, top + 4.0f, view - 12.0f, view,
+                                                     scrollMax, scrollShown, scrollTarget);
+                if (dragged != scrollTarget) {
+                    scrollTarget = dragged;
+                    scrollShown = dragged;
+                }
+            }
+            if (pressed != 0) SoundEffects::choose(pressed);
         }
 
         void controls(float left, float right, float cy) {
@@ -261,13 +491,17 @@ namespace EqualizerDialog {
         }
 
         void body(float x, float y, float w, float h) {
-            header(x, y);
+            header(x, y, w);
             if (Page::iconButton("eq#close", Icon::CLOSE, "关闭", x + w - 42.0f, y + 13.0f)) {
                 UiOverlays::close(&layer);
                 return;
             }
             float left = x + Dialog::PAD;
             float right = x + w - Dialog::PAD;
+            if (tab == Effects) {
+                effectsPage(left, right, y + HEADER_H + 1.0f, y + h - 6.0f);
+                return;
+            }
             controls(left, right, y + CONTROLS_Y);
             plot(left, right, y + PLOT_Y, PLOT_H - (HEIGHT - h));
             presets(left, right, Dialog::footerTop(y, h));
@@ -290,6 +524,10 @@ namespace EqualizerDialog {
             float h = std::clamp(bottom - 6.f, MIN_HEIGHT, HEIGHT);
             float x = std::clamp(right - w, 6.f, std::max(6.f, NewUi::limitX() - w - 6.f));
             float y = std::clamp(bottom - h, 6.f, std::max(6.f, NewUi::limitY() - h - 6.f));
+            areaX = x;
+            areaY = y;
+            areaW = w;
+            areaH = h;
             NewUi::markOverlayUnion(x, y, w, h);
             NewUi::markAbove(x, y, w, h);
             NewUi::paintMenu(open, x + w, y + h, [&] {

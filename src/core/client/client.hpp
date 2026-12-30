@@ -144,6 +144,12 @@ public:
   Result<SongChorus> get_song_chorus(std::int64_t song_id);
   Result<std::vector<SongFeature>>
   get_song_features(std::span<const std::int64_t> ids);
+  Result<std::vector<SoundEffectInfo>> get_sound_effects();
+  Result<SoundEffectPermit> check_sound_effect(std::int64_t effect_id);
+  Result<bool> register_sound_effect_use(std::int64_t effect_id);
+  Result<std::vector<std::uint8_t>>
+  download_sound_effect(const SoundEffectInfo &effect);
+  Result<std::string> get_smart_sound_key(std::int64_t song_id);
   Result<SongWikiSummary> get_song_wiki_summary(std::int64_t song_id);
   Result<SongRedCount> get_song_red_count(std::int64_t song_id);
 

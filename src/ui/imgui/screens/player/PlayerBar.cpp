@@ -7,6 +7,7 @@
 #include "app/music/LocalIndex.h"
 #include "app/music/Together.h"
 #include "app/player/EqPresets.h"
+#include "app/player/SoundEffects.h"
 #include "app/player/Player.h"
 #include "app/system/Config.h"
 #include "ui/imgui/screens/account/LoginDialog.h"
@@ -628,16 +629,25 @@ namespace PlayerBar {
             }
         }
 
+        bool soundShaped() {
+            return EqPresets::library().current.enabled || SoundEffects::enabled();
+        }
+
         std::string eqHint() {
             const auto& lib = EqPresets::library();
-            if (!lib.current.enabled) {
-                return "均衡器已关闭";
+            std::string hint;
+            if (SoundEffects::enabled()) {
+                hint = "音效：" + SoundEffects::selectedName();
             }
-            return "均衡器：" + (lib.selected.empty() ? std::string("手动调节") : lib.selected);
+            if (lib.current.enabled) {
+                hint += (hint.empty() ? "" : "\n") + std::string("均衡器：") +
+                        (lib.selected.empty() ? std::string("手动调节") : lib.selected);
+            }
+            return hint.empty() ? std::string("音效和均衡器") : hint;
         }
 
         void drawEqualizerButton(float x, float cy, bool blocked) {
-            bool enabled = EqPresets::library().current.enabled || EqualizerDialog::isOpen();
+            bool enabled = soundShaped() || EqualizerDialog::isOpen();
             if (MusicRows::shapeButton("player#eq", (int) SvgIcon::Shape::Equalizer, eqHint(), x, cy, ICON_SIZE,
                                        enabled ? UiTheme::textPrimary() : UiTheme::textMuted(), UiTheme::textPrimary(),
                                        blocked)) {
@@ -1008,7 +1018,7 @@ namespace PlayerBar {
         bool toolActive(Tool tool) {
             switch (tool) {
                 case Tool::Volume: return VolumePopup::isOpen();
-                case Tool::Equalizer: return EqPresets::library().current.enabled;
+                case Tool::Equalizer: return soundShaped();
                 case Tool::Quality: return NewUi::menuOwner == QUALITY_MENU;
                 case Tool::Speed: return NewUi::menuOwner == SPEED_MENU;
                 case Tool::Together: return Together::active() || TogetherPanel::isOpen();

@@ -100,9 +100,7 @@ namespace MusicRows {
         }
 
         void crown(float x, float centerY) {
-            SvgIcon::draw(SvgIcon::Shape::Sparkle, x + CROWN_WIDTH * 0.5f, centerY, CROWN_SIZE,
-                          UiTheme::isLight() ? UiRender::color(179, 134, 50, 235) : UiRender::color(226, 195, 132, 235),
-                          true);
+            vipMark(x, centerY, UiTheme::isLight());
         }
 
         int badgeFamily(const std::string& count) {
@@ -343,6 +341,11 @@ namespace MusicRows {
     uint32_t coverTint(const std::string& url, float size) {
         float k = UiRender::uiScale * UiRender::pixelScale();
         return Covers::tint(url, std::max(1, (int) std::lround(size * k)));
+    }
+
+    void vipMark(float x, float centerY, bool light) {
+        SvgIcon::draw(SvgIcon::Shape::Sparkle, x + CROWN_WIDTH * 0.5f, centerY, CROWN_SIZE,
+                      light ? UiRender::color(179, 134, 50, 235) : UiRender::color(226, 195, 132, 235), true);
     }
 
     void prefetch(const std::string& url) {

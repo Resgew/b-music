@@ -45,6 +45,8 @@ flowchart TD
 | `src/core/crypto/kuwo_des.cpp` | 酷我音源解封所需的自定义 `DES` + Base64 编码实现 |
 | `src/core/crypto/encoding.cpp` | 标准/URL-Safe Base64、Hex、URL 编解码、`zlib-ng` Gzip/Zlib 压缩与 Gzip 解压 |
 | `src/core/audio/fingerprint.cpp` | 听歌识曲音频指纹：8 kHz 单声道 PCM 经 Hamming 窗 + KISS FFT 对数谱峰值提取，序列化后 Zlib 压缩 + AES-128-ECB 加密 + Base64，与网易云 `afp.wasm` 输出逐字节一致 |
+| `src/core/audio/effects.cpp` | 网易云音效：解析 `.ncae` 文件（参数 JSON 或脉冲响应 WAV），按压缩、均衡、卷积、立体声增强、混响、延迟、旋转、限幅的顺序处理双声道音频；没有 `aev2` 外层的文件只读 `eq`、`bt`、`se`、`rvb`、`rotate`，与原版一致。仓库不放任何音效文件，运行时按当前账号的权益下载 |
+| `src/core/audio/head_response.hpp` | 旋转音效用的头部响应数据，来自 MIT KEMAR 公开测量，由脚本生成，不要手改 |
 | `src/core/audio/automix.cpp` | 智能过渡（AutoMix）过渡方案计算：照网易云混合页 JS（webpack 模块 1366 `automixEffect`，非 App 内分支）逐项重写，按曲风、节奏、人声、氛围、伴奏、静音依次选策略，输出两首歌的音量曲线、高低通截止频率曲线、A 的变速曲线和 B 的起播点；非 MSVC 编译需 `-ffp-contract=off` 才与原版逐项一致 |
 | `src/core/crypto/ncm_crypto.cpp` | 网易云三大协议（`WEAPI`、`EAPI`、`XEAPI`）、公钥验签、`Watchman` 反作弊令牌、匿名登录 `deviceId` 编码 |
 | `src/core/cookie/cookie_jar.cpp` | 线程安全多路径 `CookieJar`（支持同 Cookie 名不同 `Path` 精确路由）及 `.yklcook` 加密持久化 |
@@ -59,7 +61,7 @@ flowchart TD
 | `src/core/unblock/gdstudio.cpp` | GDStudio 三个节点轮流请求，前两个节点要带签名（`crypto::gdstudio_signature`，改过常量的 MD5，含对方版本号）；实测对无版权歌拿不到链接，对有版权的会员歌能拿到网易云 CDN 链接 |
 | `src/core/client/ncm_client.cpp` | `CloudMusicClient` 核心：登录/扫码/Session 导入导出、歌曲详情/音质/副歌/百科（`creatives` 拆成标题和取值条目）/红心数/音频特征（AutoMix 素材 `/api/song/feature/detail`）/播放下载链接、推荐/私人 FM/榜单、歌词、基础搜索、签到、心动模式 |
 | `src/core/client/ncm_client_catalog.cpp` | 歌单 CRUD 与广场分类、歌手详情/歌曲/专辑/MV/收藏、专辑详情/新碟/收藏、多类型 `cloudsearch`、新版评论 v2 与楼层回复（每条评论解析自己的 `threadId`，置顶活动评论的线程不是当前歌曲）、删除评论（楼层回复带 `threadId`） |
-| `src/core/client/ncm_client_features.cpp` | 音乐云盘（查询/匹配/删除/NOS 上传）、播客电台与声音、推荐声音（`recommendVoiceVOS` 解析为节目）、MV/Mlog 视频流、用户资料查询/编辑/头像上传/听歌排行、播客首页/分类/订阅、一起听（建房、接受邀请、房间检查、心跳、播放指令与歌单同步上报、拉取、互关好友、邀请、结束）与云信 IM 凭证、听歌识曲、消息中心（私信及卡片内容解析/历史/卡片发送，专辑卡片走 `/api/msg/private/send` 的 `type=album`；收到评论和 `@我` 带被评论资源；通知按类型解析发起人和对象；未读数） |
+| `src/core/client/ncm_client_features.cpp` | 音乐云盘（查询/匹配/删除/NOS 上传）、播客电台与声音、推荐声音（`recommendVoiceVOS` 解析为节目）、MV/Mlog 视频流、用户资料查询/编辑/头像上传/听歌排行、播客首页/分类/订阅、一起听（建房、接受邀请、房间检查、心跳、播放指令与歌单同步上报、拉取、互关好友、邀请、结束）与云信 IM 凭证、听歌识曲、音效列表、权益查询、使用登记、文件下载和智能音效按歌取风格，消息中心（私信及卡片内容解析/历史/卡片发送，专辑卡片走 `/api/msg/private/send` 的 `type=album`；收到评论和 `@我` 带被评论资源；通知按类型解析发起人和对象；未读数） |
 
 UI 不直接调用 `CloudMusicClient`，经由服务层 `MusicApi::request` 在后台线程执行，结果回到主线程。
 
