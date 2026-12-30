@@ -46,10 +46,10 @@ namespace Player {
         using b_music_base_ncm::PlayUrlInfo;
         using b_music_base_ncm::SongRedCount;
 
-        const char* const QUALITY_NAMES[QUALITY_COUNT] = {"标准",   "较高",     "极高",       "无损",     "Hi-Res",
-                                                          "高清臻音", "沉浸环绕声", "超清母带", "臻音全景声"};
-        const char* const LEVEL_KEYS[QUALITY_COUNT] = {"standard", "higher",   "exhigh", "lossless", "hires",
-                                                       "jyeffect", "sky",      "jymaster", "vivid"};
+        const char* const QUALITY_NAMES[QUALITY_COUNT] = {"标准",   "较高",     "极高",       "无损",
+                                                          "Hi-Res", "高清臻音", "沉浸环绕声", "超清母带"};
+        const char* const LEVEL_KEYS[QUALITY_COUNT] = {"standard", "higher",   "exhigh", "lossless",
+                                                       "hires",    "jyeffect", "sky",    "jymaster"};
         const char* const MODE_NAMES[MODE_COUNT] = {"顺序播放", "列表循环", "单曲循环",
                                                     "随机播放", "心动模式", "漫游模式"};
         const char* const TASTE_KEYS[TASTE_COUNT] = {"DEFAULT", "FAMILIAR", "EXPLORE"};
@@ -203,8 +203,8 @@ namespace Player {
         bool automixEnabled = false;
         PreviousAction prevAction = PreviousAction::Restart;
         LocalHijackMode hijackMode = LocalHijackMode::Always;
-        bool playReportEnabled = false;
-        bool hijackReportEnabled = false;
+        bool playReportEnabled = true;
+        bool hijackReportEnabled = true;
         bool official = false;
 
         struct SavedQueue {
@@ -2038,8 +2038,8 @@ namespace Player {
                                                  PREVIOUS_ACTION_COUNT - 1);
         hijackMode = (LocalHijackMode) std::clamp(data.value("localHijackMode", (int) LocalHijackMode::QualityMatch), 0,
                                                   LOCAL_HIJACK_MODE_COUNT - 1);
-        playReportEnabled = data.value("playReport", false);
-        hijackReportEnabled = data.value("localHijackReport", false);
+        playReportEnabled = data.value("playReport", true);
+        hijackReportEnabled = data.value("localHijackReport", true);
         failedLocalPaths.clear();
         failedLocalPathsRev = 0;
         dlCacheFailedRev = 0;

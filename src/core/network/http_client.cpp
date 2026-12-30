@@ -128,6 +128,81 @@ bool response_is_route_missing(const HttpResponse &resp) {
          lower.find("no such") != std::string::npos;
 }
 
+bool is_write_api(std::string_view path) {
+  static constexpr std::string_view kWritePaths[] = {
+      "/api/album/sub",
+      "/api/album/unsub",
+      "/api/artist/sub",
+      "/api/artist/unsub",
+      "/api/batch",
+      "/api/cloud/del",
+      "/api/cloud/pub/v2",
+      "/api/cloud/user/song/match",
+      "/api/djradio/sub",
+      "/api/djradio/unsub",
+      "/api/feedback/weblog",
+      "/api/listen/together/end/v2",
+      "/api/listen/together/heartbeat",
+      "/api/listen/together/invite/message/send",
+      "/api/listen/together/play/command/report",
+      "/api/listen/together/play/invitation/accept",
+      "/api/listen/together/room/create",
+      "/api/listen/together/sync/list/command/report",
+      "/api/login",
+      "/api/login/token/refresh",
+      "/api/logout",
+      "/api/msg/private/send",
+      "/api/mv/sub",
+      "/api/mv/unsub",
+      "/api/playlist/cover/update",
+      "/api/playlist/create",
+      "/api/playlist/desc/update",
+      "/api/playlist/order/update",
+      "/api/playlist/remove",
+      "/api/playlist/subscribe",
+      "/api/playlist/tags/update",
+      "/api/playlist/unsubscribe",
+      "/api/playlist/update/name",
+      "/api/playlist/update/privacy",
+      "/api/point/dailyTask",
+      "/api/pointmall/user/sign",
+      "/api/pointmall/user/sign/lottery/get",
+      "/api/radio/trash/add",
+      "/api/resource/comments/add",
+      "/api/resource/comments/delete",
+      "/api/resource/like",
+      "/api/resource/unlike",
+      "/api/share/friends/resource",
+      "/api/sms/captcha/sent",
+      "/api/sms/captcha/verify",
+      "/api/song/like",
+      "/api/upload/cloud/info/v2",
+      "/api/upload/img/op",
+      "/api/user/avatar/upload/v1",
+      "/api/user/profile/update",
+      "/api/v1/comment/like",
+      "/api/v1/comment/unlike",
+      "/api/v1/playlist/manipulate/tracks",
+      "/api/v1/resource/comments/reply",
+      "/api/vip-center-bff/task/sign",
+      "/api/w/login/cellphone",
+  };
+  if (path.starts_with("/api/user/follow/") ||
+      path.starts_with("/api/user/delfollow/")) {
+    return true;
+  }
+  return std::find(std::begin(kWritePaths), std::end(kWritePaths), path) !=
+         std::end(kWritePaths);
+}
+
+bool can_resend(const ApiRequestOptions &options,
+                const Result<HttpResponse> &resp) {
+  if (!is_write_api(options.api_path)) {
+    return true;
+  }
+  return resp && (resp->status_code == 404 || response_is_route_missing(*resp));
+}
+
 ApiRequestOptions build_degraded_eapi_options(const ApiRequestOptions &orig,
                                               std::string_view reason) {
   ApiRequestOptions out = orig;
@@ -814,6 +889,9 @@ Result<HttpResponse> HttpClient::api_request(const ApiRequestOptions &options) {
       if (xe_ok && !response_is_route_missing(*xe_resp)) {
         return xe_resp;
       }
+      if (!can_resend(options, xe_resp)) {
+        return xe_resp;
+      }
       xe_attempt.emplace(std::move(xe_resp));
     }
   }
@@ -826,6 +904,9 @@ Result<HttpResponse> HttpClient::api_request(const ApiRequestOptions &options) {
   const bool ea_ok = ea_resp && ea_resp->status_code == 200 &&
                      response_looks_like_json(*ea_resp);
   if (ea_ok && !response_is_route_missing(*ea_resp)) {
+    return ea_resp;
+  }
+  if (!can_resend(options, ea_resp)) {
     return ea_resp;
   }
 

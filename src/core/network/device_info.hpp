@@ -16,5 +16,6 @@ struct LocalDeviceInfo {
 };
 
 const LocalDeviceInfo &local_device_info();
+void set_local_device_identity(std::string device_id, std::string client_sign);
 
 }

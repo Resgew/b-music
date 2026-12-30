@@ -39,8 +39,8 @@ namespace Downloads {
         constexpr double SAMPLE_SECONDS = 1.0;
         constexpr size_t NAME_LIMIT = 120;
         constexpr int ADOPT_DEPTH = 2;
-        const char* const LEVELS[] = {"standard", "higher",   "exhigh", "lossless", "hires",
-                                      "jyeffect", "sky",      "jymaster", "vivid"};
+        const char* const LEVELS[] = {"standard", "higher",   "exhigh", "lossless",
+                                      "hires",    "jyeffect", "sky",    "jymaster"};
 
         enum Phase { PHASE_RUNNING, PHASE_TAGGING, PHASE_DONE, PHASE_FAILED, PHASE_CANCELLED };
 

@@ -11,10 +11,12 @@
 #include <fstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
 #include <winsock2.h>
+#include <ws2ipdef.h>
 
 #include <windows.h>
 
@@ -148,6 +150,36 @@ bool query_primary_mac(std::array<std::uint8_t, 6> &out) {
   }
   if (rc != NO_ERROR) {
     return false;
+  }
+
+  std::array<std::uint8_t, 6> physical{};
+  bool physical_wired = false;
+  for (auto *cur = addrs; cur != nullptr; cur = cur->Next) {
+    const bool wired = cur->IfType == IF_TYPE_ETHERNET_CSMACD;
+    if (!wired && cur->IfType != IF_TYPE_IEEE80211) {
+      continue;
+    }
+    MIB_IF_ROW2 row{};
+    row.InterfaceLuid = cur->Luid;
+    if (GetIfEntry2(&row) != NO_ERROR ||
+        !row.InterfaceAndOperStatusFlags.HardwareInterface ||
+        row.PhysicalAddressLength != 6) {
+      continue;
+    }
+    std::array<std::uint8_t, 6> cand{};
+    std::memcpy(cand.data(), row.PermanentPhysicalAddress, 6);
+    if (is_zero_mac(cand) || (cand[0] & 0x02U) != 0) {
+      continue;
+    }
+    if (is_zero_mac(physical) || (wired && !physical_wired) ||
+        (wired == physical_wired && cand < physical)) {
+      physical = cand;
+      physical_wired = wired;
+    }
+  }
+  if (!is_zero_mac(physical)) {
+    out = physical;
+    return true;
   }
 
   std::array<std::uint8_t, 6> fallback{};
@@ -388,13 +420,20 @@ bool query_primary_mac(std::array<std::uint8_t, 6> &out) {
   if (!std::filesystem::exists(net_dir, ec)) {
     return false;
   }
+  std::vector<std::filesystem::path> links;
   for (const auto &entry : std::filesystem::directory_iterator(net_dir, ec)) {
-    const std::string name = entry.path().filename().string();
-    if (name == "lo") {
-      continue;
+    if (entry.path().filename() != "lo") {
+      links.push_back(entry.path());
     }
+  }
+  std::sort(links.begin(), links.end());
+  std::stable_partition(links.begin(), links.end(), [](const auto &link) {
+    std::error_code link_ec;
+    return std::filesystem::exists(link / "device", link_ec);
+  });
+  for (const auto &link : links) {
     const std::string text =
-        read_first_line((entry.path() / "address").string().c_str());
+        read_first_line((link / "address").string().c_str());
     if (text.size() < 17) {
       continue;
     }
@@ -515,9 +554,24 @@ LocalDeviceInfo build_local_device_info() {
 
 }
 
-const LocalDeviceInfo &local_device_info() {
-  static const LocalDeviceInfo kInstance = build_local_device_info();
-  return kInstance;
+namespace {
+
+LocalDeviceInfo &device_info_instance() {
+  static LocalDeviceInfo instance = build_local_device_info();
+  return instance;
+}
+
+}
+
+const LocalDeviceInfo &local_device_info() { return device_info_instance(); }
+
+void set_local_device_identity(std::string device_id, std::string client_sign) {
+  if (device_id.empty() || client_sign.empty()) {
+    return;
+  }
+  auto &info = device_info_instance();
+  info.device_id = std::move(device_id);
+  info.client_sign = std::move(client_sign);
 }
 
 }

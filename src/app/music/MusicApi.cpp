@@ -3,6 +3,9 @@
 #include "app/system/ProxyHttp.h"
 #include "app/system/Store.h"
 
+#include <core/network/device_info.hpp>
+#include <nlohmann/json.hpp>
+
 #include <optional>
 #include <string_view>
 
@@ -10,6 +13,7 @@ namespace MusicApi {
 
     namespace {
         const char* const SESSION = "Session";
+        const char* const DEVICE = "Device";
 
         std::shared_ptr<Client> instance;
         std::unique_ptr<AsyncTasks> tasks;
@@ -60,6 +64,29 @@ namespace MusicApi {
             client.http().set_config(std::move(cfg));
         }
 
+        void restoreDevice() {
+            std::optional<std::string> sealed = Store::load(DEVICE);
+            std::optional<std::string> text = sealed ? Store::unprotect(*sealed) : std::nullopt;
+            if (text) {
+                nlohmann::json saved = nlohmann::json::parse(*text, nullptr, false);
+                auto read = [&saved](const char* key) {
+                    auto found = saved.find(key);
+                    return found != saved.end() && found->is_string() ? found->get<std::string>() : std::string();
+                };
+                std::string id = read("deviceId");
+                std::string sign = read("clientSign");
+                if (!id.empty() && !sign.empty()) {
+                    b_music_base_ncm::set_local_device_identity(std::move(id), std::move(sign));
+                    return;
+                }
+            }
+            const b_music_base_ncm::LocalDeviceInfo& info = b_music_base_ncm::local_device_info();
+            nlohmann::json fresh = {{"deviceId", info.device_id}, {"clientSign", info.client_sign}};
+            if (std::optional<std::string> next = Store::protect(fresh.dump())) {
+                Store::save(DEVICE, *next, false);
+            }
+        }
+
         void restoreSession() {
             std::optional<std::string> sealed = Store::load(SESSION);
             if (!sealed) {
@@ -76,6 +103,7 @@ namespace MusicApi {
         if (instance) {
             return;
         }
+        restoreDevice();
         setClient(std::make_shared<Client>());
         tasks = std::make_unique<AsyncTasks>();
         restoreSession();

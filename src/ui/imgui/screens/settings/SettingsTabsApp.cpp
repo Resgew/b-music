@@ -842,16 +842,16 @@ namespace SettingsScreen::detail {
                  [] {
                      return std::vector<Row>{
                              Row::select(
-                                     "settings#apiChannel", "接口加密通道",
+                                     "settings#apiChannel", "连接线路",
                                      [] {
                                          return ModeBinding::mapped<MusicApi::Channel>(
                                                  "settings#apiChannel", [] { return MusicApi::channel(); },
                                                  [](MusicApi::Channel value) { MusicApi::setChannel(value); },
-                                                 {{MusicApi::Channel::Xeapi, "XEAPI（失败逐级降级）"},
-                                                  {MusicApi::Channel::Eapi, "EAPI（失败降级至 WEAPI）"},
-                                                  {MusicApi::Channel::Weapi, "WEAPI（网页端通道）"}});
+                                                 {{MusicApi::Channel::Xeapi, "默认线路"},
+                                                  {MusicApi::Channel::Eapi, "备用线路 1"},
+                                                  {MusicApi::Channel::Weapi, "备用线路 2"}});
                                      },
-                                     "接口 请求 通道 协议 加密 降级 xeapi eapi weapi api channel", DEVICE_W),
+                                     "线路 连接 网络 接口 通道 加密 xeapi eapi weapi api channel", DEVICE_W),
                              Row::toggle(
                                      "settings#systemProxy", "境外服务使用系统代理",
                                      [] { return ProxyHttp::enabled(); }, [](bool on) { ProxyHttp::setEnabled(on); },
