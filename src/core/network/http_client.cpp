@@ -19,6 +19,9 @@ namespace {
 std::mutex g_proxy_mutex;
 GlobalProxyMode g_proxy_mode = GlobalProxyMode::None;
 std::string g_proxy_url;
+std::atomic<std::uint64_t> g_proxy_epoch{1};
+constexpr std::size_t kMaxPooledCurlHandles = 8;
+constexpr std::size_t kLargeUploadBodyThreshold = 65536;
 
 class CurlGlobalGuard {
 public:
@@ -304,7 +307,15 @@ HttpClient::HttpClient(HttpConfig config, std::shared_ptr<CookieJar> cookie_jar)
   (void)load_local_xeapi_public_key();
 }
 
-HttpClient::~HttpClient() = default;
+HttpClient::~HttpClient() {
+  std::lock_guard<std::mutex> lock(curl_pool_mutex_);
+  for (void *h : curl_pool_) {
+    if (h != nullptr) {
+      curl_easy_cleanup(static_cast<CURL *>(h));
+    }
+  }
+  curl_pool_.clear();
+}
 
 HttpConfig HttpClient::config() const {
   std::lock_guard<std::mutex> lock(mutex_);
@@ -312,8 +323,68 @@ HttpConfig HttpClient::config() const {
 }
 
 void HttpClient::set_config(HttpConfig config) {
-  std::lock_guard<std::mutex> lock(mutex_);
-  config_ = std::move(config);
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    config_ = std::move(config);
+  }
+  config_epoch_.fetch_add(1, std::memory_order_release);
+}
+
+std::uint64_t HttpClient::current_pool_epoch() const noexcept {
+  const std::uint64_t ce = config_epoch_.load(std::memory_order_acquire);
+  const std::uint64_t pe = g_proxy_epoch.load(std::memory_order_acquire);
+  return (ce << 32) ^ pe;
+}
+
+void *HttpClient::acquire_curl_handle(std::uint64_t &out_epoch) {
+  out_epoch = current_pool_epoch();
+  CURL *reused = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(curl_pool_mutex_);
+    if (curl_pool_epoch_ != out_epoch) {
+      for (void *h : curl_pool_) {
+        if (h != nullptr) {
+          curl_easy_cleanup(static_cast<CURL *>(h));
+        }
+      }
+      curl_pool_.clear();
+      curl_pool_epoch_ = out_epoch;
+    }
+    if (!curl_pool_.empty()) {
+      reused = static_cast<CURL *>(curl_pool_.back());
+      curl_pool_.pop_back();
+    }
+  }
+  if (reused != nullptr) {
+    curl_easy_reset(reused);
+    return reused;
+  }
+  return curl_easy_init();
+}
+
+void HttpClient::release_curl_handle(void *handle, std::uint64_t epoch,
+                                     bool reusable) {
+  if (handle == nullptr) {
+    return;
+  }
+  CURL *easy = static_cast<CURL *>(handle);
+  if (!reusable || epoch != current_pool_epoch()) {
+    curl_easy_cleanup(easy);
+    return;
+  }
+  curl_easy_reset(easy);
+  bool stored = false;
+  {
+    std::lock_guard<std::mutex> lock(curl_pool_mutex_);
+    if (curl_pool_epoch_ == epoch &&
+        curl_pool_.size() < kMaxPooledCurlHandles) {
+      curl_pool_.push_back(easy);
+      stored = true;
+    }
+  }
+  if (!stored) {
+    curl_easy_cleanup(easy);
+  }
 }
 
 void HttpClient::set_xeapi_public_key(crypto::XeapiPublicKey pubkey) {
@@ -607,11 +678,12 @@ void apply_http_config_to_curl(void *curl, const HttpConfig &cfg,
 Result<HttpResponse> HttpClient::raw_request(
     HttpMethod method, std::string_view url, std::string_view body,
     const std::vector<std::pair<std::string, std::string>> &headers,
-    bool include_cookies) {
+    bool include_cookies, long connect_timeout_ms, long read_timeout_ms) {
   ensure_curl_global();
   const HttpConfig cfg = config();
 
-  CURL *easy = curl_easy_init();
+  std::uint64_t pool_epoch = 0;
+  CURL *easy = static_cast<CURL *>(acquire_curl_handle(pool_epoch));
   if (easy == nullptr) {
     return make_error(Errc::NetworkFailure, "curl_easy_init failed");
   }
@@ -620,11 +692,21 @@ Result<HttpResponse> HttpClient::raw_request(
   std::string url_str(url);
   std::string body_str(body);
 
+  const long eff_connect_ms =
+      connect_timeout_ms > 0 ? connect_timeout_ms : cfg.connect_timeout_ms;
+  const long eff_read_ms =
+      read_timeout_ms > 0 ? read_timeout_ms : cfg.read_timeout_ms;
+
   curl_easy_setopt(easy, CURLOPT_URL, url_str.c_str());
   curl_easy_setopt(easy, CURLOPT_NOSIGNAL, 1L);
-  curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT_MS, cfg.connect_timeout_ms);
-  curl_easy_setopt(easy, CURLOPT_TIMEOUT_MS,
-                   cfg.connect_timeout_ms + cfg.read_timeout_ms);
+  curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT_MS, eff_connect_ms);
+  if (body_str.size() > kLargeUploadBodyThreshold) {
+    const long low_speed_sec = std::max<long>(15L, (eff_read_ms + 999) / 1000);
+    curl_easy_setopt(easy, CURLOPT_LOW_SPEED_LIMIT, 1024L);
+    curl_easy_setopt(easy, CURLOPT_LOW_SPEED_TIME, low_speed_sec);
+  } else {
+    curl_easy_setopt(easy, CURLOPT_TIMEOUT_MS, eff_connect_ms + eff_read_ms);
+  }
   curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION,
                    cfg.follow_redirects ? 1L : 0L);
   apply_system_ca(easy);
@@ -675,7 +757,7 @@ Result<HttpResponse> HttpClient::raw_request(
   if (header_list != nullptr) {
     curl_slist_free_all(header_list);
   }
-  curl_easy_cleanup(easy);
+  release_curl_handle(easy, pool_epoch, code == CURLE_OK);
 
   if (code != CURLE_OK) {
     return make_error(Errc::NetworkFailure, curl_easy_strerror(code), url_str);
@@ -911,8 +993,10 @@ HttpClient::execute_api_request(const ApiRequestOptions &options,
     jar_cookies = false;
   }
 
-  BMN_TRY_ASSIGN(auto resp, raw_request(options.method, options.url, body_data,
-                                        headers, jar_cookies));
+  BMN_TRY_ASSIGN(auto resp,
+                 raw_request(options.method, options.url, body_data, headers,
+                             jar_cookies, options.connect_timeout_ms,
+                             options.read_timeout_ms));
 
   if (options.crypto == EncryptionMode::Xeapi) {
     const auto ssid_it = resp.headers.find("x-encr-ssid");
@@ -961,13 +1045,16 @@ HttpClient::execute_api_request(const ApiRequestOptions &options,
 }
 
 void set_global_proxy_override(GlobalProxyMode mode, std::string proxy_url) {
-  std::lock_guard<std::mutex> lock(g_proxy_mutex);
-  g_proxy_mode = mode;
-  if (mode == GlobalProxyMode::Custom) {
-    g_proxy_url = trim_ascii(proxy_url);
-  } else {
-    g_proxy_url.clear();
+  {
+    std::lock_guard<std::mutex> lock(g_proxy_mutex);
+    g_proxy_mode = mode;
+    if (mode == GlobalProxyMode::Custom) {
+      g_proxy_url = trim_ascii(proxy_url);
+    } else {
+      g_proxy_url.clear();
+    }
   }
+  g_proxy_epoch.fetch_add(1, std::memory_order_release);
 }
 
 void apply_global_proxy_to_curl(void *curl) {

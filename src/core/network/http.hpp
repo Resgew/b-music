@@ -6,6 +6,7 @@
 #include <core/crypto/crypto.hpp>
 #include <core/network/device_info.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -36,8 +37,8 @@ void set_global_proxy_override(GlobalProxyMode mode,
 void apply_global_proxy_to_curl(void *curl);
 
 struct HttpConfig {
-  long connect_timeout_ms = 20000;
-  long read_timeout_ms = 20000;
+  long connect_timeout_ms = 6000;
+  long read_timeout_ms = 10000;
   bool follow_redirects = true;
   bool verify_tls = true;
   std::string proxy_url;
@@ -74,6 +75,8 @@ struct ApiRequestOptions {
   bool need_anti_cheat_token = false;
   bool encrypted_response = false;
   bool allow_degrade = true;
+  long connect_timeout_ms = 0;
+  long read_timeout_ms = 0;
   std::vector<std::pair<std::string, std::string>> extra_headers;
   std::string os;
 };
@@ -110,7 +113,8 @@ public:
   Result<HttpResponse> raw_request(
       HttpMethod method, std::string_view url, std::string_view body = {},
       const std::vector<std::pair<std::string, std::string>> &headers = {},
-      bool include_cookies = false);
+      bool include_cookies = false, long connect_timeout_ms = 0,
+      long read_timeout_ms = 0);
 
   Result<HttpResponse> api_request(const ApiRequestOptions &options);
 
@@ -126,9 +130,16 @@ private:
                                            const std::string &app_ver);
   bool is_xeapi_globally_degraded();
   void record_xeapi_outcome(bool success);
+  std::uint64_t current_pool_epoch() const noexcept;
+  void *acquire_curl_handle(std::uint64_t &out_epoch);
+  void release_curl_handle(void *handle, std::uint64_t epoch, bool reusable);
 
   mutable std::mutex mutex_;
   HttpConfig config_;
+  std::atomic<std::uint64_t> config_epoch_{1};
+  std::mutex curl_pool_mutex_;
+  std::vector<void *> curl_pool_;
+  std::uint64_t curl_pool_epoch_ = 0;
   std::shared_ptr<CookieJar> cookie_jar_;
   crypto::XeapiPublicKey xeapi_pubkey_;
   crypto::XeapiSession xeapi_session_;

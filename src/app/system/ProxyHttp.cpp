@@ -99,7 +99,7 @@ namespace ProxyHttp {
         Config::save();
     }
 
-    Response get(const std::string& url) {
+    Response get(const std::string& url, long connectSeconds, long totalSeconds) {
         Response out;
         CURL* curl = curl_easy_init();
         if (curl == nullptr) {
@@ -112,8 +112,8 @@ namespace ProxyHttp {
         applyCurl(curl, true);
         curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
         curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, CONNECT_SECONDS);
-        curl_easy_setopt(curl, CURLOPT_TIMEOUT, TOTAL_SECONDS);
+        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, std::max<long>(1, connectSeconds));
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT, std::max<long>(1, totalSeconds));
         curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
         curl_easy_setopt(curl, CURLOPT_USERAGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, &collect);

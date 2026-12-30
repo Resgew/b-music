@@ -1400,8 +1400,10 @@ Result<LyricResult> CloudMusicClient::get_lyric(std::int64_t id) {
   data["showRole"] = "true";
   data["cp"] = "true";
 
-  const ApiRequestOptions opts = make_endpoint_options(
+  ApiRequestOptions opts = make_endpoint_options(
       "/api/song/lyric/v1", data.dump(), default_crypto(), false);
+  opts.connect_timeout_ms = 4000;
+  opts.read_timeout_ms = 5000;
 
   BMN_TRY_ASSIGN(const auto resp, http_.api_request(opts));
   BMN_TRY_ASSIGN(const auto doc, parse_response_json(resp, "get_lyric"));
