@@ -16,6 +16,8 @@ namespace LyricsRail {
 
     struct VerticalLayout {
         float x = 0.0f;
+        float top = 0.0f;
+        float bottom = 0.0f;
         std::vector<VerticalSlot> visible;
         std::vector<LyricsTools::Tool> folded;
         bool hasToggle = false;
@@ -41,6 +43,7 @@ namespace LyricsRail {
     void handleVerticalRightClick(const VerticalLayout& layout, bool blocked);
     void drawVertical(const VerticalLayout& layout, bool blocked, bool allowPopups);
     float drawHorizontal(float minLeft, float right, float cy, float timeX, bool blocked, bool allowPopups);
+    bool dragging();
     void closeVolume();
     void closeOverflow();
     void reset();

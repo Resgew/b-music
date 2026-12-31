@@ -46,6 +46,10 @@ namespace LyricsRail {
         constexpr float OVERFLOW_CELL_RADIUS = 8.0f;
         constexpr float OVERFLOW_EDGE = 8.0f;
         constexpr double OVERFLOW_REOPEN_DELAY = 0.2;
+        constexpr double DRAG_HOLD_TIME = 0.22;
+        constexpr float DRAG_START_DIST = 6.0f;
+        constexpr float DRAG_SLOP_BEFORE_HOLD = 10.0f;
+        constexpr double FOLD_HOVER_OPEN_DELAY = 0.18;
         const char* const QUALITY_MENU = "lyrics#quality";
         const char* const CUSTOMIZE_MENU = "menu#lyricsTools";
 
@@ -81,6 +85,192 @@ namespace LyricsRail {
         std::vector<Tool> overflowItems;
         RectBox overflowVolumeCell{};
         bool overflowVolumeScrolled = false;
+
+        enum class DragZone { None, Inline, Fold };
+
+        struct ToolDrag {
+            bool pending = false;
+            bool active = false;
+            bool vertical = false;
+            long long pressSerial = 0;
+            Tool tool = Tool::Volume;
+            DragZone source = DragZone::None;
+            double pressTime = 0.0;
+            float pressX = 0.0f;
+            float pressY = 0.0f;
+            float grabX = 0.0f;
+            float grabY = 0.0f;
+            DragZone targetZone = DragZone::None;
+            int targetIndex = 0;
+            bool autoOpenedOverflow = false;
+            double hoverFoldSince = -1.0;
+            long long frame = -1;
+
+            void reset() {
+                *this = {};
+            }
+        };
+
+        ToolDrag toolDrag;
+        bool dragGhostRegistered = false;
+
+        std::string vOffsetKey(Tool tool) {
+            return "lyrics#railVOff#" + std::to_string((int) tool);
+        }
+
+        std::string hOffsetKey(Tool tool) {
+            return "lyrics#railHOff#" + std::to_string((int) tool);
+        }
+
+        std::string ovOffsetKey(Tool tool, bool axisY) {
+            return std::string(axisY ? "lyrics#ovY#" : "lyrics#ovX#") + std::to_string((int) tool);
+        }
+
+        std::vector<Tool> withoutTool(const std::vector<Tool>& items, Tool target) {
+            std::vector<Tool> out;
+            out.reserve(items.size());
+            for (Tool item : items) {
+                if (item != target) {
+                    out.push_back(item);
+                }
+            }
+            return out;
+        }
+
+        bool overOverflowBox() {
+            return overflowOpened && NewUi::mouseX >= overflowRectX - 10.0f &&
+                    NewUi::mouseX <= overflowRectX + overflowRectW + 10.0f &&
+                    NewUi::mouseY >= overflowRectY - 10.0f &&
+                    NewUi::mouseY <= overflowRectY + overflowRectH + 10.0f;
+        }
+
+        int overflowDropIndex(int itemCount) {
+            int slots = itemCount + 1;
+            int cols = overflowVertical ? (slots <= 4 ? 1 : 2) : (slots <= 4 ? slots : std::min(4, (slots + 1) / 2));
+            int rows = (slots + cols - 1) / cols;
+            float step = OVERFLOW_CELL + OVERFLOW_GAP;
+            int col = std::clamp((int) std::floor((NewUi::mouseX - (overflowRectX + OVERFLOW_PAD)) / step +
+                                                  (overflowVertical ? 0.0f : 0.5f)),
+                                 0, cols - 1);
+            int row = std::clamp((int) std::floor((NewUi::mouseY - (overflowRectY + OVERFLOW_PAD)) / step +
+                                                  (overflowVertical ? 0.5f : 0.0f)),
+                                 0, rows - 1);
+            return std::clamp(row * cols + col, 0, itemCount);
+        }
+
+        void paintDragGhost();
+
+        class DragGhostLayer final : public Overlay {
+        public:
+            bool isOpen() override {
+                return false;
+            }
+
+            void release() override {}
+
+            void draw() override {
+                paintDragGhost();
+            }
+        };
+
+        DragGhostLayer dragGhostLayer;
+
+        void ensureDragGhostRegistered() {
+            if (!dragGhostRegistered) {
+                dragGhostRegistered = true;
+                UiOverlays::addLayer(&dragGhostLayer);
+            }
+        }
+
+        void cancelDragWithOverflow() {
+            if (toolDrag.autoOpenedOverflow) {
+                closeOverflow();
+            }
+            toolDrag.reset();
+        }
+
+        void beginDragCandidate(Tool tool, DragZone source, bool vertical, float cx, float cy, bool blocked) {
+            if (LyricsTools::dragDisabled() || blocked || toolDrag.active || NewUi::touchDown() ||
+                !NewUi::pendingClick || !NewUi::mouseDown || NewUi::clickConsumed) {
+                return;
+            }
+            ensureDragGhostRegistered();
+            toolDrag.reset();
+            toolDrag.pending = true;
+            toolDrag.vertical = vertical;
+            toolDrag.pressSerial = NewUi::pressSerial;
+            toolDrag.tool = tool;
+            toolDrag.source = source;
+            toolDrag.pressTime = ImGui::GetTime();
+            toolDrag.pressX = NewUi::mouseX;
+            toolDrag.pressY = NewUi::mouseY;
+            toolDrag.grabX = NewUi::mouseX - cx;
+            toolDrag.grabY = NewUi::mouseY - cy;
+            toolDrag.frame = NewUi::frameCounter;
+        }
+
+        void updateToolDrag(bool vertical, bool blocked) {
+            if (LyricsTools::dragDisabled()) {
+                if (toolDrag.pending || toolDrag.active) {
+                    cancelDragWithOverflow();
+                }
+                return;
+            }
+            if ((toolDrag.pending || toolDrag.active) && toolDrag.vertical != vertical) {
+                cancelDragWithOverflow();
+                return;
+            }
+            if (toolDrag.pending && !toolDrag.active) {
+                if (toolDrag.pressSerial != NewUi::pressSerial || blocked || ImGui::GetIO().AppFocusLost ||
+                    !ImGui::IsMousePosValid() || !NewUi::mouseDown || !LyricsPage::isOpen() ||
+                    Player::current() == nullptr) {
+                    toolDrag.reset();
+                    return;
+                }
+                double elapsed = ImGui::GetTime() - toolDrag.pressTime;
+                float dist = std::hypot(NewUi::mouseX - toolDrag.pressX, NewUi::mouseY - toolDrag.pressY);
+                if (elapsed < DRAG_HOLD_TIME) {
+                    if (dist > DRAG_SLOP_BEFORE_HOLD) {
+                        toolDrag.reset();
+                    } else {
+                        UiState::keepAnimating();
+                    }
+                    return;
+                }
+                UiState::keepAnimating();
+                if (dist >= DRAG_START_DIST) {
+                    toolDrag.active = true;
+                    toolDrag.targetZone = toolDrag.source;
+                    toolDrag.hoverFoldSince = -1.0;
+                    toolDrag.frame = NewUi::frameCounter;
+                    NewUi::cancelClick();
+                    volume.close();
+                    if (EqualizerDialog::isOpen()) {
+                        UiOverlays::closeAll();
+                    }
+                    NewUi::closeMenu();
+                    UiSound::request(UiSound::PRESS);
+                }
+                return;
+            }
+            if (!toolDrag.active) {
+                return;
+            }
+            if (NewUi::takeEscape() || ImGui::GetIO().AppFocusLost || !ImGui::IsMousePosValid() ||
+                !LyricsPage::isOpen() || Player::current() == nullptr) {
+                cancelDragWithOverflow();
+                return;
+            }
+            toolDrag.frame = NewUi::frameCounter;
+            NewUi::rightClick = false;
+            UiState::keepLive();
+            UiCursor::hand();
+        }
+
+        bool toolHoldReady(Tool tool, DragZone source, bool vertical) {
+            return toolDrag.pending && !toolDrag.active && toolDrag.tool == tool && toolDrag.source == source &&
+                    toolDrag.vertical == vertical && ImGui::GetTime() - toolDrag.pressTime >= DRAG_HOLD_TIME;
+        }
 
         uint32_t white(float alpha) {
             int a = (int) std::lround(std::clamp(alpha, 0.0f, 1.0f) * 255.0f);
@@ -395,12 +585,24 @@ namespace LyricsRail {
 
         OverflowLayer overflowLayer;
 
-        void toggleOverflow() {
-            if (overflowOpened) {
-                closeOverflow();
+        void paintDragGhost() {
+            if (!toolDrag.active || toolDrag.frame != NewUi::frameCounter || !LyricsPage::isOpen() ||
+                Player::current() == nullptr) {
                 return;
             }
-            if (ImGui::GetTime() - overflowClosedAt < OVERFLOW_REOPEN_DELAY) {
+            constexpr float SIZE = 36.0f;
+            float cx = NewUi::mouseX - toolDrag.grabX;
+            float cy = NewUi::mouseY - toolDrag.grabY;
+            float x = cx - SIZE * 0.5f;
+            float y = cy - SIZE * 0.5f;
+            UiRender::shadow(x, y, SIZE, SIZE, 9.0f, 12.0f, 4.0f, UiRender::color(0, 0, 0, 100));
+            UiWidgets::glassPanel(x, y, SIZE, SIZE, 9.0f);
+            UiRender::outline(x, y, SIZE, SIZE, 9.0f, white(0.32f));
+            SvgIcon::draw(toolShape(toolDrag.tool), cx, cy, 17.0f, white(0.96f));
+        }
+
+        void openOverflow() {
+            if (overflowOpened) {
                 return;
             }
             volume.close();
@@ -412,14 +614,31 @@ namespace LyricsRail {
             overflowOpened = true;
         }
 
+        void toggleOverflow() {
+            if (overflowOpened) {
+                closeOverflow();
+                return;
+            }
+            if (ImGui::GetTime() - overflowClosedAt < OVERFLOW_REOPEN_DELAY) {
+                return;
+            }
+            openOverflow();
+        }
+
         void drawOverflowCell(Tool tool, float cellX, float cellY, bool blocked) {
             std::string id = "lyrics#overflow#" + std::to_string((int) tool);
             bool hovered = !blocked && NewUi::hit(cellX, cellY, OVERFLOW_CELL, OVERFLOW_CELL);
+            if (!blocked) {
+                beginDragCandidate(tool, DragZone::Fold, overflowVertical, cellX + OVERFLOW_CELL * 0.5f,
+                                   cellY + OVERFLOW_CELL * 0.5f, false);
+            }
             bool clicked = !blocked && NewUi::click(cellX, cellY, OVERFLOW_CELL, OVERFLOW_CELL);
             float lit = UiState::motion(id + "#hover", hovered ? 1.0f : 0.0f, 20.0f);
             bool active = toolActive(tool);
-            if (active) {
-                UiRender::roundRect(cellX, cellY, OVERFLOW_CELL, OVERFLOW_CELL, OVERFLOW_CELL_RADIUS, white(0.14f));
+            bool ready = toolHoldReady(tool, DragZone::Fold, overflowVertical);
+            if (active || ready) {
+                UiRender::roundRect(cellX, cellY, OVERFLOW_CELL, OVERFLOW_CELL, OVERFLOW_CELL_RADIUS,
+                                    white(ready ? 0.22f : 0.14f));
             }
             if (lit > 0.01f) {
                 UiRender::roundRect(cellX, cellY, OVERFLOW_CELL, OVERFLOW_CELL, OVERFLOW_CELL_RADIUS,
@@ -478,20 +697,30 @@ namespace LyricsRail {
         }
 
         void paintOverflow() {
-            if (overflowOpened && (overflowItems.empty() || overflowFrame != NewUi::frameCounter ||
+            bool draggingHere = toolDrag.active && overflowOpened;
+            if (overflowOpened && ((!draggingHere && overflowItems.empty()) || overflowFrame != NewUi::frameCounter ||
                                    !LyricsPage::isOpen() || Player::current() == nullptr)) {
                 closeOverflow();
                 return;
             }
+            std::vector<Tool> displayItems = overflowItems;
+            if (draggingHere) {
+                displayItems = withoutTool(displayItems, toolDrag.tool);
+                if (toolDrag.targetZone == DragZone::Fold) {
+                    int idx = std::clamp(toolDrag.targetIndex, 0, (int) displayItems.size());
+                    displayItems.insert(displayItems.begin() + idx, toolDrag.tool);
+                }
+            }
             float open = UiState::motionFrom("lyrics#overflow#open", overflowOpened ? 1.0f : 0.0f, 16.0f, 0.0f);
-            if (open < 0.002f || overflowItems.empty()) {
+            if (open < 0.002f || (displayItems.empty() && !draggingHere)) {
                 return;
             }
             float eased = 1.0f - (float) std::pow(1.0f - open, 3.0);
             float slideOffset = (1.0f - eased) * 8.0f;
-            int n = (int) overflowItems.size();
-            int cols = overflowVertical ? (n <= 4 ? 1 : 2) : (n <= 4 ? n : std::min(4, (n + 1) / 2));
-            int rows = (n + cols - 1) / cols;
+            int n = (int) displayItems.size();
+            int slots = std::max(1, n);
+            int cols = overflowVertical ? (slots <= 4 ? 1 : 2) : (slots <= 4 ? slots : std::min(4, (slots + 1) / 2));
+            int rows = (slots + cols - 1) / cols;
             overflowRectW = OVERFLOW_PAD * 2.0f + cols * OVERFLOW_CELL + (cols - 1) * OVERFLOW_GAP;
             overflowRectH = OVERFLOW_PAD * 2.0f + rows * OVERFLOW_CELL + (rows - 1) * OVERFLOW_GAP;
             float winW = MainWindow::width();
@@ -513,29 +742,49 @@ namespace LyricsRail {
             UiWidgets::glassPanel(overflowRectX, overflowRectY, overflowRectW, overflowRectH, Page::CARD_RADIUS);
             if (overflowOpened) {
                 NewUi::markOverlayUnion(overflowRectX, overflowRectY, overflowRectW, overflowRectH);
-                if (NewUi::rightClick && NewUi::rawHit(overflowRectX, overflowRectY, overflowRectW, overflowRectH)) {
+                if (!toolDrag.active && NewUi::rightClick &&
+                    NewUi::rawHit(overflowRectX, overflowRectY, overflowRectW, overflowRectH)) {
                     openCustomizeMenu();
                     UiRender::alphaMul = saved;
                     return;
                 }
             }
             overflowVolumeCell = {};
-            bool blocked = !overflowOpened;
+            bool blocked = !overflowOpened || toolDrag.active;
+            if (n == 0 && draggingHere) {
+                float cellX = overflowRectX + OVERFLOW_PAD;
+                float cellY = overflowRectY + OVERFLOW_PAD;
+                UiRender::roundRect(cellX, cellY, OVERFLOW_CELL, OVERFLOW_CELL, OVERFLOW_CELL_RADIUS, white(0.12f));
+                UiRender::outline(cellX, cellY, OVERFLOW_CELL, OVERFLOW_CELL, OVERFLOW_CELL_RADIUS, white(0.28f));
+            }
             for (int i = 0; i < n; i++) {
+                Tool tool = displayItems[(size_t) i];
                 int r = i / cols;
                 int c = i % cols;
-                float cellX = overflowRectX + OVERFLOW_PAD + c * (OVERFLOW_CELL + OVERFLOW_GAP);
-                float cellY = overflowRectY + OVERFLOW_PAD + r * (OVERFLOW_CELL + OVERFLOW_GAP);
-                drawOverflowCell(overflowItems[(size_t) i], cellX, cellY, blocked);
+                float targetX = OVERFLOW_PAD + c * (OVERFLOW_CELL + OVERFLOW_GAP);
+                float targetY = OVERFLOW_PAD + r * (OVERFLOW_CELL + OVERFLOW_GAP);
+                float cellX = overflowRectX + UiState::motionFrom(ovOffsetKey(tool, false), targetX, 22.0f, targetX);
+                float cellY = overflowRectY + UiState::motionFrom(ovOffsetKey(tool, true), targetY, 22.0f, targetY);
+                if (draggingHere && tool == toolDrag.tool) {
+                    UiRender::roundRect(cellX, cellY, OVERFLOW_CELL, OVERFLOW_CELL, OVERFLOW_CELL_RADIUS, white(0.16f));
+                    UiRender::outline(cellX, cellY, OVERFLOW_CELL, OVERFLOW_CELL, OVERFLOW_CELL_RADIUS, white(0.32f));
+                    continue;
+                }
+                drawOverflowCell(tool, cellX, cellY, blocked);
             }
             overflowVolumeScrolled = false;
             UiRender::alphaMul = saved;
         }
 
-        void drawToggleButton(float x, float y, bool vertical, const std::vector<Tool>& folded, bool blocked) {
-            bool hovered = !blocked && NewUi::hit(x, y, BUTTON_SIZE, BUTTON_SIZE);
-            float lit = UiState::motion("lyrics#overflow#hover", hovered ? 1.0f : 0.0f, 18.0f);
-            bool active = overflowOpened || overflowSubmenuOpen(folded);
+        void drawToggleButton(float x, float y, bool vertical, const std::vector<Tool>& folded, bool blocked,
+                              bool dragging, bool foldDropTarget) {
+            if (dragging) {
+                UiRender::roundRect(x, y, BUTTON_SIZE, BUTTON_SIZE, 8.0f, white(foldDropTarget ? 0.22f : 0.08f));
+                UiRender::outline(x, y, BUTTON_SIZE, BUTTON_SIZE, 8.0f, white(foldDropTarget ? 0.5f : 0.18f));
+            }
+            bool hovered = !blocked && !dragging && NewUi::hit(x, y, BUTTON_SIZE, BUTTON_SIZE);
+            float lit = UiState::motion("lyrics#overflow#hover", hovered || foldDropTarget ? 1.0f : 0.0f, 18.0f);
+            bool active = overflowOpened || overflowSubmenuOpen(folded) || foldDropTarget;
             float base = active ? 0.92f : 0.52f;
             uint32_t color = white(base + (1.0f - base) * 0.65f * lit);
             if (vertical) {
@@ -544,20 +793,51 @@ namespace LyricsRail {
                 float flip = UiState::motion("lyrics#overflow#flip", overflowOpened ? 1.0f : 0.0f, 16.0f);
                 SvgIcon::chevronFlip(flip, x + BUTTON_SIZE * 0.5f, y + BUTTON_SIZE * 0.5f, 17.0f, color);
             }
-            if (hovered) {
+            if (foldDropTarget) {
+                Page::tooltip("松手折叠", x, y, BUTTON_SIZE, BUTTON_SIZE);
+            } else if (hovered) {
                 UiCursor::hand();
                 Page::tooltip(overflowOpened ? "收起" : "更多功能", x, y, BUTTON_SIZE, BUTTON_SIZE);
             }
-            if (!blocked && NewUi::click(x, y, BUTTON_SIZE, BUTTON_SIZE)) {
+            if (!blocked && !dragging && NewUi::click(x, y, BUTTON_SIZE, BUTTON_SIZE)) {
                 UiSound::request(UiSound::TICK);
                 toggleOverflow();
             }
+        }
+
+        void commitDrop(Tool dragged, DragZone targetZone, int targetIndex, const std::vector<Tool>& inlineRem,
+                        const std::vector<Tool>& foldedRem) {
+            if (targetZone == DragZone::Inline) {
+                if (inlineRem.empty()) {
+                    LyricsTools::place(dragged, Place::Rail);
+                } else if (targetIndex >= (int) inlineRem.size()) {
+                    LyricsTools::reorder(dragged, Place::Rail, inlineRem.back(), true);
+                } else {
+                    LyricsTools::reorder(dragged, Place::Rail, inlineRem[(size_t) targetIndex], false);
+                }
+            } else if (targetZone == DragZone::Fold) {
+                if (foldedRem.empty()) {
+                    LyricsTools::place(dragged, Place::Fold);
+                } else if (targetIndex >= (int) foldedRem.size()) {
+                    LyricsTools::reorder(dragged, Place::Fold, foldedRem.back(), true);
+                } else {
+                    LyricsTools::reorder(dragged, Place::Fold, foldedRem[(size_t) targetIndex], false);
+                }
+            }
+            bool closeAfter = toolDrag.autoOpenedOverflow;
+            toolDrag.reset();
+            if (closeAfter) {
+                closeOverflow();
+            }
+            UiSound::request(UiSound::RELEASE);
         }
     }
 
     VerticalLayout layoutVertical(float x, float top, float bottom) {
         VerticalLayout layout;
         layout.x = x;
+        layout.top = top;
+        layout.bottom = bottom;
         float avail = std::max(0.0f, bottom - top);
         std::vector<Tool> visible;
         partition(avail, visible, layout.folded);
@@ -576,7 +856,8 @@ namespace LyricsRail {
             }
             cursorY -= BUTTON_SIZE + TOGGLE_GAP;
         }
-        if (!layout.folded.empty()) {
+        bool forceToggle = toolDrag.active && toolDrag.vertical;
+        if (!layout.folded.empty() || forceToggle) {
             layout.hasToggle = true;
             layout.toggleY = cursorY;
             if (!layout.hasVolumePanel && containsTool(layout.folded, Tool::Volume)) {
@@ -592,6 +873,9 @@ namespace LyricsRail {
     }
 
     bool coversVertical(const VerticalLayout& layout) {
+        if (toolDrag.active && toolDrag.vertical) {
+            return true;
+        }
         for (const VerticalSlot& slot : layout.visible) {
             if (NewUi::rawHit(layout.x, slot.y, BUTTON_SIZE, BUTTON_SIZE)) {
                 return true;
@@ -605,7 +889,7 @@ namespace LyricsRail {
     }
 
     void handleVerticalRightClick(const VerticalLayout& layout, bool blocked) {
-        if (blocked || !NewUi::rightClick) {
+        if (blocked || (toolDrag.active && toolDrag.vertical) || !NewUi::rightClick) {
             return;
         }
         for (const VerticalSlot& slot : layout.visible) {
@@ -621,74 +905,285 @@ namespace LyricsRail {
 
     void drawVertical(const VerticalLayout& layout, bool blocked, bool allowPopups) {
         if (allowPopups) {
+            updateToolDrag(true, blocked || volume.dragging);
+        }
+        float avail = std::max(0.0f, layout.bottom - layout.top);
+        std::vector<Tool> visible;
+        std::vector<Tool> folded;
+        partition(avail, visible, folded);
+        auto inlineYs = [&](const std::vector<Tool>& items) {
+            std::vector<float> ys(items.size(), layout.bottom - BUTTON_SIZE);
+            float cursorY = layout.bottom - BUTTON_SIZE;
+            for (int i = (int) items.size() - 1; i >= 0; i--) {
+                ys[(size_t) i] = cursorY;
+                cursorY -= BUTTON_SIZE + TOGGLE_GAP;
+            }
+            return ys;
+        };
+
+        bool committed = false;
+        std::vector<Tool> visibleRem = visible;
+        std::vector<Tool> foldedRem = folded;
+        if (allowPopups && toolDrag.active && toolDrag.vertical) {
+            visibleRem = withoutTool(visible, toolDrag.tool);
+            foldedRem = withoutTool(folded, toolDrag.tool);
+            std::vector<float> remYs = inlineYs(visibleRem);
+            float baseToggleY =
+                    visibleRem.empty() ? layout.bottom - BUTTON_SIZE : remYs.front() - (BUTTON_SIZE + TOGGLE_GAP);
+            if (overOverflowBox()) {
+                toolDrag.targetZone = DragZone::Fold;
+                toolDrag.targetIndex = overflowDropIndex((int) foldedRem.size());
+                toolDrag.hoverFoldSince = -1.0;
+            } else {
+                bool foldZone = false;
+                if (visibleRem.empty()) {
+                    if (toolDrag.source == DragZone::Fold) {
+                        bool inInlineZone = NewUi::mouseX >= layout.x - 28.0f &&
+                                NewUi::mouseY >= layout.top - 10.0f && NewUi::mouseY <= layout.bottom + 10.0f;
+                        foldZone = !inInlineZone;
+                    } else {
+                        foldZone = NewUi::mouseY <= baseToggleY + BUTTON_SIZE * 0.5f + 8.0f;
+                    }
+                } else {
+                    float foldSplitY = (baseToggleY + BUTTON_SIZE + remYs.front()) * 0.5f;
+                    foldZone = NewUi::mouseY <= foldSplitY;
+                }
+                if (foldZone) {
+                    toolDrag.targetZone = DragZone::Fold;
+                    toolDrag.targetIndex = (int) foldedRem.size();
+                    if (!overflowOpened && !foldedRem.empty()) {
+                        double now = ImGui::GetTime();
+                        if (toolDrag.hoverFoldSince < 0.0) {
+                            toolDrag.hoverFoldSince = now;
+                        } else if (now - toolDrag.hoverFoldSince >= FOLD_HOVER_OPEN_DELAY) {
+                            overflowVertical = true;
+                            overflowAnchorX = layout.x - VOLUME_GAP;
+                            overflowAnchorY = baseToggleY;
+                            overflowItems = folded;
+                            overflowFrame = NewUi::frameCounter;
+                            openOverflow();
+                            toolDrag.autoOpenedOverflow = true;
+                        }
+                    }
+                } else {
+                    toolDrag.targetZone = DragZone::Inline;
+                    toolDrag.hoverFoldSince = -1.0;
+                    int idx = 0;
+                    for (float slotY : remYs) {
+                        if (slotY + BUTTON_SIZE * 0.5f < NewUi::mouseY) {
+                            idx++;
+                        }
+                    }
+                    toolDrag.targetIndex = idx;
+                }
+            }
+            if (!NewUi::mouseDown) {
+                Tool dragged = toolDrag.tool;
+                DragZone zone = toolDrag.targetZone;
+                float dropY = NewUi::mouseY - toolDrag.grabY - BUTTON_SIZE * 0.5f;
+                commitDrop(dragged, zone, toolDrag.targetIndex, visibleRem, foldedRem);
+                if (zone == DragZone::Inline) {
+                    UiState::put(vOffsetKey(dragged), layout.bottom - dropY);
+                }
+                partition(avail, visible, folded);
+                committed = true;
+            }
+        }
+
+        bool dragging = allowPopups && toolDrag.active && toolDrag.vertical && !committed;
+        std::vector<Tool> previewInline = visible;
+        if (dragging) {
+            previewInline = visibleRem;
+            if (toolDrag.targetZone == DragZone::Inline) {
+                int idx = std::clamp(toolDrag.targetIndex, 0, (int) previewInline.size());
+                previewInline.insert(previewInline.begin() + idx, toolDrag.tool);
+            }
+        }
+        std::vector<float> targetYs = inlineYs(previewInline);
+        bool hasToggle = dragging || !folded.empty();
+        float toggleTargetY = previewInline.empty() ? layout.bottom - BUTTON_SIZE
+                                                    : targetYs.front() - (BUTTON_SIZE + TOGGLE_GAP);
+        float toggleTargetOff = layout.bottom - toggleTargetY;
+        float toggleY = layout.bottom - UiState::motionFrom("lyrics#railVOff#toggle", toggleTargetOff, 22.0f, toggleTargetOff);
+        const std::vector<Tool>& toggleItems = dragging ? foldedRem : folded;
+
+        if (allowPopups) {
             if (overflowOpened && !overflowVertical) {
                 closeOverflow();
             }
-            if (layout.hasVolumePanel) {
-                bool overVol =
-                        layout.volumeInline && NewUi::rawHit(layout.volumeButtonX, layout.volumeButtonY, BUTTON_SIZE, BUTTON_SIZE);
-                volumePanel(layout.volumePanelX, layout.volumePanelY, overVol, blocked);
+            bool hasVol = false;
+            bool volInline = false;
+            float volY = 0.0f;
+            for (size_t i = 0; i < previewInline.size(); i++) {
+                if (previewInline[i] == Tool::Volume && !(dragging && toolDrag.tool == Tool::Volume)) {
+                    hasVol = true;
+                    volInline = true;
+                    volY = layout.bottom - UiState::motionFrom(vOffsetKey(Tool::Volume),
+                                                               layout.bottom - targetYs[i], 22.0f,
+                                                               layout.bottom - targetYs[i]);
+                    break;
+                }
+            }
+            if (!hasVol && hasToggle && containsTool(toggleItems, Tool::Volume)) {
+                hasVol = true;
+                volInline = false;
+                volY = toggleY;
+            }
+            if (hasVol && !dragging) {
+                bool overVol = volInline && NewUi::rawHit(layout.x, volY, BUTTON_SIZE, BUTTON_SIZE);
+                volumePanel(layout.x - VOLUME_GAP - VOLUME_W, volY, overVol, blocked);
             } else {
                 volume.close();
             }
-            if (layout.hasToggle) {
+            if (hasToggle) {
                 overflowVertical = true;
                 overflowAnchorX = layout.x - VOLUME_GAP;
-                overflowAnchorY = layout.toggleY;
+                overflowAnchorY = toggleY;
                 overflowSubMenuRight = layout.x - VOLUME_GAP;
-                overflowSubMenuBottom = layout.toggleY + BUTTON_SIZE;
-                overflowItems = layout.folded;
+                overflowSubMenuBottom = toggleY + BUTTON_SIZE;
+                overflowItems = dragging ? folded : toggleItems;
                 overflowFrame = NewUi::frameCounter;
-            } else if (!overflowVertical || !layout.hasToggle) {
+            } else {
                 overflowItems.clear();
                 closeOverflow();
             }
         }
-        blocked = blocked || volume.dragging;
-        for (const VerticalSlot& slot : layout.visible) {
-            drawInlineTool(slot.tool, layout.x, slot.y, layout.x - VOLUME_GAP, slot.y + BUTTON_SIZE, blocked);
+        bool innerBlocked = blocked || volume.dragging || dragging;
+        for (int i = (int) previewInline.size() - 1; i >= 0; i--) {
+            Tool tool = previewInline[(size_t) i];
+            float targetOff = layout.bottom - targetYs[(size_t) i];
+            float slotY = layout.bottom - UiState::motionFrom(vOffsetKey(tool), targetOff, 22.0f, targetOff);
+            if (dragging && tool == toolDrag.tool) {
+                UiRender::roundRect(layout.x, slotY, BUTTON_SIZE, BUTTON_SIZE, 8.0f, white(0.14f));
+                UiRender::outline(layout.x, slotY, BUTTON_SIZE, BUTTON_SIZE, 8.0f, white(0.32f));
+                continue;
+            }
+            if (toolHoldReady(tool, DragZone::Inline, true)) {
+                UiRender::roundRect(layout.x, slotY, BUTTON_SIZE, BUTTON_SIZE, 8.0f, white(0.14f));
+            }
+            if (allowPopups && !dragging) {
+                beginDragCandidate(tool, DragZone::Inline, true, layout.x + BUTTON_SIZE * 0.5f,
+                                   slotY + BUTTON_SIZE * 0.5f, blocked || volume.dragging);
+            }
+            drawInlineTool(tool, layout.x, slotY, layout.x - VOLUME_GAP, slotY + BUTTON_SIZE, innerBlocked);
         }
-        if (layout.hasToggle) {
-            drawToggleButton(layout.x, layout.toggleY, true, layout.folded, blocked);
+        if (hasToggle) {
+            bool foldDropTarget = dragging && toolDrag.targetZone == DragZone::Fold && !overOverflowBox();
+            drawToggleButton(layout.x, toggleY, true, toggleItems, blocked || volume.dragging, dragging,
+                             foldDropTarget);
         }
     }
 
     float drawHorizontal(float minLeft, float right, float cy, float timeX, bool blocked, bool allowPopups) {
+        if (allowPopups) {
+            updateToolDrag(false, blocked || volume.dragging);
+        }
         float y = cy - BUTTON_SIZE * 0.5f;
         float avail = std::max(0.0f, right - minLeft);
         std::vector<Tool> visible;
         std::vector<Tool> folded;
         partition(avail, visible, folded);
-        struct HorizontalSlot {
-            Tool tool;
-            float x;
-        };
-        std::vector<HorizontalSlot> slots;
-        slots.reserve(visible.size());
-        float cursorX = right - BUTTON_SIZE;
-        bool hasVolumePanel = false;
-        bool volumeInline = false;
-        float volX = 0.0f;
-        for (int i = (int) visible.size() - 1; i >= 0; i--) {
-            Tool tool = visible[(size_t) i];
-            slots.push_back({tool, cursorX});
-            if (tool == Tool::Volume) {
-                hasVolumePanel = true;
-                volumeInline = true;
-                volX = cursorX;
+        auto inlineXs = [&](const std::vector<Tool>& items) {
+            std::vector<float> xs(items.size(), right - BUTTON_SIZE);
+            float cursorX = right - BUTTON_SIZE;
+            for (int i = (int) items.size() - 1; i >= 0; i--) {
+                xs[(size_t) i] = cursorX;
+                cursorX -= BUTTON_SIZE + TOGGLE_GAP;
             }
-            cursorX -= BUTTON_SIZE + TOGGLE_GAP;
+            return xs;
+        };
+
+        bool committed = false;
+        std::vector<Tool> visibleRem = visible;
+        std::vector<Tool> foldedRem = folded;
+        if (allowPopups && toolDrag.active && !toolDrag.vertical) {
+            visibleRem = withoutTool(visible, toolDrag.tool);
+            foldedRem = withoutTool(folded, toolDrag.tool);
+            std::vector<float> remXs = inlineXs(visibleRem);
+            float baseToggleX =
+                    visibleRem.empty() ? right - BUTTON_SIZE : remXs.front() - (BUTTON_SIZE + TOGGLE_GAP);
+            if (overOverflowBox()) {
+                toolDrag.targetZone = DragZone::Fold;
+                toolDrag.targetIndex = overflowDropIndex((int) foldedRem.size());
+                toolDrag.hoverFoldSince = -1.0;
+            } else {
+                bool foldZone = false;
+                if (visibleRem.empty()) {
+                    if (toolDrag.source == DragZone::Fold) {
+                        bool inInlineZone = NewUi::mouseY >= y - 16.0f && NewUi::mouseX >= minLeft - 20.0f &&
+                                NewUi::mouseX <= right + 20.0f;
+                        foldZone = !inInlineZone;
+                    } else {
+                        foldZone = NewUi::mouseX <= baseToggleX + BUTTON_SIZE * 0.5f + 8.0f;
+                    }
+                } else {
+                    float foldSplitX = (baseToggleX + BUTTON_SIZE + remXs.front()) * 0.5f;
+                    foldZone = NewUi::mouseX <= foldSplitX;
+                }
+                if (foldZone) {
+                    toolDrag.targetZone = DragZone::Fold;
+                    toolDrag.targetIndex = (int) foldedRem.size();
+                    if (!overflowOpened && !foldedRem.empty()) {
+                        double now = ImGui::GetTime();
+                        if (toolDrag.hoverFoldSince < 0.0) {
+                            toolDrag.hoverFoldSince = now;
+                        } else if (now - toolDrag.hoverFoldSince >= FOLD_HOVER_OPEN_DELAY) {
+                            overflowVertical = false;
+                            overflowAnchorX = baseToggleX + BUTTON_SIZE * 0.5f;
+                            overflowAnchorY = y - 6.0f;
+                            overflowItems = folded;
+                            overflowFrame = NewUi::frameCounter;
+                            openOverflow();
+                            toolDrag.autoOpenedOverflow = true;
+                        }
+                    }
+                } else {
+                    toolDrag.targetZone = DragZone::Inline;
+                    toolDrag.hoverFoldSince = -1.0;
+                    int idx = 0;
+                    for (float slotX : remXs) {
+                        if (slotX + BUTTON_SIZE * 0.5f < NewUi::mouseX) {
+                            idx++;
+                        }
+                    }
+                    toolDrag.targetIndex = idx;
+                }
+            }
+            if (!NewUi::mouseDown) {
+                Tool dragged = toolDrag.tool;
+                DragZone zone = toolDrag.targetZone;
+                float dropX = NewUi::mouseX - toolDrag.grabX - BUTTON_SIZE * 0.5f;
+                commitDrop(dragged, zone, toolDrag.targetIndex, visibleRem, foldedRem);
+                if (zone == DragZone::Inline) {
+                    UiState::put(hOffsetKey(dragged), right - dropX);
+                }
+                partition(avail, visible, folded);
+                committed = true;
+            }
         }
-        bool hasToggle = !folded.empty();
-        float toggleX = cursorX;
-        if (hasToggle && !hasVolumePanel && containsTool(folded, Tool::Volume)) {
-            hasVolumePanel = true;
-            volumeInline = false;
-            volX = toggleX;
+
+        bool dragging = allowPopups && toolDrag.active && !toolDrag.vertical && !committed;
+        std::vector<Tool> previewInline = visible;
+        if (dragging) {
+            previewInline = visibleRem;
+            if (toolDrag.targetZone == DragZone::Inline) {
+                int idx = std::clamp(toolDrag.targetIndex, 0, (int) previewInline.size());
+                previewInline.insert(previewInline.begin() + idx, toolDrag.tool);
+            }
         }
-        if (!blocked && NewUi::rightClick) {
-            for (const HorizontalSlot& slot : slots) {
-                if (NewUi::hit(slot.x, y, BUTTON_SIZE, BUTTON_SIZE)) {
+        std::vector<float> targetXs = inlineXs(previewInline);
+        bool hasToggle = dragging || !folded.empty();
+        float toggleTargetX = previewInline.empty() ? right - BUTTON_SIZE
+                                                    : targetXs.front() - (BUTTON_SIZE + TOGGLE_GAP);
+        float toggleTargetOff = right - toggleTargetX;
+        float toggleX = right - UiState::motionFrom("lyrics#railHOff#toggle", toggleTargetOff, 22.0f, toggleTargetOff);
+        const std::vector<Tool>& toggleItems = dragging ? foldedRem : folded;
+
+        if (!blocked && !dragging && NewUi::rightClick) {
+            for (size_t i = 0; i < previewInline.size(); i++) {
+                float slotX = right - UiState::motionFrom(hOffsetKey(previewInline[i]), right - targetXs[i], 22.0f,
+                                                          right - targetXs[i]);
+                if (NewUi::hit(slotX, y, BUTTON_SIZE, BUTTON_SIZE)) {
                     openCustomizeMenu();
                     break;
                 }
@@ -701,7 +1196,24 @@ namespace LyricsRail {
             if (overflowOpened && overflowVertical) {
                 closeOverflow();
             }
-            if (hasVolumePanel) {
+            bool hasVolumePanel = false;
+            bool volumeInline = false;
+            float volX = 0.0f;
+            for (size_t i = 0; i < previewInline.size(); i++) {
+                if (previewInline[i] == Tool::Volume && !(dragging && toolDrag.tool == Tool::Volume)) {
+                    hasVolumePanel = true;
+                    volumeInline = true;
+                    volX = right - UiState::motionFrom(hOffsetKey(Tool::Volume), right - targetXs[i], 22.0f,
+                                                       right - targetXs[i]);
+                    break;
+                }
+            }
+            if (!hasVolumePanel && hasToggle && containsTool(toggleItems, Tool::Volume)) {
+                hasVolumePanel = true;
+                volumeInline = false;
+                volX = toggleX;
+            }
+            if (hasVolumePanel && !dragging) {
                 float panelX = std::min(volX + BUTTON_SIZE, timeX - VOLUME_GAP) - VOLUME_W;
                 float panelY = y - BUTTON_SIZE - 4.0f;
                 bool overVol = volumeInline && NewUi::rawHit(volX, y, BUTTON_SIZE, BUTTON_SIZE);
@@ -715,27 +1227,44 @@ namespace LyricsRail {
                 overflowAnchorY = y - 6.0f;
                 overflowSubMenuRight = toggleX + BUTTON_SIZE;
                 overflowSubMenuBottom = y - 6.0f;
-                overflowItems = folded;
+                overflowItems = dragging ? folded : toggleItems;
                 overflowFrame = NewUi::frameCounter;
             } else {
                 overflowItems.clear();
                 closeOverflow();
             }
         }
-        blocked = blocked || volume.dragging;
-        for (const HorizontalSlot& slot : slots) {
-            drawInlineTool(slot.tool, slot.x, y, slot.x + BUTTON_SIZE, y - 6.0f, blocked);
+        bool innerBlocked = blocked || volume.dragging || dragging;
+        float leftmost = right;
+        for (int i = (int) previewInline.size() - 1; i >= 0; i--) {
+            Tool tool = previewInline[(size_t) i];
+            float targetOff = right - targetXs[(size_t) i];
+            float slotX = right - UiState::motionFrom(hOffsetKey(tool), targetOff, 22.0f, targetOff);
+            leftmost = std::min(leftmost, slotX);
+            if (dragging && tool == toolDrag.tool) {
+                UiRender::roundRect(slotX, y, BUTTON_SIZE, BUTTON_SIZE, 8.0f, white(0.14f));
+                UiRender::outline(slotX, y, BUTTON_SIZE, BUTTON_SIZE, 8.0f, white(0.32f));
+                continue;
+            }
+            if (toolHoldReady(tool, DragZone::Inline, false)) {
+                UiRender::roundRect(slotX, y, BUTTON_SIZE, BUTTON_SIZE, 8.0f, white(0.14f));
+            }
+            if (allowPopups && !dragging) {
+                beginDragCandidate(tool, DragZone::Inline, false, slotX + BUTTON_SIZE * 0.5f,
+                                   y + BUTTON_SIZE * 0.5f, blocked || volume.dragging);
+            }
+            drawInlineTool(tool, slotX, y, slotX + BUTTON_SIZE, y - 6.0f, innerBlocked);
         }
         if (hasToggle) {
-            drawToggleButton(toggleX, y, false, folded, blocked);
-        }
-        if (hasToggle) {
+            bool foldDropTarget = dragging && toolDrag.targetZone == DragZone::Fold && !overOverflowBox();
+            drawToggleButton(toggleX, y, false, toggleItems, blocked || volume.dragging, dragging, foldDropTarget);
             return toggleX;
         }
-        if (!slots.empty()) {
-            return slots.back().x;
-        }
-        return right;
+        return leftmost;
+    }
+
+    bool dragging() {
+        return toolDrag.active;
     }
 
     void closeVolume() {
@@ -751,6 +1280,7 @@ namespace LyricsRail {
     }
 
     void reset() {
+        toolDrag.reset();
         closeVolume();
         closeOverflow();
         overflowItems.clear();

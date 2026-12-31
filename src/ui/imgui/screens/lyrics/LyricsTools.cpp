@@ -13,12 +13,14 @@ namespace LyricsTools {
 
     namespace {
         constexpr const char* KEY = "lyricsTools";
+        constexpr const char* DRAG_DISABLED_KEY = "lyricsToolsDisableDrag";
         constexpr const char* IDS[COUNT] = {"export", "motion", "desktopLyrics", "quality", "equalizer",
                                             "volume", "ruby",   "romanization",  "translation"};
         constexpr const char* PLACES[] = {"rail", "fold", "hidden"};
 
         std::vector<Entry> list;
         bool loaded = false;
+        int dragDisabledState = -1;
 
         std::vector<Entry> defaults() {
             std::vector<Entry> out;
@@ -123,10 +125,52 @@ namespace LyricsTools {
         save();
     }
 
+    void reorder(Tool tool, Place value, Tool anchor, bool after) {
+        entries();
+        auto from = locate(tool);
+        if (from == list.end()) {
+            return;
+        }
+        if (tool == anchor) {
+            if (from->place != value) {
+                from->place = value;
+                save();
+            }
+            return;
+        }
+        Entry moved = *from;
+        moved.place = value;
+        list.erase(from);
+        auto to = locate(anchor);
+        if (to == list.end()) {
+            list.push_back(moved);
+        } else {
+            list.insert(after ? to + 1 : to, moved);
+        }
+        save();
+    }
+
     void restore() {
         list = defaults();
         loaded = true;
         save();
+    }
+
+    bool dragDisabled() {
+        if (dragDisabledState < 0) {
+            dragDisabledState = Json::boolean(Config::data(), DRAG_DISABLED_KEY, false) ? 1 : 0;
+        }
+        return dragDisabledState == 1;
+    }
+
+    void setDragDisabled(bool value) {
+        dragDisabledState = value ? 1 : 0;
+        if (value) {
+            Config::data()[DRAG_DISABLED_KEY] = true;
+        } else {
+            Config::data().erase(DRAG_DISABLED_KEY);
+        }
+        Config::save();
     }
 
     bool supported(Tool tool) {

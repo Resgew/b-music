@@ -20,7 +20,10 @@ namespace PlayerTools {
     const std::vector<Entry>& entries();
     void place(Tool tool, Place value);
     void move(Tool tool, Tool target);
+    void reorder(Tool tool, Place value, Tool anchor, bool after);
     void restore();
+    bool dragDisabled();
+    void setDragDisabled(bool value);
     bool supported(Tool tool);
     const char* name(Tool tool);
     int shape(Tool tool);

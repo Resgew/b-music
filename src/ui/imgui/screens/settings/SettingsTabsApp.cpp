@@ -806,6 +806,11 @@ namespace SettingsScreen::detail {
                                      optionWords(*std::make_shared<ToolChoice>(), "顺序 显示 折叠 隐藏 tool bar"),
                                      playerToolsRow),
                              Row::toggle(
+                                     "settings#playerToolsDisableDrag", "禁用拖拽排序",
+                                     [] { return PlayerTools::dragDisabled(); },
+                                     [](bool on) { PlayerTools::setDragDisabled(on); },
+                                     "播放栏 按钮 拖拽 排序 锁定 禁用 drag reorder"),
+                             Row::toggle(
                                      "settings#barTint", "播放栏颜色跟随封面", [] { return PlayerBar::coverTint(); },
                                      [](bool on) { PlayerBar::setCoverTint(on); }, "颜色 封面 取色 tint cover"),
                              Row::action(
@@ -821,6 +826,11 @@ namespace SettingsScreen::detail {
                                      optionWords(*std::make_shared<LyricsToolChoice>(),
                                                  "正在播放页 播放页 歌词页 快捷 按钮 顺序 显示 折叠 隐藏 lyrics rail tool"),
                                      lyricsToolsRow),
+                             Row::toggle(
+                                     "settings#lyricsToolsDisableDrag", "禁用拖拽排序",
+                                     [] { return LyricsTools::dragDisabled(); },
+                                     [](bool on) { LyricsTools::setDragDisabled(on); },
+                                     "正在播放页 播放页 歌词页 快捷 按钮 拖拽 排序 锁定 禁用 drag reorder"),
                              Row::action(
                                      "settings#resetLyricsTools", "恢复默认快捷按钮", "恢复", Icon::REFRESH,
                                      [] { LyricsTools::restore(); },
