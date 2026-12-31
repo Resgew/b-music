@@ -220,9 +220,9 @@ namespace SettingsScreen {
             SECTION_THEMES,
             SECTION_APPEARANCE,
             SECTION_LAYOUT,
-            SECTION_OVERLAY,
+            SECTION_APP_MODE,
             SECTION_GENERAL,
-            SECTION_PRIVACY,
+            SECTION_ACCOUNT,
             SECTION_HOTKEYS,
             SECTION_ABOUT
         };
@@ -256,12 +256,12 @@ namespace SettingsScreen {
                      detail::appearanceGroups, {}, {}},
                     {SECTION_LAYOUT, "settings#layout", "布局", Icon::LAYERS, GROUP_INTERFACE, {}, {},
                      detail::layoutGroups, {}, detail::layoutBeforeRender},
-                    {SECTION_OVERLAY, "settings#overlay", "应用模式", Icon::MONITOR, GROUP_INTERFACE, {},
-                     "桌面歌词 迷你模式 浮窗 模式 desktop mini overlay", detail::overlayGroups, {}, {}},
+                    {SECTION_APP_MODE, "settings#appMode", "应用模式", Icon::MONITOR, GROUP_INTERFACE, {},
+                     "桌面歌词 迷你模式 浮窗 模式 desktop mini overlay", detail::appModeGroups, {}, {}},
                     {SECTION_GENERAL, "settings#general", "常规", Icon::SLIDERS, GROUP_SYSTEM, {},
                      "通用 常规 系统集成 网络 代理 线路 general network", detail::generalGroups, {}, {}},
-                    {SECTION_PRIVACY, "settings#privacy", "账号", Icon::USER, GROUP_SYSTEM, {},
-                     "隐私 账号 在线服务 听歌记录 签到 社区 privacy account", detail::privacyGroups, {}, {}},
+                    {SECTION_ACCOUNT, "settings#account", "账号", Icon::USER, GROUP_SYSTEM, {},
+                     "隐私 账号 在线服务 听歌记录 签到 社区 privacy account", detail::accountGroups, {}, {}},
                     {SECTION_HOTKEYS, "settings#hotkeys", "快捷键", Icon::KEYBOARD, GROUP_SYSTEM, {}, {},
                      detail::hotkeysGroups, {}, {}},
                     {SECTION_ABOUT,
@@ -449,13 +449,14 @@ namespace SettingsScreen {
                 if (item.page == nullptr) {
                     continue;
                 }
+                if (!matchesTerms(terms, item.label + " " + item.keywords + " " + item.page->title)) {
+                    continue;
+                }
                 std::string key = std::to_string(item.page->section) + "#" + (item.row ? "1#" : "0#") + item.label;
                 if (!seen.insert(key).second) {
                     continue;
                 }
-                if (matchesTerms(terms, item.label + " " + item.keywords + " " + item.page->title)) {
-                    out.push_back({item.page, item.label, item.row});
-                }
+                out.push_back({item.page, item.label, item.row});
             }
             std::stable_partition(out.begin(), out.end(),
                                   [&terms](const Hit& hit) { return matchesTerms(terms, hit.label); });
@@ -635,9 +636,9 @@ namespace SettingsScreen {
     }
 
     namespace detail {
-        void openPrivacy(const std::string& revealLabel) {
+        void openAccount(const std::string& revealLabel) {
             clearSearch();
-            sections.go(SECTION_PRIVACY);
+            sections.go(SECTION_ACCOUNT);
             if (!revealLabel.empty()) {
                 Page::reveal(revealLabel);
             }

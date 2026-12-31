@@ -649,14 +649,14 @@ namespace SettingsScreen::detail {
 
     void requestRevealTools() {
         revealTools = true;
-        openTools = true;
+        openTools = false;
         revealLyricsTools = false;
         openLyricsTools = false;
     }
 
     void requestRevealLyricsTools() {
         revealLyricsTools = true;
-        openLyricsTools = true;
+        openLyricsTools = false;
         revealTools = false;
         openTools = false;
     }
@@ -754,7 +754,7 @@ namespace SettingsScreen::detail {
                                      "settings#sounds", "界面音效", [] { return Appearance::uiSounds(); },
                                      [](bool on) { Appearance::setUiSounds(on); }, "音效 声音 提示音 sound ui"),
                              Row::link("settings#hideCommunityEntry", "隐藏社区功能",
-                                       [] { openPrivacy("隐藏社区功能"); }),
+                                       [] { openAccount("隐藏社区功能"); }),
                              Row::link("settings#systemFrameEntry", "使用系统窗口边框",
                                        [] { openGeneral("使用系统窗口边框"); }),
                      };
@@ -806,7 +806,7 @@ namespace SettingsScreen::detail {
                                      optionWords(*std::make_shared<ToolChoice>(), "顺序 显示 折叠 隐藏 tool bar"),
                                      playerToolsRow),
                              Row::toggle(
-                                     "settings#playerToolsDisableDrag", "禁用拖拽排序",
+                                     "settings#playerToolsDisableDrag", "禁用播放栏拖拽排序",
                                      [] { return PlayerTools::dragDisabled(); },
                                      [](bool on) { PlayerTools::setDragDisabled(on); },
                                      "播放栏 按钮 拖拽 排序 锁定 禁用 drag reorder"),
@@ -827,7 +827,7 @@ namespace SettingsScreen::detail {
                                                  "正在播放页 播放页 歌词页 快捷 按钮 顺序 显示 折叠 隐藏 lyrics rail tool"),
                                      lyricsToolsRow),
                              Row::toggle(
-                                     "settings#lyricsToolsDisableDrag", "禁用拖拽排序",
+                                     "settings#lyricsToolsDisableDrag", "禁用正在播放页拖拽排序",
                                      [] { return LyricsTools::dragDisabled(); },
                                      [](bool on) { LyricsTools::setDragDisabled(on); },
                                      "正在播放页 播放页 歌词页 快捷 按钮 拖拽 排序 锁定 禁用 drag reorder"),
@@ -852,24 +852,26 @@ namespace SettingsScreen::detail {
         std::string target;
         if (revealTools) {
             revealTools = false;
+            openTools = true;
             target = "layout.playerBar";
         } else if (revealLyricsTools) {
             revealLyricsTools = false;
+            openLyricsTools = true;
             target = "layout.lyricsPage";
         } else {
             return;
         }
         for (const auto& [id, offset] : offsets) {
             if (id == target) {
-                Page::scrollTo("settings#layout", offset);
+                Page::jumpTo("settings#layout", offset);
                 return;
             }
         }
     }
 
-    std::vector<Group> overlayGroups() {
+    std::vector<Group> appModeGroups() {
         return {
-                {"overlay.desktop", "桌面歌词",
+                {"appMode.desktop", "桌面歌词",
                  [] {
                      if (!DesktopLyrics::supported()) {
                          return std::vector<Row>{};
@@ -914,7 +916,7 @@ namespace SettingsScreen::detail {
                                      "显示 全屏 隐藏 desktop lyrics fullscreen hide"),
                      };
                  }},
-                {"overlay.mini", "迷你模式",
+                {"appMode.mini", "迷你模式",
                  [] {
                      return std::vector<Row>{
                              Row::select(
@@ -1012,9 +1014,9 @@ namespace SettingsScreen::detail {
         };
     }
 
-    std::vector<Group> privacyGroups() {
+    std::vector<Group> accountGroups() {
         return {
-                {"privacy.online", "在线服务",
+                {"account.online", "在线服务",
                  [] {
                      return std::vector<Row>{
                              Row::toggle(
@@ -1033,7 +1035,7 @@ namespace SettingsScreen::detail {
                                      "社区 隐藏 动态 私信 侧栏 绑定 社交 隐私 community hide"),
                      };
                  }},
-                {"privacy.history", "听歌记录",
+                {"account.history", "听歌记录",
                  [] {
                      return std::vector<Row>{
                              Row::toggle(

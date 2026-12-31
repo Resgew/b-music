@@ -1346,12 +1346,22 @@ namespace UiFont {
         out.alpha.assign((size_t) out.width * (size_t) out.height, 0);
         for (const Placed& one : placed) {
             for (int row = 0; row < one.rect.h; row++) {
-                const unsigned char* pixels = (const unsigned char*) tex->GetPixelsAt(one.rect.x, one.rect.y + row);
                 int y = one.y + row - top;
+                if (y < 0 || y >= out.height) {
+                    continue;
+                }
+                const unsigned char* pixels = (const unsigned char*) tex->GetPixelsAt(one.rect.x, one.rect.y + row);
                 for (int col = 0; col < one.rect.w; col++) {
+                    unsigned char alpha = coverage(pixels + col * 4);
+                    if (alpha == 0) {
+                        continue;
+                    }
                     int x = one.x + col - left;
+                    if (x < 0 || x >= out.width) {
+                        continue;
+                    }
                     unsigned char& cell = out.alpha[(size_t) y * (size_t) out.width + (size_t) x];
-                    cell = std::max(cell, coverage(pixels + col * 4));
+                    cell = std::max(cell, alpha);
                 }
             }
         }

@@ -24,6 +24,7 @@
 #include "ui/imgui/screens/shell/MainWindow.h"
 #include "ui/imgui/screens/shell/Page.h"
 #include "ui/imgui/screens/shell/SvgIcon.h"
+#include "ui/imgui/screens/shell/ToolDrag.h"
 
 #include "ui/imgui/menu/MenuItem.h"
 #include "ui/imgui/menu/MenuItems.h"
@@ -73,10 +74,7 @@ namespace PlayerBar {
         constexpr float OVERFLOW_CELL_RADIUS = 8.0f;
         constexpr float OVERFLOW_EDGE = 8.0f;
         constexpr double OVERFLOW_REOPEN_DELAY = 0.2;
-        constexpr double DRAG_HOLD_TIME = 0.22;
-        constexpr float DRAG_START_DIST = 6.0f;
-        constexpr float DRAG_SLOP_BEFORE_HOLD = 10.0f;
-        constexpr double FOLD_HOVER_OPEN_DELAY = 0.18;
+        constexpr float LIKE_DRAG_START_DIST = 15.0f;
         constexpr double LONG_PRESS = 0.5;
         constexpr int GLASS_ALPHA = 158;
         constexpr float BAND = 3.0f;
@@ -725,34 +723,8 @@ namespace PlayerBar {
         LikeHold inlineLikeHold;
         LikeHold overflowLikeHold;
 
-        enum class DragZone { None, Inline, Fold };
-
-        struct ToolDrag {
-            bool pending = false;
-            bool active = false;
-            long long pressSerial = 0;
-            Tool tool = Tool::Like;
-            DragZone source = DragZone::None;
-            double pressTime = 0.0;
-            float pressX = 0.0f;
-            float pressY = 0.0f;
-            float grabX = 0.0f;
-            float grabY = 0.0f;
-            DragZone targetZone = DragZone::None;
-            int targetIndex = 0;
-            bool autoOpenedOverflow = false;
-            double hoverFoldSince = -1.0;
-            long long frame = -1;
-            MusicSearch::Song song{};
-
-            void reset() {
-                *this = {};
-            }
-        };
-
-        ToolDrag toolDrag;
-        bool dragGhostRegistered = false;
-        float overflowCellWCache = OVERFLOW_CELL_W;
+        ToolDrag::State<Tool> toolDrag;
+        MusicSearch::Song dragSong{};
 
         std::string toolIdSuffix(Tool tool) {
             switch (tool) {
@@ -781,6 +753,7 @@ namespace PlayerBar {
             inlineLikeHold.reset();
             overflowLikeHold.reset();
             toolDrag.reset();
+            dragSong = {};
             overflowItems.clear();
             closeOverflow();
         }
@@ -995,126 +968,44 @@ namespace PlayerBar {
         void paintOverflow();
         void paintDragGhost();
 
-        class DragGhostLayer final : public Overlay {
-        public:
-            bool isOpen() override {
-                return false;
-            }
-
-            void release() override {}
-
-            void draw() override {
-                paintDragGhost();
-            }
-        };
-
-        DragGhostLayer dragGhostLayer;
-
-        void ensureDragGhostRegistered() {
-            if (!dragGhostRegistered) {
-                dragGhostRegistered = true;
-                UiOverlays::addLayer(&dragGhostLayer);
-            }
-        }
+        ToolDrag::GhostHost dragGhost{paintDragGhost};
 
         void cancelDragWithOverflow() {
             if (toolDrag.autoOpenedOverflow) {
                 closeOverflow();
             }
             toolDrag.reset();
+            dragSong = {};
         }
 
-        void beginToolDragCandidate(Tool tool, DragZone source, float centerX, float centerY,
+        void beginToolDragCandidate(Tool tool, ToolDrag::Zone source, bool hit, float centerX, float centerY,
                                     const MusicSearch::Song& song, bool blocked) {
-            if (PlayerTools::dragDisabled() || blocked || toolDrag.active || NewUi::touchDown() ||
-                !NewUi::pendingClick || !NewUi::mouseDown || NewUi::clickConsumed) {
-                return;
+            if (ToolDrag::beginCandidate(toolDrag, PlayerTools::dragDisabled(), blocked, hit, tool, source, false,
+                                         centerX, centerY)) {
+                dragGhost.ensureRegistered();
+                dragSong = song;
             }
-            ensureDragGhostRegistered();
-            toolDrag.reset();
-            toolDrag.pending = true;
-            toolDrag.pressSerial = NewUi::pressSerial;
-            toolDrag.tool = tool;
-            toolDrag.source = source;
-            toolDrag.pressTime = ImGui::GetTime();
-            toolDrag.pressX = NewUi::mouseX;
-            toolDrag.pressY = NewUi::mouseY;
-            toolDrag.grabX = NewUi::mouseX - centerX;
-            toolDrag.grabY = NewUi::mouseY - centerY;
-            toolDrag.song = song;
-            toolDrag.frame = NewUi::frameCounter;
         }
 
         void updateToolDrag(bool blocked) {
-            if (PlayerTools::dragDisabled()) {
-                if (toolDrag.pending || toolDrag.active) {
-                    cancelDragWithOverflow();
-                }
-                return;
-            }
-            if (toolDrag.pending && !toolDrag.active) {
-                if (toolDrag.pressSerial != NewUi::pressSerial || blocked || ImGui::GetIO().AppFocusLost ||
-                    !ImGui::IsMousePosValid() || !NewUi::mouseDown || NewUi::menuOwner == "song#collect") {
-                    toolDrag.reset();
-                    return;
-                }
-                double elapsed = ImGui::GetTime() - toolDrag.pressTime;
-                float dist = std::hypot(NewUi::mouseX - toolDrag.pressX, NewUi::mouseY - toolDrag.pressY);
-                if (elapsed < DRAG_HOLD_TIME) {
-                    if (dist > DRAG_SLOP_BEFORE_HOLD) {
-                        toolDrag.reset();
-                    } else {
-                        UiState::keepAnimating();
-                    }
-                    return;
-                }
-                UiState::keepAnimating();
-                if (dist >= DRAG_START_DIST) {
-                    toolDrag.active = true;
-                    toolDrag.targetZone = toolDrag.source;
-                    toolDrag.hoverFoldSince = -1.0;
-                    toolDrag.frame = NewUi::frameCounter;
-                    NewUi::cancelClick();
-                    inlineLikeHold.reset();
-                    overflowLikeHold.reset();
-                    VolumePopup::close();
-                    TogetherPanel::close();
-                    if (EqualizerDialog::isOpen()) {
-                        UiOverlays::closeAll();
-                    }
-                    NewUi::closeMenu();
-                    UiSound::request(UiSound::PRESS);
-                }
-                return;
-            }
-            if (!toolDrag.active) {
-                return;
-            }
-            if (NewUi::takeEscape() || ImGui::GetIO().AppFocusLost || !ImGui::IsMousePosValid() ||
-                Player::current() == nullptr) {
-                cancelDragWithOverflow();
-                return;
-            }
-            toolDrag.frame = NewUi::frameCounter;
-            NewUi::rightClick = false;
-            UiState::keepLive();
-            UiCursor::hand();
+            bool isLike = toolDrag.pending && toolDrag.tool == Tool::Like;
+            float startDist = isLike ? LIKE_DRAG_START_DIST : ToolDrag::START_DIST;
+            float slop = isLike ? LIKE_DRAG_START_DIST : ToolDrag::SLOP_BEFORE_HOLD;
+            ToolDrag::update(toolDrag, PlayerTools::dragDisabled(), blocked, NewUi::menuOwner != "song#collect",
+                             Player::current() != nullptr, false, startDist, slop, cancelDragWithOverflow, [] {
+                                 inlineLikeHold.reset();
+                                 overflowLikeHold.reset();
+                                 VolumePopup::close();
+                                 TogetherPanel::close();
+                                 if (EqualizerDialog::isOpen()) {
+                                     UiOverlays::closeAll();
+                                 }
+                                 NewUi::closeMenu();
+                             });
         }
 
-        bool toolHoldReady(Tool tool, DragZone source) {
-            return toolDrag.pending && !toolDrag.active && toolDrag.tool == tool && toolDrag.source == source &&
-                    ImGui::GetTime() - toolDrag.pressTime >= DRAG_HOLD_TIME;
-        }
-
-        std::vector<Tool> withoutTool(const std::vector<Tool>& items, Tool target) {
-            std::vector<Tool> out;
-            out.reserve(items.size());
-            for (Tool item : items) {
-                if (item != target) {
-                    out.push_back(item);
-                }
-            }
-            return out;
+        bool toolHoldReady(Tool tool, ToolDrag::Zone source) {
+            return toolDrag.holdReady(tool, source, false);
         }
 
         void computeToolLayout(const MusicSearch::Song& song, float avail, std::vector<Tool>& visible,
@@ -1158,7 +1049,7 @@ namespace PlayerBar {
             }
             float cx = NewUi::mouseX - toolDrag.grabX;
             float cy = NewUi::mouseY - toolDrag.grabY;
-            std::string badge = toolBadge(toolDrag.tool, toolDrag.song);
+            std::string badge = toolBadge(toolDrag.tool, dragSong);
             float reach = MusicRows::badgeReach(badge, ICON_SIZE);
             float shift = std::max(0.0f, reach - ICON_SIZE * 1.15f * 0.5f) * 0.5f;
             float w = std::max(34.0f, std::ceil(ICON_SIZE * 1.15f * 0.5f + std::max(ICON_SIZE * 1.15f * 0.5f, reach) + 14.0f));
@@ -1168,7 +1059,7 @@ namespace PlayerBar {
             UiRender::shadow(x, y, w, h, 8.0f, 12.0f, 4.0f, UiRender::color(0, 0, 0, 100));
             UiRender::roundRect(x, y, w, h, 8.0f, UiTheme::surfaceRaised());
             UiRender::outline(x, y, w, h, 8.0f, UiTheme::border(UiTheme::outlineSoft()));
-            bool liked = toolDrag.tool == Tool::Like && Library::likes(toolDrag.song.id);
+            bool liked = toolDrag.tool == Tool::Like && Library::likes(dragSong.id);
             uint32_t ink = liked ? UiTheme::danger() : UiTheme::textPrimary();
             MusicRows::badgeIcon((int) toolShape(toolDrag.tool), cx - shift, cy, ICON_SIZE, ink, liked, badge, ink);
             if (toolDrag.tool == Tool::Together && Together::room().stage == Together::Stage::Live) {
@@ -1278,8 +1169,8 @@ namespace PlayerBar {
             std::string id = "player#overflow#" + toolIdSuffix(tool);
             bool hovered = !blocked && NewUi::hit(cellX, cellY, cellW, cellH);
             if (!blocked) {
-                beginToolDragCandidate(tool, DragZone::Fold, cellX + cellW * 0.5f, cellY + cellH * 0.5f, overflowSong,
-                                       false);
+                beginToolDragCandidate(tool, ToolDrag::Zone::Fold, hovered, cellX + cellW * 0.5f, cellY + cellH * 0.5f,
+                                       overflowSong, false);
             }
             bool clicked = !blocked && NewUi::click(cellX, cellY, cellW, cellH);
             float squeeze = 0.0f;
@@ -1290,7 +1181,7 @@ namespace PlayerBar {
             }
             float lit = UiState::motion(id + "#hover", hovered ? 1.0f : 0.0f, 20.0f);
             bool active = toolActive(tool);
-            bool ready = toolHoldReady(tool, DragZone::Fold);
+            bool ready = toolHoldReady(tool, ToolDrag::Zone::Fold);
             if (active || ready) {
                 UiRender::roundRect(cellX, cellY, cellW, cellH, OVERFLOW_CELL_RADIUS,
                                     UiTheme::overlay(ready ? 30 : 18));
@@ -1391,17 +1282,14 @@ namespace PlayerBar {
             }
         }
 
-        int overflowDropIndex(int itemCount) {
-            int slots = itemCount + 1;
-            int cols = slots <= 4 ? slots : std::min(4, (slots + 1) / 2);
-            int rows = (slots + cols - 1) / cols;
-            float stepX = overflowCellWCache + OVERFLOW_GAP;
-            float stepY = OVERFLOW_CELL_H + OVERFLOW_GAP;
-            int col = std::clamp((int) std::floor((NewUi::mouseX - (overflowRectX + OVERFLOW_PAD)) / stepX + 0.5f), 0,
-                                 cols - 1);
-            int row = std::clamp((int) std::floor((NewUi::mouseY - (overflowRectY + OVERFLOW_PAD)) / stepY), 0,
-                                 rows - 1);
-            return std::clamp(row * cols + col, 0, itemCount);
+        float overflowCellWidth(const std::vector<Tool>& items, const MusicSearch::Song& song) {
+            float cellW = OVERFLOW_CELL_W;
+            for (Tool tool : items) {
+                float reach = MusicRows::badgeReach(toolBadge(tool, song), ICON_SIZE);
+                float neededW = std::ceil(ICON_SIZE * 1.15f * 0.5f + std::max(ICON_SIZE * 1.15f * 0.5f, reach) + 14.0f);
+                cellW = std::max(cellW, neededW);
+            }
+            return cellW;
         }
 
         void paintOverflow() {
@@ -1414,8 +1302,8 @@ namespace PlayerBar {
             }
             std::vector<Tool> displayItems = overflowItems;
             if (draggingHere) {
-                displayItems = withoutTool(displayItems, toolDrag.tool);
-                if (toolDrag.targetZone == DragZone::Fold) {
+                displayItems = ToolDrag::withoutTool(displayItems, toolDrag.tool);
+                if (toolDrag.targetZone == ToolDrag::Zone::Fold) {
                     int idx = std::clamp(toolDrag.targetIndex, 0, (int) displayItems.size());
                     displayItems.insert(displayItems.begin() + idx, toolDrag.tool);
                 }
@@ -1430,13 +1318,7 @@ namespace PlayerBar {
             int slots = std::max(1, n);
             int cols = slots <= 4 ? slots : std::min(4, (slots + 1) / 2);
             int rows = (slots + cols - 1) / cols;
-            float cellW = OVERFLOW_CELL_W;
-            for (Tool tool : displayItems) {
-                float reach = MusicRows::badgeReach(toolBadge(tool, overflowSong), ICON_SIZE);
-                float neededW = std::ceil(ICON_SIZE * 1.15f * 0.5f + std::max(ICON_SIZE * 1.15f * 0.5f, reach) + 14.0f);
-                cellW = std::max(cellW, neededW);
-            }
-            overflowCellWCache = cellW;
+            float cellW = overflowCellWidth(displayItems, overflowSong);
             overflowRectW = OVERFLOW_PAD * 2.0f + cols * cellW + (cols - 1) * OVERFLOW_GAP;
             overflowRectH = OVERFLOW_PAD * 2.0f + rows * OVERFLOW_CELL_H + (rows - 1) * OVERFLOW_GAP;
             MainWindow::Rect panel = MainWindow::panel();
@@ -1509,47 +1391,53 @@ namespace PlayerBar {
             std::vector<Tool> visibleRem = visible;
             std::vector<Tool> foldedRem = folded;
             if (toolDrag.active) {
-                visibleRem = withoutTool(visible, toolDrag.tool);
-                foldedRem = withoutTool(folded, toolDrag.tool);
+                visibleRem = ToolDrag::withoutTool(visible, toolDrag.tool);
+                foldedRem = ToolDrag::withoutTool(folded, toolDrag.tool);
                 std::vector<float> remCenters = layoutInlineCenters(visibleRem, song);
                 float baseToggleX = visibleRem.empty() ? end - HIT * 0.5f : remCenters.front() - TOOL_STEP;
-                bool overOverflow = overflowOpened && NewUi::mouseX >= overflowRectX - 10.0f &&
-                        NewUi::mouseX <= overflowRectX + overflowRectW + 10.0f &&
-                        NewUi::mouseY >= overflowRectY - 10.0f &&
-                        NewUi::mouseY <= overflowRectY + overflowRectH + 10.0f;
+                bool overOverflow = ToolDrag::overBox(overflowOpened, overflowRectX, overflowRectY, overflowRectW,
+                                                      overflowRectH);
                 if (overOverflow) {
-                    toolDrag.targetZone = DragZone::Fold;
-                    toolDrag.targetIndex = overflowDropIndex((int) foldedRem.size());
+                    std::vector<Tool> dropItems = foldedRem;
+                    dropItems.push_back(toolDrag.tool);
+                    float cellW = overflowCellWidth(dropItems, song);
+                    toolDrag.targetZone = ToolDrag::Zone::Fold;
+                    toolDrag.targetIndex = ToolDrag::overflowDropIndex((int) foldedRem.size(), false, overflowRectX,
+                                                                       overflowRectY, OVERFLOW_PAD, cellW,
+                                                                       OVERFLOW_CELL_H, OVERFLOW_GAP);
                     toolDrag.hoverFoldSince = -1.0;
                 } else {
                     bool inBarBand = NewUi::mouseY >= cy - HIT - 14.0f;
                     bool foldZone = false;
                     if (visibleRem.empty()) {
-                        if (toolDrag.source == DragZone::Fold) {
+                        if (toolDrag.source == ToolDrag::Zone::Fold) {
                             bool inInlineZone =
                                     inBarBand && NewUi::mouseX >= start - 20.0f && NewUi::mouseX <= end + 20.0f;
                             foldZone = !inInlineZone;
                         } else {
-                            foldZone = NewUi::mouseX <= baseToggleX + HIT * 0.5f + 6.0f;
+                            float soloCenterX = end - rightExtent(toolBadge(toolDrag.tool, song));
+                            float soloToggleX = soloCenterX - TOOL_STEP;
+                            float foldSplitX = (soloToggleX + soloCenterX) * 0.5f;
+                            foldZone = NewUi::mouseX <= foldSplitX;
                         }
                     } else {
                         float foldSplitX = (baseToggleX + remCenters.front()) * 0.5f;
                         foldZone = NewUi::mouseX <= foldSplitX;
                     }
                     if (foldZone) {
-                        toolDrag.targetZone = DragZone::Fold;
+                        toolDrag.targetZone = ToolDrag::Zone::Fold;
                         toolDrag.targetIndex = (int) foldedRem.size();
                         if (!overflowOpened && !foldedRem.empty()) {
                             double now = ImGui::GetTime();
                             if (toolDrag.hoverFoldSince < 0.0) {
                                 toolDrag.hoverFoldSince = now;
-                            } else if (now - toolDrag.hoverFoldSince >= FOLD_HOVER_OPEN_DELAY) {
+                            } else if (now - toolDrag.hoverFoldSince >= ToolDrag::FOLD_HOVER_OPEN_DELAY) {
                                 openOverflow();
                                 toolDrag.autoOpenedOverflow = true;
                             }
                         }
                     } else {
-                        toolDrag.targetZone = DragZone::Inline;
+                        toolDrag.targetZone = ToolDrag::Zone::Inline;
                         toolDrag.hoverFoldSince = -1.0;
                         int idx = 0;
                         for (float centerX : remCenters) {
@@ -1563,7 +1451,7 @@ namespace PlayerBar {
                 if (!NewUi::mouseDown) {
                     Tool dragged = toolDrag.tool;
                     float dropX = NewUi::mouseX - toolDrag.grabX;
-                    if (toolDrag.targetZone == DragZone::Inline) {
+                    if (toolDrag.targetZone == ToolDrag::Zone::Inline) {
                         if (visibleRem.empty()) {
                             PlayerTools::place(dragged, Place::Bar);
                         } else if (toolDrag.targetIndex >= (int) visibleRem.size()) {
@@ -1572,7 +1460,7 @@ namespace PlayerBar {
                             PlayerTools::reorder(dragged, Place::Bar, visibleRem[(size_t) toolDrag.targetIndex], false);
                         }
                         UiState::put(toolOffsetKey(dragged), end - dropX);
-                    } else if (toolDrag.targetZone == DragZone::Fold) {
+                    } else if (toolDrag.targetZone == ToolDrag::Zone::Fold) {
                         if (foldedRem.empty()) {
                             PlayerTools::place(dragged, Place::Fold);
                         } else if (toolDrag.targetIndex >= (int) foldedRem.size()) {
@@ -1583,6 +1471,7 @@ namespace PlayerBar {
                     }
                     bool closeAfter = toolDrag.autoOpenedOverflow;
                     toolDrag.reset();
+                    dragSong = {};
                     if (closeAfter) {
                         closeOverflow();
                     }
@@ -1596,7 +1485,7 @@ namespace PlayerBar {
             std::vector<Tool> previewInline = visible;
             if (dragging) {
                 previewInline = visibleRem;
-                if (toolDrag.targetZone == DragZone::Inline) {
+                if (toolDrag.targetZone == ToolDrag::Zone::Inline) {
                     int idx = std::clamp(toolDrag.targetIndex, 0, (int) previewInline.size());
                     previewInline.insert(previewInline.begin() + idx, toolDrag.tool);
                 }
@@ -1617,12 +1506,13 @@ namespace PlayerBar {
                                           UiTheme::border(UiTheme::outlineSoft()));
                         continue;
                     }
-                    bool ready = toolHoldReady(tool, DragZone::Inline);
+                    bool ready = toolHoldReady(tool, ToolDrag::Zone::Inline);
                     if (ready) {
                         UiRender::roundRect(x - HIT * 0.5f, cy - HIT * 0.5f, HIT, HIT, 6.0f, UiTheme::overlay(26));
                     }
                     if (!dragging) {
-                        beginToolDragCandidate(tool, DragZone::Inline, x, cy, *currentSong, blocked);
+                        bool hit = !blocked && NewUi::hit(x - HIT * 0.5f, cy - HIT * 0.5f, HIT, HIT);
+                        beginToolDragCandidate(tool, ToolDrag::Zone::Inline, hit, x, cy, *currentSong, blocked);
                     }
                     drawInlineTool(tool, *currentSong, x, cy, blocked || dragging);
                     currentSong = Player::current();
@@ -1656,11 +1546,8 @@ namespace PlayerBar {
             overflowFrame = NewUi::frameCounter;
             float hitX = toggleX - HIT * 0.5f;
             float hitY = cy - HIT * 0.5f;
-            bool foldDropTarget = dragging && toolDrag.targetZone == DragZone::Fold &&
-                    !(overflowOpened && NewUi::mouseX >= overflowRectX - 10.0f &&
-                      NewUi::mouseX <= overflowRectX + overflowRectW + 10.0f &&
-                      NewUi::mouseY >= overflowRectY - 10.0f &&
-                      NewUi::mouseY <= overflowRectY + overflowRectH + 10.0f);
+            bool foldDropTarget = dragging && toolDrag.targetZone == ToolDrag::Zone::Fold &&
+                    !ToolDrag::overBox(overflowOpened, overflowRectX, overflowRectY, overflowRectW, overflowRectH);
             if (dragging) {
                 UiRender::roundRect(hitX, hitY, HIT, HIT, 6.0f, UiTheme::overlay(foldDropTarget ? 34 : 14));
                 UiRender::outline(hitX, hitY, HIT, HIT, 6.0f,

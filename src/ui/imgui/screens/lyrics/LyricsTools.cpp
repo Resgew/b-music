@@ -20,7 +20,6 @@ namespace LyricsTools {
 
         std::vector<Entry> list;
         bool loaded = false;
-        int dragDisabledState = -1;
 
         std::vector<Entry> defaults() {
             std::vector<Entry> out;
@@ -157,14 +156,10 @@ namespace LyricsTools {
     }
 
     bool dragDisabled() {
-        if (dragDisabledState < 0) {
-            dragDisabledState = Json::boolean(Config::data(), DRAG_DISABLED_KEY, false) ? 1 : 0;
-        }
-        return dragDisabledState == 1;
+        return Json::boolean(Config::data(), DRAG_DISABLED_KEY, false);
     }
 
     void setDragDisabled(bool value) {
-        dragDisabledState = value ? 1 : 0;
         if (value) {
             Config::data()[DRAG_DISABLED_KEY] = true;
         } else {

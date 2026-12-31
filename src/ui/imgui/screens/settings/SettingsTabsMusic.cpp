@@ -326,7 +326,7 @@ namespace SettingsScreen::detail {
                                      },
                                      "漫游 推荐 口味 熟悉 探索 roam taste", DEVICE_W),
                              Row::link("settings#playReportEntry", "上报听歌记录",
-                                       [] { openPrivacy("上报听歌记录"); }),
+                                       [] { openAccount("上报听歌记录"); }),
                      };
                  }},
                 {"playback.source", "音源",
@@ -575,7 +575,7 @@ namespace SettingsScreen::detail {
                                      [](bool on) { LocalMusic::setScanOnStart(on); },
                                      "本地 启动 扫描 文件夹 全量 local scan startup"),
                              Row::link("settings#localHijackReportEntry", "播放本地文件时上报听歌记录",
-                                       [] { openPrivacy("播放本地文件时上报听歌记录"); }),
+                                       [] { openAccount("播放本地文件时上报听歌记录"); }),
                      };
                  }},
         };

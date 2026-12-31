@@ -50,7 +50,7 @@ namespace SettingsScreen::detail {
     void emptyState(const std::string& text, float top, float bottom);
     void requestRevealTools();
     void requestRevealLyricsTools();
-    void openPrivacy(const std::string& revealLabel);
+    void openAccount(const std::string& revealLabel);
     void openGeneral(const std::string& revealLabel);
 
     std::vector<spec::Group> playbackGroups();
@@ -60,8 +60,8 @@ namespace SettingsScreen::detail {
     std::vector<spec::Group> appearanceGroups();
     std::vector<spec::Group> layoutGroups();
     void layoutBeforeRender(const std::vector<std::pair<std::string, float>>& offsets);
-    std::vector<spec::Group> overlayGroups();
+    std::vector<spec::Group> appModeGroups();
     std::vector<spec::Group> hotkeysGroups();
-    std::vector<spec::Group> privacyGroups();
+    std::vector<spec::Group> accountGroups();
     std::vector<spec::Group> generalGroups();
 }
