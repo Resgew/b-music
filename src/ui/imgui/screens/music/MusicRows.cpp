@@ -151,8 +151,7 @@ namespace MusicRows {
             return UiRender::mix(UiTheme::textMuted(), UiTheme::textSecondary(), 0.35f);
         }
 
-        void heart(const std::string& key, std::int64_t song, const std::string& name, float cx, float cy,
-                   bool blocked) {
+        void heart(const std::string& key, std::int64_t song, float cx, float cy, bool blocked) {
             bool liked = Library::likes(song);
             if (!heartButton("rows#like#" + key, liked, cx, cy, 13.0f, blocked)) {
                 return;
@@ -160,7 +159,7 @@ namespace MusicRows {
             if (!Account::signedIn()) {
                 LoginDialog::open();
             } else {
-                Library::like(song, !liked, name);
+                Library::like(song, !liked);
             }
         }
     }
@@ -687,7 +686,7 @@ namespace MusicRows {
         bool play = false;
         float cy = y + h * 0.5f;
         if (!selecting && item.song > 0) {
-            heart(item.key, item.song, item.title, heartX, cy, blocked);
+            heart(item.key, item.song, heartX, cy, blocked);
             limit = heartX - 20.0f;
         }
         auto [missing, locked] = copyrightHint(item.local ? nullptr : item.track.get());
