@@ -18,6 +18,7 @@
 #include "ui/imgui/panel/UiTheme.h"
 #include "ui/imgui/panel/UiWidgets.h"
 #include "ui/imgui/screens/lyrics/DesktopLyrics.h"
+#include "ui/imgui/screens/lyrics/LyricsTools.h"
 #include "ui/imgui/screens/player/MiniLyrics.h"
 #include "ui/imgui/screens/player/MiniPlayer.h"
 #include "ui/imgui/screens/player/PlayerBar.h"
@@ -56,6 +57,7 @@ namespace SettingsScreen::detail {
         constexpr float PLACE_PAD = 7.0f;
         constexpr const char* PLACE_NAMES[] = {"显示", "折叠", "隐藏"};
         constexpr const char* TOOLS_ID = "settings#playerTools";
+        constexpr const char* LYRICS_TOOLS_ID = "settings#lyricsTools";
 
 #if defined(__APPLE__)
         constexpr const char* MINI_HIDE_LABEL = "隐藏程序坞图标";
@@ -70,6 +72,8 @@ namespace SettingsScreen::detail {
 
         bool revealTools = false;
         bool openTools = false;
+        bool revealLyricsTools = false;
+        bool openLyricsTools = false;
 
         std::vector<PlayerTools::Entry> settingTools() {
             std::vector<PlayerTools::Entry> out;
@@ -81,8 +85,52 @@ namespace SettingsScreen::detail {
             return out;
         }
 
+        std::vector<LyricsTools::Entry> settingLyricsTools() {
+            std::vector<LyricsTools::Entry> out;
+            for (const LyricsTools::Entry& entry : LyricsTools::entries()) {
+                if (LyricsTools::supported(entry.tool)) {
+                    out.push_back(entry);
+                }
+            }
+            return out;
+        }
+
         float placeWidth(int place) {
             return UiFont::width(PLACE_NAMES[place], UiFont::MEDIUM, UiWidgets::TEXT_SMALL) + PLACE_PAD * 2.0f;
+        }
+
+        float placeControlWidth() {
+            return placeWidth(0) + placeWidth(1) + placeWidth(2) + 4.0f;
+        }
+
+        void paintPlaceControl(int currentPlace, float x, float y, float h, bool blocked,
+                               const std::function<void(int)>& onSelect) {
+            float top = y + (h - PLACE_H) * 0.5f;
+            UiRender::roundRect(x, top, placeControlWidth(), PLACE_H, 7.0f, UiTheme::surfaceRaised());
+            float cursor = x + 2.0f;
+            for (int i = 0; i < 3; i++) {
+                float w = placeWidth(i);
+                bool active = i == currentPlace;
+                bool hovered = !blocked && NewUi::hit(cursor, top, w, PLACE_H);
+                if (active) {
+                    UiRender::roundRect(cursor, top + 2.0f, w, PLACE_H - 4.0f, 5.0f, UiTheme::surface());
+                    UiRender::outline(cursor, top + 2.0f, w, PLACE_H - 4.0f, 5.0f,
+                                      UiTheme::border(UiTheme::outlineSoft()));
+                }
+                UiRender::textY(PLACE_NAMES[i], cursor + PLACE_PAD, top, PLACE_H,
+                                active            ? UiTheme::textPrimary()
+                                        : hovered ? UiTheme::textSecondary()
+                                                  : UiTheme::textMuted(),
+                                UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
+                if (hovered) {
+                    UiCursor::hand();
+                }
+                if (!blocked && NewUi::click(cursor, top, w, PLACE_H) && !active) {
+                    UiSound::request(UiSound::TICK);
+                    onSelect(i);
+                }
+                cursor += w;
+            }
         }
 
         std::string countText(int shown, int folded, int hidden) {
@@ -164,37 +212,86 @@ namespace SettingsScreen::detail {
             }
 
             float controlWidth() override {
-                return placeWidth(0) + placeWidth(1) + placeWidth(2) + 4.0f;
+                return placeControlWidth();
             }
 
             void paintControl(const std::string& option, float x, float y, float h, bool blocked) override {
                 PlayerTools::Entry entry = entryOf(option);
-                float top = y + (h - PLACE_H) * 0.5f;
-                UiRender::roundRect(x, top, controlWidth(), PLACE_H, 7.0f, UiTheme::surfaceRaised());
-                float cursor = x + 2.0f;
-                for (int i = 0; i < 3; i++) {
-                    float w = placeWidth(i);
-                    bool active = i == (int) entry.place;
-                    bool hovered = !blocked && NewUi::hit(cursor, top, w, PLACE_H);
-                    if (active) {
-                        UiRender::roundRect(cursor, top + 2.0f, w, PLACE_H - 4.0f, 5.0f, UiTheme::surface());
-                        UiRender::outline(cursor, top + 2.0f, w, PLACE_H - 4.0f, 5.0f,
-                                          UiTheme::border(UiTheme::outlineSoft()));
+                paintPlaceControl((int) entry.place, x, y, h, blocked,
+                                  [tool = entry.tool](int place) { PlayerTools::place(tool, (PlayerTools::Place) place); });
+            }
+        };
+
+        struct LyricsToolChoice final : Choice {
+            LyricsToolChoice() : Choice(LYRICS_TOOLS_ID) {}
+
+            static LyricsTools::Entry entryOf(const std::string& option) {
+                for (const LyricsTools::Entry& entry : settingLyricsTools()) {
+                    if (option == LyricsTools::name(entry.tool)) {
+                        return entry;
                     }
-                    UiRender::textY(PLACE_NAMES[i], cursor + PLACE_PAD, top, PLACE_H,
-                                    active            ? UiTheme::textPrimary()
-                                            : hovered ? UiTheme::textSecondary()
-                                                      : UiTheme::textMuted(),
-                                    UiFont::MEDIUM, UiWidgets::TEXT_SMALL);
-                    if (hovered) {
-                        UiCursor::hand();
-                    }
-                    if (!blocked && NewUi::click(cursor, top, w, PLACE_H) && !active) {
-                        UiSound::request(UiSound::TICK);
-                        PlayerTools::place(entry.tool, (PlayerTools::Place) i);
-                    }
-                    cursor += w;
                 }
+                return {};
+            }
+
+            std::vector<std::string> options() override {
+                std::vector<std::string> out;
+                for (const LyricsTools::Entry& entry : settingLyricsTools()) {
+                    out.emplace_back(LyricsTools::name(entry.tool));
+                }
+                return out;
+            }
+
+            bool multi() override {
+                return true;
+            }
+
+            std::string label() override {
+                int counts[3] = {};
+                for (const LyricsTools::Entry& entry : settingLyricsTools()) {
+                    counts[(int) entry.place]++;
+                }
+                return countText(counts[0], counts[1], counts[2]);
+            }
+
+            uint32_t optionColor(const std::string& option, bool) override {
+                return entryOf(option).place == LyricsTools::Place::Hidden ? UiTheme::textFaint()
+                                                                           : UiTheme::textPrimary();
+            }
+
+            bool optionMark(const std::string&) override {
+                return true;
+            }
+
+            void paintOptionMark(const std::string& option, float x, float y, float size) override {
+                SvgIcon::draw((SvgIcon::Shape) LyricsTools::shape(entryOf(option).tool), x + size * 0.5f,
+                              y + size * 0.5f, size, optionColor(option, false));
+            }
+
+            bool reorderable() override {
+                return true;
+            }
+
+            void reorder(int from, int to) override {
+                std::vector<LyricsTools::Entry> tools = settingLyricsTools();
+                int count = (int) tools.size();
+                if (from >= 0 && from < count && to >= 0 && to < count && from != to) {
+                    LyricsTools::move(tools[(size_t) from].tool, tools[(size_t) to].tool);
+                }
+            }
+
+            int visibleOptions() override {
+                return LIST_ROWS;
+            }
+
+            float controlWidth() override {
+                return placeControlWidth();
+            }
+
+            void paintControl(const std::string& option, float x, float y, float h, bool blocked) override {
+                LyricsTools::Entry entry = entryOf(option);
+                paintPlaceControl((int) entry.place, x, y, h, blocked,
+                                  [tool = entry.tool](int place) { LyricsTools::place(tool, (LyricsTools::Place) place); });
             }
         };
 
@@ -274,6 +371,15 @@ namespace SettingsScreen::detail {
             if (openTools && UiOverlays::isEmpty()) {
                 openTools = false;
                 NewUi::openChoice(choice, Page::controlRight() - width, y + Page::FIELD_Y, width, TOOLS_ID);
+            }
+        }
+
+        void lyricsToolsRow(float y, bool blocked, float width) {
+            auto choice = std::make_shared<LyricsToolChoice>();
+            select(LYRICS_TOOLS_ID, choice, y, blocked, width);
+            if (openLyricsTools && UiOverlays::isEmpty()) {
+                openLyricsTools = false;
+                NewUi::openChoice(choice, Page::controlRight() - width, y + Page::FIELD_Y, width, LYRICS_TOOLS_ID);
             }
         }
 
@@ -544,6 +650,15 @@ namespace SettingsScreen::detail {
     void requestRevealTools() {
         revealTools = true;
         openTools = true;
+        revealLyricsTools = false;
+        openLyricsTools = false;
+    }
+
+    void requestRevealLyricsTools() {
+        revealLyricsTools = true;
+        openLyricsTools = true;
+        revealTools = false;
+        openTools = false;
     }
 
     std::vector<Group> appearanceGroups() {
@@ -698,6 +813,20 @@ namespace SettingsScreen::detail {
                                      [] { PlayerTools::restore(); }, "顺序 tool reset"),
                      };
                  }},
+                {"layout.lyricsPage", "正在播放页",
+                 [] {
+                     return std::vector<Row>{
+                             Row::customSelect(
+                                     LYRICS_TOOLS_ID, "快捷按钮",
+                                     optionWords(*std::make_shared<LyricsToolChoice>(),
+                                                 "正在播放页 播放页 歌词页 快捷 按钮 顺序 显示 折叠 隐藏 lyrics rail tool"),
+                                     lyricsToolsRow),
+                             Row::action(
+                                     "settings#resetLyricsTools", "恢复默认快捷按钮", "恢复", Icon::REFRESH,
+                                     [] { LyricsTools::restore(); },
+                                     "正在播放页 播放页 歌词页 快捷 按钮 顺序 tool reset"),
+                     };
+                 }},
                 {"layout.sidebar", "侧栏",
                  [] {
                      return std::vector<Row>{
@@ -710,12 +839,18 @@ namespace SettingsScreen::detail {
     }
 
     void layoutBeforeRender(const std::vector<std::pair<std::string, float>>& offsets) {
-        if (!revealTools) {
+        std::string target;
+        if (revealTools) {
+            revealTools = false;
+            target = "layout.playerBar";
+        } else if (revealLyricsTools) {
+            revealLyricsTools = false;
+            target = "layout.lyricsPage";
+        } else {
             return;
         }
-        revealTools = false;
         for (const auto& [id, offset] : offsets) {
-            if (id == "layout.playerBar") {
+            if (id == target) {
                 Page::scrollTo("settings#layout", offset);
                 return;
             }

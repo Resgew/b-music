@@ -720,4 +720,11 @@ namespace SettingsScreen {
         sections.go(SECTION_LAYOUT);
         detail::requestRevealTools();
     }
+
+    void showLyricsTools() {
+        reset();
+        MainWindow::showSettings();
+        sections.go(SECTION_LAYOUT);
+        detail::requestRevealLyricsTools();
+    }
 }

@@ -1,22 +1,15 @@
 #include "ui/imgui/screens/lyrics/LyricsView.h"
-#include "ui/imgui/screens/lyrics/DesktopLyrics.h"
-#include "ui/imgui/screens/lyrics/LyricsExport.h"
+#include "app/music/Lyrics.h"
+#include "app/system/Config.h"
 #include "ui/imgui/screens/lyrics/LyricsFeed.h"
 #include "ui/imgui/screens/lyrics/LyricsMotion.h"
+#include "ui/imgui/screens/lyrics/LyricsRail.h"
 #include "ui/imgui/screens/lyrics/LyricsScroll.h"
-#include "app/music/Lyrics.h"
-#include "app/player/Player.h"
-#include "app/system/Config.h"
-#include "ui/imgui/overlay/UiOverlays.h"
-#include "ui/imgui/screens/player/PlayerBar.h"
-#include "ui/imgui/screens/player/VolumeControl.h"
-#include "ui/imgui/screens/settings/EqualizerDialog.h"
 #include "ui/imgui/screens/shell/Page.h"
 #include "ui/imgui/screens/shell/SvgIcon.h"
 
 #include "ui/imgui/panel/NewUi.h"
 #include "ui/imgui/panel/UiCursor.h"
-#include "ui/imgui/panel/UiRender.h"
 #include "ui/imgui/panel/UiSound.h"
 #include "ui/imgui/panel/UiState.h"
 
@@ -28,16 +21,11 @@ namespace LyricsView {
 
     namespace {
         constexpr float TOGGLE = 30.0f;
-        constexpr float TOGGLE_GAP = 6.0f;
-        constexpr float RAIL_GAP = 4.0f;
-        constexpr float VOLUME_W = VolumeControl::Panel::WIDTH;
-        constexpr float VOLUME_GAP = 8.0f;
-        const char* const QUALITY_MENU = "lyrics#quality";
 
         LyricsScroll::View page;
         LyricsScroll::View offlinePage;
-        VolumeControl::Panel volume{"lyrics#volumeOpen", VolumeControl::Panel::Style::Tinted};
         float clock = 0.0f;
+        int motionState = -1;
 
         uint32_t white(float alpha) {
             int a = (int) std::lround(std::clamp(alpha, 0.0f, 1.0f) * 255.0f);
@@ -99,213 +87,6 @@ namespace LyricsView {
         }
     }
 
-    namespace {
-        SvgIcon::Shape volumeShape() {
-            if (Player::muted() || Player::volume() <= 0.0f) {
-                return SvgIcon::Shape::VolumeMute;
-            }
-            return Player::volume() < 0.5f ? SvgIcon::Shape::VolumeLow : SvgIcon::Shape::VolumeHigh;
-        }
-
-        void volumeButton(float x, float y, bool blocked) {
-            bool hovered = !blocked && NewUi::hit(x, y, TOGGLE, TOGGLE);
-            bool scrolled = hovered && !volume.open && VolumeControl::nudge(NewUi::wheel());
-            float lit = UiState::motion("lyrics#volume", hovered || volume.open ? 1.0f : 0.0f, 18.0f);
-            SvgIcon::draw(volumeShape(), x + TOGGLE * 0.5f, y + TOGGLE * 0.5f, 17.0f, white(0.62f + 0.38f * lit));
-            if (hovered) {
-                UiCursor::hand();
-                if (!volume.open && volume.alpha < 0.01f) {
-                    Page::tooltip(VolumeControl::hint(), x, y, TOGGLE, TOGGLE);
-                    NewUi::tooltipKey = "lyrics#volume";
-                    if (scrolled) {
-                        NewUi::tooltipImmediate("lyrics#volume");
-                    }
-                }
-            }
-            if (!blocked && NewUi::click(x, y, TOGGLE, TOGGLE)) {
-                UiSound::request(UiSound::TICK);
-                volume.open = !volume.open;
-            }
-        }
-
-        void audioButton(SvgIcon::Shape icon, float x, float y, float menuRight, float menuBottom, bool blocked) {
-            bool eq = icon == SvgIcon::Shape::Equalizer;
-            bool menuOpen = eq ? EqualizerDialog::isOpen() : PlayerBar::qualityMenuOpen(QUALITY_MENU);
-            bool hovered = !blocked && NewUi::hit(x, y, TOGGLE, TOGGLE);
-            float lit = UiState::motion(eq ? "lyrics#eq" : QUALITY_MENU, hovered || menuOpen ? 1.0f : 0.0f, 18.0f);
-            SvgIcon::draw(icon, x + TOGGLE * 0.5f, y + TOGGLE * 0.5f, 17.0f,
-                          white(0.62f + 0.38f * lit));
-            if (hovered) {
-                UiCursor::hand();
-                if (!menuOpen) {
-                    Page::tooltip(eq ? PlayerBar::equalizerHint() : PlayerBar::qualityHint(), x, y, TOGGLE, TOGGLE);
-                }
-                if (NewUi::rightClick) {
-                    NewUi::rightClick = false;
-                }
-            }
-            if (!blocked && NewUi::click(x, y, TOGGLE, TOGGLE)) {
-                UiSound::request(UiSound::TICK);
-                volume.close();
-                if (eq) EqualizerDialog::open(menuRight, menuBottom);
-                else PlayerBar::openQualityMenu(QUALITY_MENU, menuRight, menuBottom);
-            }
-        }
-
-        void desktopButton(float x, float y, bool blocked) {
-            bool on = DesktopLyrics::enabled();
-            bool hovered = !blocked && NewUi::hit(x, y, TOGGLE, TOGGLE);
-            float glow = UiState::motion("lyrics#desktop", hovered ? 1.0f : 0.0f, 18.0f);
-            float active = UiState::motion("lyrics#desktopOn", on ? 1.0f : 0.0f, 14.0f);
-            float base = 0.4f + 0.52f * active;
-            SvgIcon::draw(SvgIcon::Shape::Captions, x + TOGGLE * 0.5f, y + TOGGLE * 0.5f, 17.0f,
-                          white(base + (1.0f - base) * 0.45f * glow));
-            if (hovered) {
-                UiCursor::hand();
-                Page::tooltip(on ? "关闭桌面歌词" : "打开桌面歌词", x, y, TOGGLE, TOGGLE);
-            }
-            if (!blocked && NewUi::click(x, y, TOGGLE, TOGGLE)) {
-                UiSound::request(UiSound::TICK);
-                DesktopLyrics::setEnabled(!on);
-            }
-        }
-
-        void volumePanel(float x, float y, float buttonX, float buttonY, bool blocked) {
-            bool overButton = NewUi::rawHit(buttonX, buttonY, TOGGLE, TOGGLE);
-            bool outside = !overButton && !NewUi::rawHit(x, y, VOLUME_W, TOGGLE);
-            bool overlay = !UiOverlays::isEmpty();
-            if (overlay || (!volume.dragging && NewUi::rightClick && outside)) {
-                volume.close();
-            }
-            volume.draw(x, y, overButton, blocked || overlay);
-        }
-
-        int motionState = -1;
-
-        struct Rail {
-            float x = 0.0f;
-            float translationY = 0.0f;
-            float romanizationY = 0.0f;
-            float rubyY = 0.0f;
-            float volumeY = 0.0f;
-            float panelX = 0.0f;
-            float qualityY = 0.0f;
-            float eqY = 0.0f;
-            float desktopY = 0.0f;
-            float modeY = 0.0f;
-            float exportY = 0.0f;
-            bool translation = false;
-            bool romanization = false;
-            bool ruby = false;
-            bool desktop = false;
-            bool exporting = false;
-        };
-
-        Rail railFor(float x, float y, float w, float h) {
-            Rail rail;
-            rail.x = x + w - TOGGLE;
-            float cursorY = y + h - TOGGLE - 4.0f;
-            rail.translation = Lyrics::translated();
-            rail.translationY = cursorY;
-            if (rail.translation) {
-                cursorY -= TOGGLE + TOGGLE_GAP;
-            }
-            rail.romanization = Lyrics::romanized();
-            rail.romanizationY = cursorY;
-            if (rail.romanization) {
-                cursorY -= TOGGLE + TOGGLE_GAP;
-            }
-            rail.ruby = Lyrics::hasRuby();
-            rail.rubyY = cursorY;
-            if (rail.ruby) {
-                cursorY -= TOGGLE + TOGGLE_GAP;
-            }
-            rail.volumeY = cursorY;
-            rail.panelX = rail.x - VOLUME_GAP - VOLUME_W;
-            rail.eqY = rail.volumeY - TOGGLE - TOGGLE_GAP;
-            rail.qualityY = rail.eqY - TOGGLE - TOGGLE_GAP;
-            rail.desktop = DesktopLyrics::supported();
-            rail.desktopY = rail.qualityY - TOGGLE - TOGGLE_GAP;
-            rail.modeY = (rail.desktop ? rail.desktopY : rail.qualityY) - TOGGLE - TOGGLE_GAP;
-            rail.exporting = LyricsExport::available() || LyricsExport::running();
-            rail.exportY = rail.modeY - TOGGLE - TOGGLE_GAP;
-            return rail;
-        }
-
-        bool overRail(const Rail& rail) {
-            return (rail.translation && NewUi::rawHit(rail.x, rail.translationY, TOGGLE, TOGGLE)) ||
-                    (rail.romanization && NewUi::rawHit(rail.x, rail.romanizationY, TOGGLE, TOGGLE)) ||
-                    (rail.ruby && NewUi::rawHit(rail.x, rail.rubyY, TOGGLE, TOGGLE)) ||
-                    (rail.desktop && NewUi::rawHit(rail.x, rail.desktopY, TOGGLE, TOGGLE)) ||
-                    NewUi::rawHit(rail.x, rail.qualityY, TOGGLE, TOGGLE) ||
-                    NewUi::rawHit(rail.x, rail.eqY, TOGGLE, TOGGLE) ||
-                    NewUi::rawHit(rail.x, rail.volumeY, TOGGLE, TOGGLE) ||
-                    NewUi::rawHit(rail.x, rail.modeY, TOGGLE, TOGGLE) ||
-                    (rail.exporting && NewUi::rawHit(rail.x, rail.exportY, TOGGLE, TOGGLE)) ||
-                    ((volume.open || volume.dragging) && NewUi::rawHit(rail.panelX, rail.volumeY, VOLUME_W, TOGGLE));
-        }
-
-        void modeButton(float x, float y, bool blocked) {
-            bool on = motion();
-            bool hovered = !blocked && NewUi::hit(x, y, TOGGLE, TOGGLE);
-            float glow = UiState::motion("lyrics#mode", hovered ? 1.0f : 0.0f, 18.0f);
-            float active = UiState::motion("lyrics#modeOn", on ? 1.0f : 0.0f, 14.0f);
-            float base = 0.4f + 0.52f * active;
-            SvgIcon::draw(SvgIcon::Shape::Clapperboard, x + TOGGLE * 0.5f, y + TOGGLE * 0.5f, 17.0f,
-                          white(base + (1.0f - base) * 0.45f * glow));
-            if (hovered) {
-                UiCursor::hand();
-                Page::tooltip(on ? "切换到滚动歌词" : "切换到动态歌词", x, y, TOGGLE, TOGGLE);
-            }
-            if (!blocked && NewUi::click(x, y, TOGGLE, TOGGLE)) {
-                UiSound::request(UiSound::TICK);
-                setMotion(!on);
-            }
-        }
-
-        void exportButton(float x, float y, bool blocked) {
-            bool busy = LyricsExport::running();
-            bool hovered = !blocked && NewUi::hit(x, y, TOGGLE, TOGGLE);
-            float glow = UiState::motion("lyrics#export", hovered ? 1.0f : 0.0f, 18.0f);
-            float active = UiState::motion("lyrics#exportOn", busy ? 1.0f : 0.0f, 14.0f);
-            float base = 0.4f + 0.52f * active;
-            SvgIcon::draw(SvgIcon::Shape::Video, x + TOGGLE * 0.5f, y + TOGGLE * 0.5f, 17.0f,
-                          white(base + (1.0f - base) * 0.45f * glow));
-            if (hovered) {
-                UiCursor::hand();
-                Page::tooltip(busy ? "查看导出进度" : "导出歌词视频", x, y, TOGGLE, TOGGLE);
-            }
-            if (!blocked && NewUi::click(x, y, TOGGLE, TOGGLE)) {
-                UiSound::request(UiSound::TICK);
-                LyricsExport::open();
-            }
-        }
-
-        void drawRail(const Rail& rail, bool blocked) {
-            if (rail.translation) {
-                translationButton(rail.x, rail.translationY, blocked);
-            }
-            if (rail.romanization) {
-                romanizationButton(rail.x, rail.romanizationY, blocked);
-            }
-            if (rail.ruby) {
-                rubyButton(rail.x, rail.rubyY, blocked);
-            }
-            volumePanel(rail.panelX, rail.volumeY, rail.x, rail.volumeY, blocked);
-            blocked = blocked || volume.dragging;
-            volumeButton(rail.x, rail.volumeY, blocked);
-            audioButton(SvgIcon::Shape::Equalizer, rail.x, rail.eqY, rail.x - VOLUME_GAP, rail.eqY + TOGGLE, blocked);
-            audioButton(SvgIcon::Shape::Quality, rail.x, rail.qualityY, rail.x - VOLUME_GAP, rail.qualityY + TOGGLE, blocked);
-            if (rail.desktop) {
-                desktopButton(rail.x, rail.desktopY, blocked);
-            }
-            modeButton(rail.x, rail.modeY, blocked);
-            if (rail.exporting) {
-                exportButton(rail.x, rail.exportY, blocked);
-            }
-        }
-    }
-
     bool motion() {
         if (motionState < 0) {
             motionState = Config::data().value("lyricMode", std::string("scroll")) == "motion" ? 1 : 0;
@@ -318,49 +99,6 @@ namespace LyricsView {
         return motion() && (state == Lyrics::State::Loading || (state == Lyrics::State::Ready && Lyrics::synced()));
     }
 
-    float railRow(float right, float cy, float timeX, bool blocked) {
-        float y = cy - TOGGLE * 0.5f;
-        float x = right - TOGGLE;
-        if (Lyrics::translated()) {
-            translationButton(x, y, blocked);
-            x -= TOGGLE + TOGGLE_GAP;
-        }
-        if (Lyrics::romanized()) {
-            romanizationButton(x, y, blocked);
-            x -= TOGGLE + TOGGLE_GAP;
-        }
-        if (Lyrics::hasRuby()) {
-            rubyButton(x, y, blocked);
-            x -= TOGGLE + TOGGLE_GAP;
-        }
-        float volumeX = x;
-        float panelX = std::min(volumeX + TOGGLE, timeX - VOLUME_GAP) - VOLUME_W;
-        float panelY = y - TOGGLE - 4.0f;
-        volumePanel(panelX, panelY, volumeX, y, blocked);
-        blocked = blocked || volume.dragging;
-        volumeButton(volumeX, y, blocked);
-        x -= TOGGLE + TOGGLE_GAP;
-        audioButton(SvgIcon::Shape::Equalizer, x, y, x + TOGGLE, y - 6.0f, blocked);
-        x -= TOGGLE + TOGGLE_GAP;
-        audioButton(SvgIcon::Shape::Quality, x, y, x + TOGGLE, y - 6.0f, blocked);
-        x -= TOGGLE + TOGGLE_GAP;
-        if (DesktopLyrics::supported()) {
-            desktopButton(x, y, blocked);
-            x -= TOGGLE + TOGGLE_GAP;
-        }
-        modeButton(x, y, blocked);
-        if (LyricsExport::available() || LyricsExport::running()) {
-            x -= TOGGLE + TOGGLE_GAP;
-            exportButton(x, y, blocked);
-        }
-        if (!blocked && NewUi::rightClick &&
-            (NewUi::hit(x, y, right - x, TOGGLE) ||
-             ((volume.open || volume.dragging) && NewUi::hit(panelX, panelY, VOLUME_W, TOGGLE)))) {
-            NewUi::rightClick = false;
-        }
-        return x;
-    }
-
     void setMotion(bool on) {
         if (on) {
             page.release();
@@ -369,6 +107,8 @@ namespace LyricsView {
         Config::data()["lyricMode"] = on ? "motion" : "scroll";
         Config::save();
         LyricsMotion::reset();
+        LyricsRail::closeVolume();
+        LyricsRail::closeOverflow();
     }
 
     bool hasSelection() {
@@ -383,7 +123,6 @@ namespace LyricsView {
         page.release();
         page.clear();
         LyricsMotion::reset();
-        volume.close();
     }
 
     void drawOffline(float x, float y, float w, float h, bool motionMode, bool fresh) {
@@ -407,32 +146,32 @@ namespace LyricsView {
         LyricsMotion::swapScene();
     }
 
-    void draw(float x, float y, float w, float h, float alpha, bool blocked, bool suppressShortcuts) {
+    bool draw(float x, float y, float w, float h, float alpha, bool blocked, bool suppressShortcuts, float rightReserve,
+              bool covered) {
         float dt = std::clamp(LyricsFeed::delta(), 0.0f, 0.05f);
         clock += dt;
         bool motionStage = staged();
-        float scrollW = motionStage ? w : w - TOGGLE - RAIL_GAP;
+        float scrollW = motionStage ? w : w - rightReserve;
         if (scrollW < 60.0f || h < 60.0f) {
             page.release();
-            return;
+            return false;
         }
         LyricsScroll::Metrics m = LyricsScroll::metricsFor(scrollW);
         if (Lyrics::state() == Lyrics::State::Loading) {
             page.release();
             LyricsScroll::waiting(motionStage ? x + w * 0.5f - m.size * 0.5f : x + LyricsScroll::PAD_X,
                                   y + h * (motionStage ? 0.48f : LyricsScroll::anchorShare()), alpha, clock, m);
-            return;
+            return false;
         }
         if (Lyrics::state() != Lyrics::State::Ready) {
             page.release();
-            return;
+            return false;
         }
         if (motionStage) {
             page.release();
             LyricsMotion::draw(x, y, w, h, alpha);
-            return;
+            return false;
         }
-        Rail rail = railFor(x, y, w, h);
         LyricsScroll::Frame frame;
         frame.x = x;
         frame.y = y;
@@ -441,14 +180,9 @@ namespace LyricsView {
         frame.alpha = alpha;
         frame.delta = dt;
         frame.blocked = blocked;
-        frame.covered = volume.dragging || overRail(rail);
+        frame.covered = covered;
         frame.suppressShortcuts = suppressShortcuts;
         LyricsScroll::Result result = page.draw(frame, m);
-        if (result.menu) {
-            volume.close();
-        }
-        if (result.drawn) {
-            drawRail(rail, blocked);
-        }
+        return result.menu;
     }
 }

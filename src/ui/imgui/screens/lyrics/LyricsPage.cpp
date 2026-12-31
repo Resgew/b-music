@@ -18,12 +18,14 @@
 #include "ui/imgui/screens/account/LoginDialog.h"
 #include "ui/imgui/screens/lyrics/LyricsAppearance.h"
 #include "ui/imgui/screens/lyrics/LyricsBackdrop.h"
+#include "ui/imgui/screens/lyrics/LyricsRail.h"
 #include "ui/imgui/screens/lyrics/LyricsView.h"
 #include "ui/imgui/screens/music/MusicMenus.h"
 #include "ui/imgui/screens/music/MusicRows.h"
 #include "ui/imgui/screens/player/PlayerBar.h"
 #include "ui/imgui/screens/player/QueuePanel.h"
 #include "ui/imgui/screens/player/VolumePopup.h"
+#include "ui/imgui/screens/settings/SettingsScreen.h"
 #include "ui/imgui/screens/shell/Covers.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
 #include "ui/imgui/screens/shell/Page.h"
@@ -892,7 +894,8 @@ namespace LyricsPage {
             }
         }
 
-        void dock(const MusicSearch::Song& song, float w, float h, bool blocked, float dt, bool* shortcutHandled) {
+        void dock(const MusicSearch::Song& song, float w, float h, bool blocked, float dt, bool allowPopups,
+                  bool* shortcutHandled) {
             float seekY = h - DOCK_SEEK;
             bool rightBeforeSeek = NewUi::rightClick;
             auto modeArea = drawSeekBar(MARGIN, seekY, w - MARGIN * 2.0f, blocked || dockTitle.dragging);
@@ -923,7 +926,8 @@ namespace LyricsPage {
                 NewUi::hit(w * 0.5f - CONTROLS_HALF, cy - CONTROLS_H * 0.5f, CONTROLS_HALF * 2.0f, CONTROLS_H)) {
                 NewUi::rightClick = false;
             }
-            LyricsView::railRow(w - MARGIN + 6.0f, cy, modeArea.right, titleBlock);
+            LyricsRail::drawHorizontal(w * 0.5f + CONTROLS_HALF + 16.0f, w - MARGIN + 6.0f, cy, modeArea.right,
+                                       titleBlock, allowPopups);
         }
 
         float detailsHeight(float size) {
@@ -938,6 +942,7 @@ namespace LyricsPage {
         }
         if (!wanted) {
             LyricsView::reset();
+            LyricsRail::reset();
         }
         wanted = true;
         QueuePanel::close();
@@ -949,6 +954,7 @@ namespace LyricsPage {
 
     void close() {
         wanted = false;
+        LyricsRail::reset();
         detailsTitle.reset();
         dockTitle.reset();
         NewUi::closeMenu();
@@ -1000,6 +1006,9 @@ namespace LyricsPage {
                     items.push_back(effectItem(effect));
                 }
             }
+            items.push_back(std::make_shared<SeparatorMenuItem>());
+            items.push_back(
+                    ActionMenuItem::make("自定义快捷按钮", Icon::SETTINGS, [] { SettingsScreen::showLyricsTools(); }));
             return items;
         }
 
@@ -1121,7 +1130,7 @@ namespace LyricsPage {
         }
         if (eased > 0.001f && song != nullptr) {
             UiRender::alphaMul = pageAlpha * eased;
-            dock(*song, w, h, blocked || eased < 0.5f, dt, &titleShortcut);
+            dock(*song, w, h, blocked || eased < 0.5f, dt, eased > 0.5f, &titleShortcut);
             UiRender::alphaMul = pageAlpha;
         } else {
             dockTitle.clearSelection();
@@ -1133,12 +1142,28 @@ namespace LyricsPage {
         float viewRightMargin = RAIL_MARGIN + (MARGIN - RAIL_MARGIN) * eased;
         float viewW = w - viewX - viewRightMargin;
         float viewH = h - viewY - 26.0f - (DOCK_SEEK - 10.0f) * eased;
+        bool showVerticalRail = eased < 0.999f;
+        LyricsRail::VerticalLayout rail;
+        if (showVerticalRail) {
+            rail = LyricsRail::layoutVertical(w - RAIL_MARGIN - LyricsRail::BUTTON_SIZE, viewY, h - 26.0f - 4.0f);
+            LyricsRail::handleVerticalRightClick(rail, blocked || titleDragging || eased > 0.5f);
+        }
         if (split > 0.01f) {
-            LyricsView::draw(viewX, viewY, viewW, viewH, split, blocked || titleDragging, titleShortcut);
+            float railReserve = showVerticalRail ? rail.reservedWidth() : 0.0f;
+            bool railCovered = showVerticalRail && LyricsRail::coversVertical(rail);
+            if (LyricsView::draw(viewX, viewY, viewW, viewH, split, blocked || titleDragging, titleShortcut,
+                                 railReserve, railCovered)) {
+                LyricsRail::closeVolume();
+            }
             if (LyricsView::hasSelection()) {
                 detailsTitle.clearSelection();
                 dockTitle.clearSelection();
             }
+        }
+        if (showVerticalRail) {
+            UiRender::alphaMul = pageAlpha * (1.0f - eased);
+            LyricsRail::drawVertical(rail, blocked || titleDragging || eased > 0.5f, eased <= 0.5f);
+            UiRender::alphaMul = pageAlpha;
         }
         closeButton(blocked || titleDragging);
         appearanceButton(blocked || titleDragging);

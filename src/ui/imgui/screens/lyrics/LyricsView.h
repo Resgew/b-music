@@ -2,7 +2,8 @@
 
 namespace LyricsView {
 
-    void draw(float x, float y, float w, float h, float alpha, bool blocked, bool suppressShortcuts = false);
+    bool draw(float x, float y, float w, float h, float alpha, bool blocked, bool suppressShortcuts = false,
+              float rightReserve = 0.0f, bool covered = false);
     bool hasSelection();
     void clearSelection();
     void reset();
@@ -10,7 +11,6 @@ namespace LyricsView {
     bool motion();
     void setMotion(bool on);
     bool staged();
-    float railRow(float right, float cy, float timeX, bool blocked);
     void translationButton(float x, float y, bool blocked);
     void romanizationButton(float x, float y, bool blocked);
     void rubyButton(float x, float y, bool blocked);

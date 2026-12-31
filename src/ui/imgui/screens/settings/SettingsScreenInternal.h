@@ -49,6 +49,7 @@ namespace SettingsScreen::detail {
     void note(const std::string& label, const std::string& text, float rowY, uint32_t color);
     void emptyState(const std::string& text, float top, float bottom);
     void requestRevealTools();
+    void requestRevealLyricsTools();
     void openPrivacy(const std::string& revealLabel);
     void openGeneral(const std::string& revealLabel);
 
