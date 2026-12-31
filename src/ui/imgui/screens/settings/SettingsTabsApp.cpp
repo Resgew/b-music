@@ -638,13 +638,10 @@ namespace SettingsScreen::detail {
                              Row::toggle(
                                      "settings#sounds", "界面音效", [] { return Appearance::uiSounds(); },
                                      [](bool on) { Appearance::setUiSounds(on); }, "音效 声音 提示音 sound ui"),
-                             Row::action(
-                                     "settings#hideCommunityEntry", "隐藏社区功能", "前往", Icon::CHEVRON_RIGHT,
-                                     [] { openPrivacy("隐藏社区功能"); },
-                                     "社区 隐藏 动态 私信 社交 community hide"),
-                             Row::action(
-                                     "settings#systemFrameEntry", "使用系统窗口边框", "前往", Icon::CHEVRON_RIGHT,
-                                     [] { openGeneral("使用系统窗口边框"); }, "窗口 边框 标题栏 frame border"),
+                             Row::link("settings#hideCommunityEntry", "隐藏社区功能",
+                                       [] { openPrivacy("隐藏社区功能"); }),
+                             Row::link("settings#systemFrameEntry", "使用系统窗口边框",
+                                       [] { openGeneral("使用系统窗口边框"); }),
                      };
                  }},
                 {"appearance.effects", "性能",

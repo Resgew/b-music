@@ -1,6 +1,7 @@
 #include "ui/imgui/screens/settings/SettingsSpec.h"
 #include "ui/imgui/screens/settings/SettingsScreenInternal.h"
 
+#include "ui/imgui/panel/Icon.h"
 #include "ui/imgui/panel/UiRender.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
 #include "ui/imgui/screens/shell/Page.h"
@@ -118,6 +119,13 @@ namespace SettingsScreen::spec {
         return row;
     }
 
+    Row Row::link(std::string id, std::string label, std::function<void()> onPress, std::function<bool()> visible) {
+        Row row = action(std::move(id), std::move(label), "前往", Icon::CHEVRON_RIGHT, std::move(onPress), {},
+                         std::move(visible));
+        row.searchable = false;
+        return row;
+    }
+
     Row Row::custom(std::string id, std::string label, std::string keywords,
                     std::function<void(float y, bool blocked)> draw, RowKind kind, std::function<bool()> visible) {
         Row row;
@@ -195,6 +203,9 @@ namespace SettingsScreen::spec {
                     rows = visibleRows(group);
                 }
                 for (const Row& row : rows) {
+                    if (!row.searchable) {
+                        continue;
+                    }
                     std::string keywords = row.keywords;
                     if (!group.caption.empty()) {
                         if (!keywords.empty()) {

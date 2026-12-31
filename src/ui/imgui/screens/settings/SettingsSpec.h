@@ -19,6 +19,7 @@ namespace SettingsScreen::spec {
         std::string label;
         std::string keywords;
         RowKind kind = RowKind::Custom;
+        bool searchable = true;
         std::function<bool()> visible;
         std::function<void(float y, bool blocked)> draw;
         SelectDraw drawSelect;
@@ -35,6 +36,8 @@ namespace SettingsScreen::spec {
         static Row action(std::string id, std::string label, std::string buttonText, int glyph,
                           std::function<void()> onPress, std::string keywords = {},
                           std::function<bool()> visible = {});
+        static Row link(std::string id, std::string label, std::function<void()> onPress,
+                        std::function<bool()> visible = {});
         static Row custom(std::string id, std::string label, std::string keywords,
                           std::function<void(float y, bool blocked)> draw, RowKind kind = RowKind::Custom,
                           std::function<bool()> visible = {});
